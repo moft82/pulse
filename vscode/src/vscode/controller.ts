@@ -1,0 +1,363 @@
+import { randomUUID } from "node:crypto";
+import * as vscode from "vscode";
+import { formatStandupDigest } from "../../../shared/digest";
+import { formatDurationMs, formatPercent, peakUsage } from "../../../shared/format";
+import { FAMILIES, FAMILY_LABEL, type Family, type Usage } from "../../../shared/model";
+import { policyOf } from "../../../shared/policy";
+import type { TimeExportFormat, TimeRangePreset, TimeReport } from "../../../shared/time-model";
+import { detectInstalledFamilies, envForAccount, fetchQuotaForAccount } from "../core/quota-client";
+import { CliSessionScanner } from "../core/session-scanner";
+import {
+  PulseStateStore,
+  loadUsageCache,
+  resolveActiveAccount,
+  saveUsageCache,
+  type PulseAccount,
+  type PulseState,
+} from "../core/state";
+import { LocalTurnLedger, aggregateTimeReport } from "../core/time-engine";
+import { buildTimeExport } from "../core/time-export";
+import { registerTerminalTimeTracker, syncTerminalEnvironment } from "./terminal-tracker";
+
+export interface DashboardSnapshot {
+  locale: "en" | "ko";
+  workspacePath: string | null;
+  installed: Family[];
+  state: PulseState;
+  usage: Record<string, Usage>;
+  todayReport: TimeReport;
+  weekReport: TimeReport;
+  activeReport: TimeReport;
+  reportPreset: TimeRangePreset;
+  reportFamily: Family | "all";
+}
+
+export class PulseController implements vscode.Disposable {
+  private readonly store = new PulseStateStore();
+  private readonly scanner = new CliSessionScanner();
+  private readonly ledger = new LocalTurnLedger();
+  private readonly usage = new Map<string, Usage>();
+  private readonly alertedAccounts = new Set<string>();
+  private readonly disposables: vscode.Disposable[] = [];
+  private readonly timeStatusItem: vscode.StatusBarItem;
+  private readonly accountStatusItem: vscode.StatusBarItem;
+  private readonly listeners = new Set<() => void>();
+
+  private state: PulseState | null = null;
+  private installed: Family[] = [];
+  private reportPreset: TimeRangePreset = "7d";
+  private reportFamily: Family | "all" = "all";
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(private readonly context: vscode.ExtensionContext) {
+    this.timeStatusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
+    this.timeStatusItem.command = "pulse.openDashboard";
+    this.timeStatusItem.tooltip = "Pulse AI — Today's project AI time (click to open dashboard)";
+
+    this.accountStatusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 89);
+    this.accountStatusItem.command = "pulse.switchAccount";
+    this.accountStatusItem.tooltip = "Pulse AI — Active AI account (click to switch)";
+
+    this.disposables.push(
+      this.timeStatusItem,
+      this.accountStatusItem,
+      ...registerTerminalTimeTracker(this.ledger, () => this.state, () => void this.refreshStatusAndNotify()),
+      vscode.workspace.onDidChangeWorkspaceFolders(() => {
+        if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath());
+        void this.refreshStatusAndNotify();
+      }),
+    );
+  }
+
+  onDidChange(listener: () => void): vscode.Disposable {
+    this.listeners.add(listener);
+    return { dispose: () => this.listeners.delete(listener) };
+  }
+
+  private emitChange(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  currentWorkspacePath(): string | null {
+    return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? null;
+  }
+
+  resolvedLocale(): "en" | "ko" {
+    const cfg = vscode.workspace.getConfiguration("pulse").get<string>("language", "auto");
+    if (cfg === "ko" || cfg === "en") return cfg;
+    return vscode.env.language.toLowerCase().startsWith("ko") ? "ko" : "en";
+  }
+
+  async start(): Promise<void> {
+    this.state = await this.store.read();
+    for (const [id, u] of await loadUsageCache()) this.usage.set(id, u);
+
+    const autoImport = vscode.workspace.getConfiguration("pulse").get<boolean>("autoImportPaseo", true);
+    if (autoImport) {
+      const imported = await this.store.importFromPaseo();
+      if (imported.usage.size > 0) {
+        for (const [id, u] of imported.usage) {
+          if (!this.usage.has(id)) this.usage.set(id, u);
+        }
+        await saveUsageCache(this.usage);
+      }
+      this.state = await this.store.read();
+    }
+
+    this.installed = await detectInstalledFamilies();
+    syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath());
+
+    this.timeStatusItem.show();
+    this.accountStatusItem.show();
+    await this.refreshStatusAndNotify();
+
+    // Initial background auto-quota refresh (skips manual-only Antigravity)
+    void this.refreshQuotas({ manual: false });
+
+    const intervalMin = Math.max(2, vscode.workspace.getConfiguration("pulse").get<number>("refreshIntervalMinutes", 5));
+    this.pollTimer = setInterval(() => {
+      void this.refreshQuotas({ manual: false });
+      void this.refreshStatusAndNotify();
+    }, intervalMin * 60_000);
+  }
+
+  dispose(): void {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    for (const d of this.disposables) d.dispose();
+    this.listeners.clear();
+  }
+
+  async setReportFilter(preset: TimeRangePreset, family: Family | "all"): Promise<void> {
+    this.reportPreset = preset;
+    this.reportFamily = family;
+    this.emitChange();
+  }
+
+  async getAllRecords() {
+    const state = this.state ?? (await this.store.read());
+    const [cliRecords, ledgerRecords] = await Promise.all([
+      this.scanner.scanAll(state.accounts, 35),
+      this.ledger.loadAll(),
+    ]);
+    return [...cliRecords, ...ledgerRecords];
+  }
+
+  async buildSnapshot(): Promise<DashboardSnapshot> {
+    const state = this.state ?? (await this.store.read());
+    const records = await this.getAllRecords();
+    const todayReport = aggregateTimeReport(records, { preset: "today" }, { projectGroups: state.projectGroups });
+    const weekReport = aggregateTimeReport(records, { preset: "7d" }, { projectGroups: state.projectGroups });
+    const activeReport = aggregateTimeReport(
+      records,
+      { preset: this.reportPreset, ...(this.reportFamily === "all" ? {} : { family: this.reportFamily }) },
+      { projectGroups: state.projectGroups },
+    );
+
+    return {
+      locale: this.resolvedLocale(),
+      workspacePath: this.currentWorkspacePath(),
+      installed: this.installed,
+      state,
+      usage: Object.fromEntries(this.usage.entries()),
+      todayReport,
+      weekReport,
+      activeReport,
+      reportPreset: this.reportPreset,
+      reportFamily: this.reportFamily,
+    };
+  }
+
+  async refreshStatusAndNotify(): Promise<void> {
+    const state = this.state ?? (await this.store.read());
+    const records = await this.getAllRecords();
+    const todayReport = aggregateTimeReport(records, { preset: "today" }, { projectGroups: state.projectGroups });
+    this.timeStatusItem.text = `$(pulse) ${formatDurationMs(todayReport.totals.wallClockMs)}`;
+
+    const ws = this.currentWorkspacePath();
+    const primary = resolveActiveAccount(state, "claude", ws) ?? resolveActiveAccount(state, "codex", ws);
+    if (primary) {
+      const u = this.usage.get(primary.id);
+      const peak = u ? peakUsage(u.windows) : null;
+      const pctText = peak ? ` · ${formatPercent(peak.usedPercent)}` : "";
+      this.accountStatusItem.text = `$(account) ${FAMILY_LABEL[primary.family]}: ${primary.label}${pctText}`;
+    } else {
+      this.accountStatusItem.text = "$(account) Pulse AI";
+    }
+    this.emitChange();
+  }
+
+  async refreshQuotas(options: { manual: boolean; accountId?: string }): Promise<number> {
+    const state = this.state ?? (await this.store.read());
+    const targets = options.accountId
+      ? state.accounts.filter((a) => a.id === options.accountId)
+      : state.accounts.filter((a) => !a.disabled && this.installed.includes(a.family));
+
+    let refreshed = 0;
+    const threshold = vscode.workspace.getConfiguration("pulse").get<number>("alertThresholdPercent", 92);
+
+    await Promise.all(
+      targets.map(async (acc) => {
+        const res = await fetchQuotaForAccount(acc, { manual: options.manual });
+        if (!res) return;
+        this.usage.set(acc.id, res);
+        if (!res.error) refreshed += 1;
+
+        const peak = peakUsage(res.windows);
+        if (peak && threshold < 100 && peak.usedPercent >= threshold && !this.alertedAccounts.has(acc.id)) {
+          this.alertedAccounts.add(acc.id);
+          const action = await vscode.window.showWarningMessage(
+            `Pulse AI: ${FAMILY_LABEL[acc.family]} (${acc.label}) is at ${formatPercent(peak.usedPercent)} usage.`,
+            "Switch Account",
+          );
+          if (action === "Switch Account") void this.showSwitchAccountPicker();
+        } else if (peak && peak.usedPercent < threshold - 5) {
+          this.alertedAccounts.delete(acc.id);
+        }
+      }),
+    );
+
+    await saveUsageCache(this.usage);
+    await this.refreshStatusAndNotify();
+    return refreshed;
+  }
+
+  async setActiveAccount(family: Family, accountId: string): Promise<void> {
+    const { state } = await this.store.update((draft) => {
+      draft.activeByFamily[family] = accountId;
+    });
+    this.state = state;
+    syncTerminalEnvironment(this.context, state, this.currentWorkspacePath());
+    await this.refreshStatusAndNotify();
+  }
+
+  async pinCurrentWorkspace(accountId: string): Promise<void> {
+    const ws = this.currentWorkspacePath();
+    if (!ws) {
+      void vscode.window.showWarningMessage("Open a workspace folder first to pin an account.");
+      return;
+    }
+    const { state } = await this.store.update((draft) => {
+      const target = draft.accounts.find((a) => a.id === accountId);
+      if (!target || !policyOf(target.family).supportsFolderPinning) return;
+      draft.folderPins = draft.folderPins.filter((p) => !(p.path === ws && draft.accounts.find((a) => a.id === p.accountId)?.family === target.family));
+      draft.folderPins.push({ path: ws, accountId });
+    });
+    this.state = state;
+    syncTerminalEnvironment(this.context, state, ws);
+    await this.refreshStatusAndNotify();
+    void vscode.window.showInformationMessage("Pinned current workspace folder to selected account.");
+  }
+
+  async showSwitchAccountPicker(): Promise<void> {
+    const state = this.state ?? (await this.store.read());
+    const ws = this.currentWorkspacePath();
+    const items: Array<vscode.QuickPickItem & { account?: PulseAccount }> = [];
+
+    for (const family of FAMILIES) {
+      const policy = policyOf(family);
+      const accounts = state.accounts.filter((a) => a.family === family && !a.disabled);
+      if (accounts.length === 0) continue;
+      const active = resolveActiveAccount(state, family, ws);
+      items.push({ label: FAMILY_LABEL[family], kind: vscode.QuickPickItemKind.Separator });
+      for (const acc of accounts) {
+        const u = this.usage.get(acc.id);
+        const peak = u ? peakUsage(u.windows) : null;
+        const isCurrent = active?.id === acc.id;
+        items.push({
+          label: `${isCurrent ? "$(check) " : ""}${acc.label}`,
+          description: peak ? `${formatPercent(peak.usedPercent)} used` : policy.refreshPolicy === "manual" ? "Manual refresh" : "",
+          detail: acc.home ? `Isolated home: ${acc.home}` : "Default CLI login",
+          account: acc,
+        });
+      }
+    }
+
+    const picked = await vscode.window.showQuickPick(items, {
+      title: "Pulse AI — Switch Active Terminal Account",
+      placeHolder: "Select an account to inject into integrated terminals",
+    });
+    if (!picked?.account) return;
+    await this.setActiveAccount(picked.account.family, picked.account.id);
+    void vscode.window.showInformationMessage(
+      `Pulse AI: Active ${FAMILY_LABEL[picked.account.family]} account set to "${picked.account.label}" (applies to new terminals).`,
+    );
+  }
+
+  async openTerminalWithActiveAccount(family?: Family): Promise<void> {
+    const state = this.state ?? (await this.store.read());
+    const chosenFamily = family ?? "claude";
+    const active = resolveActiveAccount(state, chosenFamily, this.currentWorkspacePath());
+    const envOverrides = active ? envForAccount(active) : {};
+    const env: Record<string, string | null> = {};
+    for (const [k, v] of Object.entries(envOverrides)) env[k] = v;
+
+    const terminal = vscode.window.createTerminal({
+      name: `Pulse · ${FAMILY_LABEL[chosenFamily]}${active ? ` (${active.label})` : ""}`,
+      env,
+    });
+    terminal.show();
+  }
+
+  async copyDigest(preset: "today" | "7d"): Promise<void> {
+    const state = this.state ?? (await this.store.read());
+    const records = await this.getAllRecords();
+    const report = aggregateTimeReport(records, { preset }, { projectGroups: state.projectGroups });
+    const digest = formatStandupDigest(report);
+    await vscode.env.clipboard.writeText(digest);
+    void vscode.window.showInformationMessage(
+      `Pulse AI: Copied ${preset === "today" ? "daily" : "7-day"} standup digest to clipboard.`,
+    );
+  }
+
+  async exportReport(format?: TimeExportFormat): Promise<void> {
+    const chosenFormat: TimeExportFormat | undefined =
+      format ??
+      ((
+        await vscode.window.showQuickPick(
+          [
+            { label: "Markdown (.md)", value: "markdown" as const },
+            { label: "CSV (.csv, Excel-safe UTF-8)", value: "csv" as const },
+            { label: "JSON (.json)", value: "json" as const },
+          ],
+          { title: "Pulse AI — Export Project Time Report" },
+        )
+      )?.value);
+    if (!chosenFormat) return;
+
+    const state = this.state ?? (await this.store.read());
+    const records = await this.getAllRecords();
+    const report = aggregateTimeReport(
+      records,
+      { preset: this.reportPreset, ...(this.reportFamily === "all" ? {} : { family: this.reportFamily }) },
+      { projectGroups: state.projectGroups },
+    );
+    const res = await buildTimeExport({
+      report,
+      records,
+      format: chosenFormat,
+      granularity: "summary",
+      saveToDisk: true,
+    });
+    await vscode.env.clipboard.writeText(res.content);
+    if (res.savedPath) {
+      const openBtn = await vscode.window.showInformationMessage(
+        `Pulse AI: Saved ${res.filename} & copied to clipboard.`,
+        "Open File",
+      );
+      if (openBtn === "Open File") {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(res.savedPath));
+        await vscode.window.showTextDocument(doc);
+      }
+    }
+  }
+
+  async addProjectGroup(name: string, paths: string[]): Promise<void> {
+    const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
+    if (!name.trim() || cleanPaths.length === 0) return;
+    const { state } = await this.store.update((draft) => {
+      draft.projectGroups.push({ id: `grp_${randomUUID().slice(0, 8)}`, name: name.trim(), projectPaths: cleanPaths });
+    });
+    this.state = state;
+    await this.refreshStatusAndNotify();
+  }
+}

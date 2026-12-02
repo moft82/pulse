@@ -1,0 +1,160 @@
+{
+  "name": "pulse-vscode",
+  "displayName": "Pulse AI — Time, Quotas & Multi-Account",
+  "description": "Standalone AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account terminal switching for Claude, Codex, Antigravity, and Grok.",
+  "version": "0.1.0",
+  "publisher": "moft82",
+  "license": "MIT",
+  "author": {
+    "name": "moft82",
+    "url": "https://github.com/moft82"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/moft82/pulse.git"
+  },
+  "homepage": "https://github.com/moft82/pulse/tree/main/vscode#readme",
+  "bugs": {
+    "url": "https://github.com/moft82/pulse/issues"
+  },
+  "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#0F172A",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Visualization",
+    "Machine Learning",
+    "Other"
+  ],
+  "keywords": [
+    "ai",
+    "claude",
+    "claude-code",
+    "codex",
+    "chatgpt",
+    "antigravity",
+    "grok",
+    "time-tracking",
+    "quota",
+    "multi-account",
+    "telemetry",
+    "productivity"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "pulse-ai",
+          "title": "Pulse AI",
+          "icon": "images/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "pulse-ai": [
+        {
+          "type": "webview",
+          "id": "pulse.dashboard",
+          "name": "Pulse Dashboard"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "pulse.openDashboard",
+        "title": "Pulse: Open Dashboard",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "pulse.switchAccount",
+        "title": "Pulse: Switch AI Account",
+        "icon": "$(account)"
+      },
+      {
+        "command": "pulse.copyDailyDigest",
+        "title": "Pulse: Copy Daily Standup Digest",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "pulse.copyWeeklyDigest",
+        "title": "Pulse: Copy 7-Day Standup Digest",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "pulse.refreshQuotas",
+        "title": "Pulse: Refresh Quotas",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "pulse.exportReport",
+        "title": "Pulse: Export Project Time Report",
+        "icon": "$(export)"
+      },
+      {
+        "command": "pulse.openTerminalWithAccount",
+        "title": "Pulse: Open Terminal with Active Account",
+        "icon": "$(terminal)"
+      }
+    ],
+    "configuration": {
+      "title": "Pulse AI",
+      "properties": {
+        "pulse.autoImportPaseo": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically detect existing isolated accounts from ~/.paseo/paseo-pulse or ~/.paseo/paseo-accounts without re-login."
+        },
+        "pulse.refreshIntervalMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 2,
+          "maximum": 60,
+          "description": "Automatic quota refresh interval in minutes for Claude, Codex, and Grok (Antigravity is always manual-only)."
+        },
+        "pulse.alertThresholdPercent": {
+          "type": "number",
+          "default": 92,
+          "minimum": 50,
+          "maximum": 100,
+          "description": "Show a VS Code notification when an active account reaches this usage percentage (set 100 to disable early alerts)."
+        },
+        "pulse.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "ko"
+          ],
+          "default": "auto",
+          "description": "Display language for Pulse Dashboard (auto follows VS Code locale)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --sourcemap",
+    "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --sourcemap --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "package": "npm run build && npx @vscode/vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.4",
+    "@types/vscode": "^1.93.0",
+    "@vscode/vsce": "^3.4.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

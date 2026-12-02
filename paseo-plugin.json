@@ -1,0 +1,9 @@
+{
+  "id": "paseo-pulse",
+  "name": "Paseo Pulse",
+  "description": "All-in-one AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok.",
+  "icon": "images/icon.png",
+  "requirements": {
+    "paseo": ">=0.18.0"
+  }
+}

@@ -1,0 +1,45 @@
+import { defineSettings } from "@getpaseo/plugin";
+import { z } from "zod";
+import { FALLBACK_ORDER, FamilySchema } from "./model";
+
+export const DEFAULT_CONTINUE_PROMPT =
+  "You were interrupted by a usage limit; that has been sorted out. Continue exactly where you left off.";
+
+export const preferences = defineSettings({
+  id: "preferences",
+  scope: "host",
+  version: 1,
+  schema: z.object({
+    /** Move an agent to another account of the same provider when allowed by vendor policy (Claude/Codex). */
+    autoSwitch: z.boolean().default(true),
+    /** After an automatic switch, send a follow-up so the interrupted turn keeps going. */
+    autoContinue: z.boolean().default(true),
+    continuePrompt: z.string().trim().min(1).max(500).default(DEFAULT_CONTINUE_PROMPT),
+    /** Move open agents following the default when the default account changes (portable providers only). */
+    moveAgentsOnDefaultChange: z.boolean().default(true),
+    /** New Claude/Codex agents start on the account with the most headroom instead of the default. */
+    balanceNewAgents: z.boolean().default(false),
+    /** When every Claude/Codex account is at its limit, spend a banked reset instead of stopping. */
+    autoRedeem: z.boolean().default(false),
+    /** When a provider hits its limit with no same-family account available, fork onto another provider. */
+    forkOtherProvider: z.boolean().default(false),
+    /** Preferred provider order for cross-provider forks. */
+    fallbackOrder: z.array(FamilySchema).min(1).default([...FALLBACK_ORDER]),
+    /** Count Claude paid extra usage as remaining capacity after plan windows hit 100%. */
+    spendExtraUsage: z.boolean().default(false),
+    /** Show the account pill in the composer. */
+    showComposerPill: z.boolean().default(true),
+    /** Move portable agents off an account at turn end once it reaches this percent used (100 = off). */
+    switchAt: z.number().int().min(50).max(100).default(92),
+    /** Prefer accounts whose weekly/monthly allowance resets soonest. */
+    pacing: z.boolean().default(true),
+    /** Include hidden background helper agents in per-project time tracking reports. */
+    includeBackgroundAgents: z.boolean().default(false),
+    /** Send native Paseo desktop/mobile push notifications for limit hits and automatic failovers. */
+    nativeNotifications: z.boolean().default(true),
+    /** Webhook or ntfy topic URL receiving POSTed text alerts. Empty disables external webhooks. */
+    alertUrl: z.string().trim().max(500).default(""),
+  }),
+});
+
+export type Preferences = z.output<typeof preferences.schema>;

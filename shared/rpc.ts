@@ -1,0 +1,191 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+import { AccountPrioritySchema, FamilySchema, LoginMethodSchema, LoginViewSchema, StateViewSchema } from "./model";
+import {
+  TimeExportFormatSchema,
+  TimeExportGranularitySchema,
+  TimeExportResultSchema,
+  TimeFilterSchema,
+  TimeReportSchema,
+} from "./time-model";
+
+export const getState = defineRpc({
+  name: "paseo-pulse.state.get",
+  input: z.object({ refreshUsage: z.boolean().optional() }),
+  output: StateViewSchema,
+});
+
+/** Explicit usage refresh for a specific account or family (required for manual-only providers like agy). */
+export const refreshUsage = defineRpc({
+  name: "paseo-pulse.usage.refresh",
+  input: z.object({
+    accountId: z.string().optional(),
+    family: FamilySchema.optional(),
+  }),
+  output: z.object({
+    ok: z.literal(true),
+    refreshed: z.number().int().nonnegative(),
+    skipped: z.array(z.string()).default([]),
+  }),
+});
+
+export const startLogin = defineRpc({
+  name: "paseo-pulse.login.start",
+  input: z.object({
+    family: FamilySchema,
+    method: LoginMethodSchema,
+    accountId: z.string().optional(),
+  }),
+  output: LoginViewSchema,
+});
+
+export const submitLoginCode = defineRpc({
+  name: "paseo-pulse.login.code",
+  input: z.object({ loginId: z.string(), code: z.string().trim().min(1) }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const cancelLogin = defineRpc({
+  name: "paseo-pulse.login.cancel",
+  input: z.object({ loginId: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const renameAccount = defineRpc({
+  name: "paseo-pulse.accounts.rename",
+  input: z.object({ accountId: z.string(), label: z.string().trim().min(1).max(40) }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const removeAccount = defineRpc({
+  name: "paseo-pulse.accounts.remove",
+  input: z.object({ accountId: z.string() }),
+  output: z.object({ ok: z.literal(true), movedAgents: z.number() }),
+});
+
+export const signOutAccount = defineRpc({
+  name: "paseo-pulse.accounts.signout",
+  input: z.object({ accountId: z.string() }),
+  output: z.object({ ok: z.literal(true), movedAgents: z.number() }),
+});
+
+export const ReopenSummarySchema = z.object({
+  reopened: z.array(z.string()),
+  deferred: z.array(z.string()),
+  failed: z.array(z.object({ agentId: z.string(), error: z.string() })),
+  continuedIn: z.object({ agentId: z.string(), title: z.string() }).nullable().default(null),
+});
+export type ReopenSummary = z.infer<typeof ReopenSummarySchema>;
+
+export const clearAccountLimit = defineRpc({
+  name: "paseo-pulse.accounts.available",
+  input: z.object({ accountId: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const RedeemOutcomeSchema = z.enum(["reset", "not_limited", "none", "already_used", "cooldown", "unavailable", "error"]);
+export type RedeemOutcome = z.infer<typeof RedeemOutcomeSchema>;
+
+export const RedeemResultSchema = z.object({
+  outcome: RedeemOutcomeSchema,
+  message: z.string(),
+  left: z.number().nullable(),
+  continued: z.boolean(),
+});
+export type RedeemResult = z.infer<typeof RedeemResultSchema>;
+
+export const redeemReset = defineRpc({
+  name: "paseo-pulse.accounts.redeem",
+  input: z.object({ accountId: z.string(), agentId: z.string().optional() }),
+  output: RedeemResultSchema,
+});
+
+export const setDefaultAccount = defineRpc({
+  name: "paseo-pulse.accounts.default",
+  input: z.object({ accountId: z.string() }),
+  output: ReopenSummarySchema,
+});
+
+export const setAccountPriority = defineRpc({
+  name: "paseo-pulse.accounts.priority",
+  input: z.object({ accountId: z.string(), priority: AccountPrioritySchema }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const upsertProjectGroup = defineRpc({
+  name: "paseo-pulse.groups.upsert",
+  input: z.object({
+    id: z.string().optional(),
+    name: z.string().trim().min(1).max(60),
+    projectPaths: z.array(z.string().trim().min(1)).max(100),
+  }),
+  output: z.object({ id: z.string() }),
+});
+
+export const removeProjectGroup = defineRpc({
+  name: "paseo-pulse.groups.remove",
+  input: z.object({ groupId: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const setAccountFolders = defineRpc({
+  name: "paseo-pulse.accounts.folders",
+  input: z.object({ accountId: z.string(), paths: z.array(z.string().trim().min(1)).max(50) }),
+  output: ReopenSummarySchema,
+});
+
+export const setAccountEnabled = defineRpc({
+  name: "paseo-pulse.accounts.enabled",
+  input: z.object({ accountId: z.string(), enabled: z.boolean() }),
+  output: ReopenSummarySchema.extend({ stayed: z.number() }),
+});
+
+export const setAgentsAccount = defineRpc({
+  name: "paseo-pulse.agents.accounts",
+  input: z.object({ agentIds: z.array(z.string()).min(1).max(200), accountId: z.string().nullable() }),
+  output: ReopenSummarySchema.extend({ skipped: z.array(z.object({ agentId: z.string(), reason: z.string() })) }),
+});
+
+export const setAgentAccount = defineRpc({
+  name: "paseo-pulse.agents.account",
+  input: z.object({ agentId: z.string(), accountId: z.string().nullable() }),
+  output: ReopenSummarySchema,
+});
+
+export const forkAgent = defineRpc({
+  name: "paseo-pulse.agents.fork",
+  input: z.object({ agentId: z.string(), to: z.string().optional() }),
+  output: z.object({ agentId: z.string(), title: z.string() }),
+});
+
+export const testAlert = defineRpc({
+  name: "paseo-pulse.alerts.test",
+  input: z.object({ url: z.string().trim().url() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const getTimeReport = defineRpc({
+  name: "paseo-pulse.time.report",
+  input: TimeFilterSchema,
+  output: TimeReportSchema,
+});
+
+export const exportTimeReport = defineRpc({
+  name: "paseo-pulse.time.export",
+  input: z.object({
+    filter: TimeFilterSchema,
+    format: TimeExportFormatSchema,
+    granularity: TimeExportGranularitySchema.default("summary"),
+    saveToDisk: z.boolean().default(true),
+  }),
+  output: TimeExportResultSchema,
+});
+
+export const sendTimeReportWebhook = defineRpc({
+  name: "paseo-pulse.time.webhook",
+  input: z.object({
+    filter: TimeFilterSchema,
+    url: z.string().trim().url().optional(),
+  }),
+  output: z.object({ ok: z.literal(true) }),
+});

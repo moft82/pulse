@@ -1,0 +1,64 @@
+# Pulse AI for VS Code
+
+**Standalone AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account terminal switching for VS Code, Cursor, Windsurf, and Antigravity IDE.**
+
+Works **100% standalone** (no external daemon required) across **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, and **Grok CLI**.
+
+---
+
+## Features
+
+- **Status Bar Telemetry**:
+  - Live today's project AI time (`$(pulse) 1h 42m`) — click to open the Pulse Dashboard.
+  - Active AI account & peak quota (`$(account) Claude: rnd · 34%`) — click to switch accounts via QuickPick.
+- **Automatic Per-Project Time Tracking (Zero Setup)**:
+  - Parses local **Claude Code** (`~/.claude/projects/**/*.jsonl`) and **Codex CLI** (`~/.codex/sessions/**/*.jsonl`) session transcripts automatically with mtime+size caching.
+  - Captures **Antigravity (`agy`)** and **Grok** terminal sessions via VS Code's Terminal Shell Execution API.
+  - Unifies Git worktrees under one project root and deduplicates overlapping parallel intervals (`Wall-Clock` vs `Active AI`).
+- **Model Efficiency & Standup Digests**:
+  - Compares per-model average turn time, turn count, and success rate (`%`).
+  - One-click **Daily / 7-Day Standup Digest** copy for Slack or Notion, plus **Markdown, UTF-8 BOM CSV, and JSON** exports.
+- **Policy-Safe Multi-Account Terminal Switching**:
+  - Injects `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME` into integrated terminals via VS Code's `environmentVariableCollection`.
+  - Pin specific workspace folders to dedicated work/personal accounts.
+  - Strictly enforces vendor ToS/AUP: **Antigravity** is single official login + manual-only quota check (60s cooldown); **Grok** is context-isolation only.
+  - Automatically detects existing isolated accounts from `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` with zero re-login.
+- **Bilingual UI**: Automatic English & Korean (`en` / `ko`) support matching your VS Code locale.
+
+---
+
+## Commands
+
+- `Pulse: Open Dashboard`
+- `Pulse: Switch AI Account`
+- `Pulse: Copy Daily Standup Digest`
+- `Pulse: Copy 7-Day Standup Digest`
+- `Pulse: Refresh Quotas`
+- `Pulse: Export Project Time Report`
+- `Pulse: Open Terminal with Active Account`
+
+---
+
+## Development & Packaging
+
+```bash
+git clone https://github.com/moft82/pulse-vscode.git
+cd pulse-vscode
+npm install
+npm run typecheck
+npm test
+npm run package   # produces pulse-vscode-0.1.0.vsix
+```
+
+Install the local `.vsix` in VS Code / Cursor / Antigravity IDE:
+```bash
+code --install-extension pulse-vscode-0.1.0.vsix
+```
+
+---
+
+## Security & License
+
+All state, caches, and exports stay strictly local under `~/.pulse-vscode/` (`0700`/`0600`). OAuth tokens and API keys are never written to time ledgers or exported reports.
+
+MIT License © 2026 [moft82](https://github.com/moft82).
