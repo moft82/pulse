@@ -140,8 +140,8 @@
     }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --sourcemap",
-    "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --sourcemap --watch",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --alias:zod=./node_modules/zod --sourcemap",
+    "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --alias:zod=./node_modules/zod --sourcemap --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "package": "npm run build && npx @vscode/vsce package --no-dependencies"
