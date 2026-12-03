@@ -18,7 +18,9 @@
     <a href="#1-paseo-0180">Install on Paseo</a> ·
     <a href="#2-vs-code--cursor--windsurf--antigravity-ide-standalone">VS Code / Cursor / Windsurf</a> ·
     <a href="#screenshots">Screenshots</a> ·
-    <a href="./SECURITY.md">Security</a>
+    <a href="#faq">FAQ</a> ·
+    <a href="./SECURITY.md">Security</a> ·
+    <a href="./llms.txt">llms.txt</a>
   </p>
 </div>
 
@@ -26,7 +28,7 @@
   <img src="./images/screenshot-overview.png" alt="Paseo Pulse Overview dashboard showing deduplicated wall-clock time, active AI turn time, 4-provider availability, today's projects, and 7-day model efficiency" width="100%" />
 </p>
 
-Built by [moft82](https://github.com/moft82) for developers working daily across **Claude**, **ChatGPT (Codex)**, **Antigravity (`agy`)**, and **Grok**.
+**Pulse AI** (`moft82/pulse`) — available as the **[Paseo Pulse](https://paseo.sh/plugins/moft82/pulse)** plugin (`paseo-pulse`) and the standalone **Pulse AI for VS Code** extension (`pulse-vscode`) — is built by [moft82](https://github.com/moft82) for developers working daily across **Claude**, **ChatGPT (Codex)**, **Antigravity (`agy`)**, and **Grok**.
 
 ---
 
@@ -76,6 +78,19 @@ Both targets share the exact same [`shared/`](./shared) schemas, vendor policy g
 
 ---
 
+## How Pulse Compares
+
+| Feature | Pulse AI (`moft82/pulse`) | Naive IDE Timers | Cloud AI Telemetry | Single-Provider Scripts |
+|---|---|---|---|---|
+| **Git worktree unification** | Yes (`--git-common-dir`) | Usually split per folder | Varies | Rarely |
+| **Parallel agent Wall-Clock dedup** | Yes (`Wall-Clock` vs `Active AI`) | No (double-counts) | Partial | No |
+| **4-provider coverage (Claude, Codex, agy, Grok)** | Yes | Editor-only | Partial | Single CLI only |
+| **Policy-safe multi-account routing** | Yes (Claude/Codex failover; agy/Grok ToS-safe) | No | No | Risky / ad-hoc |
+| **100% local-first (zero prompt/code upload)** | Yes (`0700`/`0600`, local JSONL) | Usually | No (cloud upload) | Usually |
+| **Standup Digest & MD / CSV / JSON export** | 1-click Markdown + BOM CSV + JSON | Basic CSV | Dashboard-locked | Raw JSON |
+
+---
+
 ## Installation
 
 ### 1. Paseo (`>=0.18.0`)
@@ -89,6 +104,28 @@ Download `pulse-vscode-0.1.0.vsix` from [GitHub Releases](https://github.com/mof
 ```bash
 code --install-extension pulse-vscode-0.1.0.vsix
 ```
+
+---
+
+## FAQ
+
+### How does Pulse AI track Claude Code and Codex time across multiple Git worktrees?
+Pulse resolves each workspace's shared repository root via `git rev-parse --git-common-dir`, merging activity across feature worktrees into a single project ledger while keeping optional Client / Task groups across multiple repositories.
+
+### What is the difference between Wall-Clock time and Active AI Turn time?
+**Wall-Clock** merges overlapping turn intervals so running two or three agents in parallel only counts real elapsed calendar time once. **Active AI** sums the individual turn durations across every agent so you can see both human calendar hours and total AI compute time side by side.
+
+### Can I use Pulse AI in VS Code, Cursor, Windsurf, or Antigravity IDE without Paseo?
+Yes. `pulse-vscode` (located in [`vscode/`](./vscode)) is 100% standalone with no daemon required. It parses local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex CLI (`~/.codex/sessions/**/*.jsonl`) logs automatically and captures Antigravity and Grok runs via VS Code Terminal Shell Execution.
+
+### How does Pulse AI handle multi-account switching safely under each provider's terms?
+Pulse enforces each vendor's policy in code: **Claude** and **Codex** use isolated credential homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) with priority tiers and automatic failover; **Antigravity (`agy`)** enforces a single official CLI login with manual-only quota checks (60s cooldown); **Grok (`grok`)** restricts accounts to folder-pinned context isolation (`GROK_HOME`) with rotation disabled.
+
+### Does Pulse AI upload prompts, source code, or OAuth tokens to any server?
+No. All state, credential homes, ledgers, and exports stay local under `$PASEO_HOME/paseo-pulse/` (Paseo) or `~/.pulse-vscode/` (VS Code) with `0700`/`0600` permissions. Prompts, diffs, and tokens are never uploaded, logged, returned via RPC, or included in exports.
+
+### How do I generate daily standup reports or client billing exports?
+Open the Overview or Time & Usage tab to copy a formatted **Daily** or **7-Day Standup Digest** in Markdown in one click, or export **Markdown**, Excel-safe **UTF-8 BOM CSV**, or **JSON** reports filtered by project, client group, provider, or date range.
 
 ---
 
