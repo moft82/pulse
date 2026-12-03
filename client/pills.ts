@@ -5,13 +5,14 @@ import type {
   PluginClientContext,
 } from "@getpaseo/plugin/client";
 import { formatPercent, peakUsage, shortLabel } from "../shared/format";
-import { FAMILY_LABEL, fallbackFamilies, type AccountView, type StateView } from "../shared/model";
+import { FAMILY_LABEL, FamilySchema, fallbackFamilies, type AccountView, type Family, type StateView } from "../shared/model";
 import { policyOf } from "../shared/policy";
 import { forkAgent, redeemReset, setAgentAccount } from "../shared/rpc";
 import type { AccountsStore } from "./store";
 
 const PAGE_SIZE = 200;
 const MAX_PAGES = 10;
+const MAX_DIRECT_PILLS = 4;
 
 interface TrackedAgent {
   id: string;
@@ -19,12 +20,17 @@ interface TrackedAgent {
   provider: string;
 }
 
+interface PillSpec {
+  id: string;
+  button: PluginButton;
+}
+
 /**
- * Adds a composer pill to every active agent chat composer for quick in-chat account switching:
- * - Shows current account name (+ "(after this turn)" when a deferred switch is queued)
- * - Lists all accounts of that provider with live usage % (and "Continue on … (new agent)" for Codex)
- * - Offers "Follow default", banked reset redemption, and cross-provider fork when exhausted
- * - Loads older agents across up to 10 pages so long-lived chats keep their switcher pill
+ * Adds quick account-switching pills directly above every active agent's chat input (`addComposerPill`):
+ * - When a provider has 2–4 usable accounts, shows 1-click direct switch pills for each account
+ *   (active account shows a checkmark & opens the full menu; other accounts switch immediately on click).
+ * - When there are >4 accounts, collapses cleanly into a single dropdown menu pill.
+ * - Loads older agents across up to 10 pages so long-lived chats keep their switcher pills.
  */
 export function contributePills(client: PluginClientContext, store: AccountsStore): () => void {
   const agents = new Map<string, TrackedAgent>();
@@ -35,36 +41,41 @@ export function contributePills(client: PluginClientContext, store: AccountsStor
   function sync(): void {
     if (stopped) return;
     const state = store.current.state;
-    for (const [agentId, pill] of pills) {
-      if (!agents.has(agentId)) {
-        pill.registration.remove();
-        pills.delete(agentId);
+    const desired = new Map<string, { agent: TrackedAgent; spec: PillSpec }>();
+
+    if (state) {
+      for (const agent of agents.values()) {
+        for (const spec of pillsFor(client, store, state, agent)) {
+          desired.set(`${agent.id}::${spec.id}`, { agent, spec });
+        }
       }
     }
-    for (const agent of agents.values()) {
-      const button = state ? buttonFor(client, store, state, agent) : null;
-      const existing = pills.get(agent.id);
-      if (!button) {
-        existing?.registration.remove();
-        pills.delete(agent.id);
-        continue;
+
+    for (const [compositeKey, pill] of pills) {
+      if (!desired.has(compositeKey)) {
+        pill.registration.remove();
+        pills.delete(compositeKey);
       }
-      const key = JSON.stringify([button.label, button.title, button.icon, menuKey(button)]);
+    }
+
+    for (const [compositeKey, { agent, spec }] of desired) {
+      const key = JSON.stringify([spec.button.label, spec.button.title, spec.button.icon, menuKey(spec.button)]);
+      const existing = pills.get(compositeKey);
       if (existing) {
         if (existing.key !== key) {
-          existing.registration.update(button);
+          existing.registration.update(spec.button);
           existing.key = key;
         }
         continue;
       }
       try {
         const registration = client.addComposerPill({
-          id: "account",
+          id: spec.id,
           workspaceId: agent.workspaceId,
           agentId: agent.id,
-          button,
+          button: spec.button,
         });
-        pills.set(agent.id, { registration, key });
+        pills.set(compositeKey, { registration, key });
       } catch (error) {
         console.warn("[paseo-pulse] could not add composer pill:", error);
       }
@@ -134,18 +145,26 @@ export function contributePills(client: PluginClientContext, store: AccountsStor
   };
 }
 
-function buttonFor(client: PluginClientContext, store: AccountsStore, state: StateView, agent: TrackedAgent): PluginButton | null {
-  if (!state.showComposerPill || state.operatingMode === "opencodex") return null;
-  const family = state.providers[agent.provider];
-  if (!family) return null;
+function resolveFamily(state: StateView, provider: string): Family | undefined {
+  return (
+    state.providers[provider] ??
+    (provider === "antigravity" ? "agy" : FamilySchema.safeParse(provider).data)
+  );
+}
+
+function pillsFor(client: PluginClientContext, store: AccountsStore, state: StateView, agent: TrackedAgent): PillSpec[] {
+  if (!state.showComposerPill || state.operatingMode === "opencodex") return [];
+  const family = resolveFamily(state, agent.provider);
+  if (!family) return [];
   const policy = policyOf(family);
   const accounts = state.accounts.filter((account) => account.family === family);
+  const usableAccounts = accounts.filter((account) => account.status !== "signed_out" && account.status !== "disabled");
   const route = state.agents.find((entry) => entry.agentId === agent.id);
   const current =
     accounts.find((account) => account.id === route?.accountId) ??
     accounts.find((account) => account.isDefault) ??
     accounts[0];
-  if (!current) return null;
+  if (!current) return [];
 
   const resets = current.usage?.resets ?? null;
   const offerReset = resets !== null && (current.status === "limited" || resets.usableNow);
@@ -160,18 +179,19 @@ function buttonFor(client: PluginClientContext, store: AccountsStore, state: Sta
         )
       : [];
 
-  if (accounts.length < 2 && !(current.status === "limited" && (offerReset || crossTargets.length > 0))) return null;
+  if (accounts.length < 2 && !(current.status === "limited" && (offerReset || crossTargets.length > 0))) return [];
 
   const movable = route?.movable ?? true;
   const choose = (accountId: string | null) => async () => {
     await store.rpc(setAgentAccount, { agentId: agent.id, accountId });
   };
 
+  // Build full menu for the active account pill (or single dropdown when >4 accounts)
   const items: PluginButtonMenuEntry[] = [];
   const wayOut: PluginButtonMenuEntry[] = [];
 
   if (offerReset && resets) {
-    const resetEntry: PluginButtonMenuEntry = {
+    wayOut.push({
       kind: "item",
       id: "use-reset",
       title: `Use banked reset on ${current.label} (${resets.available} left)`,
@@ -183,16 +203,14 @@ function buttonFor(client: PluginClientContext, store: AccountsStore, state: Sta
           await store.rpc(redeemReset, { accountId: current.id, agentId: agent.id });
         },
       },
-    };
-    if (current.status === "limited") wayOut.push(resetEntry);
-    else items.push(resetEntry);
+    });
   }
 
   for (const target of crossTargets) {
     wayOut.push({
       kind: "item",
-      id: `fork-${target}`,
-      title: `Continue on ${FAMILY_LABEL[target]} (new agent)`,
+      id: `fork:${target}`,
+      title: `Fork to ${FAMILY_LABEL[target]} (new agent)`,
       icon: "GitFork",
       behavior: {
         kind: "action",
@@ -204,23 +222,25 @@ function buttonFor(client: PluginClientContext, store: AccountsStore, state: Sta
   }
 
   if (wayOut.length > 0) {
-    items.push(...wayOut, { kind: "separator", id: "way-out-divider" });
+    items.push(...wayOut, { kind: "separator", id: "sep-wayout" });
   }
 
   if (policy.supportsMultiAccount) {
-    for (const [index, account] of accounts.entries()) {
+    for (const account of accounts) {
+      const active = account.id === current.id;
+      const unavailable = account.status === "signed_out" || account.status === "disabled";
+      const label = !active && !movable ? `Continue on ${menuLabel(account)} (new agent)` : menuLabel(account);
       items.push({
         kind: "item",
-        id: `account-${index}`,
-        title: account.id === current.id || movable ? menuTitle(account) : `Continue on ${account.label} (new agent)`,
-        icon: account.id === current.id ? "CircleCheck" : movable ? "Circle" : "CopyPlus",
-        disabled: account.status === "signed_out" || account.status === "disabled" || account.id === current.id,
+        id: `acc:${account.id}`,
+        title: label,
+        icon: active ? "Check" : account.status === "limited" ? "CircleAlert" : "CircleUserRound",
+        disabled: active || unavailable,
         behavior: { kind: "action", onPress: choose(account.id) },
       });
     }
   }
 
-  items.push({ kind: "separator", id: "manage-divider" });
   if (policy.supportsMultiAccount && route?.pinned && movable) {
     const fallback = accounts.find((account) => account.isDefault);
     items.push({
@@ -246,26 +266,71 @@ function buttonFor(client: PluginClientContext, store: AccountsStore, state: Sta
   });
 
   const pending = route?.pendingAccountId ? " (queued)" : "";
-  return {
-    title: `${FAMILY_LABEL[family]}: ${current.label}${current.email && current.email !== current.label ? ` (${current.email})` : ""}`,
-    icon: current.status === "limited" ? "CircleAlert" : "CircleUserRound",
-    label: `${shortLabel(current)}${pending}`,
-    behavior: { kind: "menu", items },
-  };
+
+  // Direct 1-click switch pills when 2..4 usable accounts exist for a multi-account provider
+  if (policy.supportsMultiAccount && usableAccounts.length >= 2 && usableAccounts.length <= MAX_DIRECT_PILLS) {
+    const specs: PillSpec[] = [];
+    for (const account of usableAccounts) {
+      const isCurrent = account.id === current.id;
+      const pct = usagePctSuffix(account);
+      if (isCurrent) {
+        specs.push({
+          id: `account:${account.id}`,
+          button: {
+            title: `${FAMILY_LABEL[family]}: ${account.label} (active) — click for menu`,
+            icon: account.status === "limited" ? "CircleAlert" : "Check",
+            label: `${shortLabel(account)}${pct}${pending}`,
+            behavior: { kind: "menu", items },
+          },
+        });
+      } else {
+        specs.push({
+          id: `account:${account.id}`,
+          button: {
+            title: movable
+              ? `Switch ${FAMILY_LABEL[family]} to ${account.label}`
+              : `Continue on ${account.label} (new agent)`,
+            icon: account.status === "limited" ? "CircleAlert" : "CircleUserRound",
+            label: `${shortLabel(account)}${pct}`,
+            behavior: { kind: "action", onPress: choose(account.id) },
+          },
+        });
+      }
+    }
+    return specs;
+  }
+
+  // Fallback: single compact dropdown pill (>4 accounts or single-account reset/fork)
+  return [
+    {
+      id: "account",
+      button: {
+        title: `${FAMILY_LABEL[family]}: ${current.label}${current.email && current.email !== current.label ? ` (${current.email})` : ""}`,
+        icon: current.status === "limited" ? "CircleAlert" : "CircleUserRound",
+        label: `${shortLabel(current)}${pending}`,
+        behavior: { kind: "menu", items },
+      },
+    },
+  ];
 }
 
-function menuTitle(account: AccountView): string {
-  if (account.status === "signed_out") return `${account.label} — signed out`;
-  if (account.status === "disabled") return `${account.label} — disabled`;
-  if (account.status === "limited") return `${account.label} — limit reached`;
+function usagePctSuffix(account: AccountView): string {
+  if (account.status === "limited") return " · 100%";
   const peak = account.usage ? peakUsage(account.usage.windows) : null;
-  return peak ? `${account.label} — ${formatPercent(peak.usedPercent)} used` : account.label;
+  return peak ? ` · ${formatPercent(peak.usedPercent)}` : "";
+}
+
+function menuLabel(account: AccountView): string {
+  if (account.status === "signed_out") return `${account.label} · signed out`;
+  if (account.status === "disabled") return `${account.label} · disabled`;
+  if (account.status === "limited") return `${account.label} · limited`;
+  const peak = account.usage ? peakUsage(account.usage.windows) : null;
+  return peak ? `${account.label} · ${formatPercent(peak.usedPercent)}` : account.label;
 }
 
 function menuKey(button: PluginButton): string {
-  return button.behavior.kind === "menu"
-    ? button.behavior.items
-        .map((item) => (item.kind === "item" ? `${item.id}:${item.title}:${String(item.icon)}:${item.disabled}` : item.id))
-        .join("|")
-    : "";
+  if (button.behavior.kind !== "menu") return button.behavior.kind;
+  return button.behavior.items
+    .map((entry) => (entry.kind === "separator" ? "-" : `${entry.id}:${entry.title}:${entry.disabled ? 1 : 0}`))
+    .join("|");
 }
