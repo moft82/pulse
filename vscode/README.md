@@ -46,8 +46,8 @@ Works **100% standalone** (no external daemon required) across **Claude Code**, 
 ## Development & Packaging
 
 ```bash
-git clone https://github.com/moft82/pulse-vscode.git
-cd pulse-vscode
+git clone https://github.com/moft82/pulse.git
+cd pulse/vscode
 npm install
 npm run typecheck
 npm test
