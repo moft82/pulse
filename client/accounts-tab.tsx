@@ -29,7 +29,7 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
   const text = useText(theme);
   const toast = useToast();
   const { t } = useTranslation(messages);
-  const [addingFamily, setAddingFamily] = useState<Family | null>(null);
+  const [loginTarget, setLoginTarget] = useState<{ family: Family; accountId?: string; label?: string } | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copyingDigest, setCopyingDigest] = useState(false);
@@ -96,7 +96,7 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
               icon="Plus"
               label={family === "grok" ? t("addGrokProfile") : t("addAccount")}
               disabled={!installed}
-              onPress={() => setAddingFamily(family)}
+              onPress={() => setLoginTarget({ family })}
             />
           ) : null}
         </View>
@@ -122,6 +122,7 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
                 store={store}
                 refreshing={refreshingId === account.id}
                 onRefresh={() => void runManualRefresh(account)}
+                onSignIn={() => setLoginTarget({ family: account.family, accountId: account.id, label: account.label })}
                 onRename={() => setRenaming(account)}
                 onConfirm={(action) => setConfirming({ account, action })}
               />
@@ -176,8 +177,16 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
         {families.map(renderFamilySection)}
       </View>
 
-      {addingFamily ? (
-        <AddAccountModal theme={theme} family={addingFamily} state={state} store={store} onClose={() => setAddingFamily(null)} />
+      {loginTarget ? (
+        <AddAccountModal
+          theme={theme}
+          family={loginTarget.family}
+          accountId={loginTarget.accountId}
+          accountLabel={loginTarget.label}
+          state={state}
+          store={store}
+          onClose={() => setLoginTarget(null)}
+        />
       ) : null}
       {renaming ? (
         <RenameModal theme={theme} account={renaming} store={store} onClose={() => setRenaming(null)} />
@@ -204,6 +213,7 @@ function AccountCard({
   store,
   refreshing,
   onRefresh,
+  onSignIn,
   onRename,
   onConfirm,
 }: {
@@ -215,6 +225,7 @@ function AccountCard({
   store: AccountsStore;
   refreshing: boolean;
   onRefresh(): void;
+  onSignIn(): void;
   onRename(): void;
   onConfirm(action: "remove" | "signout"): void;
 }) {
@@ -295,15 +306,26 @@ function AccountCard({
           </View>
         </Pressable>
 
-        <Button
-          theme={theme}
-          size="small"
-          icon="RefreshCw"
-          busy={refreshing}
-          label={refreshing ? t("checking") : t("refresh")}
-          disabled={account.status === "signed_out"}
-          onPress={onRefresh}
-        />
+        {account.status === "signed_out" && policy.supportsMultiAccount ? (
+          <Button
+            theme={theme}
+            size="small"
+            tone="primary"
+            icon="LogIn"
+            label={t("signIn")}
+            onPress={onSignIn}
+          />
+        ) : (
+          <Button
+            theme={theme}
+            size="small"
+            icon="RefreshCw"
+            busy={refreshing}
+            label={refreshing ? t("checking") : t("refresh")}
+            disabled={account.status === "signed_out"}
+            onPress={onRefresh}
+          />
+        )}
       </View>
 
       {/* Usage windows summary (top 2 when collapsed, all when expanded) */}
@@ -587,12 +609,16 @@ function ConfirmAccountModal({
 function AddAccountModal({
   theme,
   family,
+  accountId,
+  accountLabel,
   state,
   store,
   onClose,
 }: {
   theme: Theme;
   family: Family;
+  accountId?: string;
+  accountLabel?: string;
   state: StateView;
   store: AccountsStore;
   onClose(): void;
@@ -612,15 +638,15 @@ function AddAccountModal({
 
   useEffect(() => {
     if (login?.step === "done") {
-      toast.show(`Connected ${FAMILY_LABEL[family]} account`, { variant: "success" });
+      toast.show(`Connected ${accountLabel ?? FAMILY_LABEL[family]}`, { variant: "success" });
       onClose();
     }
-  }, [login?.step, family, onClose, toast]);
+  }, [login?.step, accountLabel, family, onClose, toast]);
 
   const begin = async (method: "browser" | "code") => {
     setBusy(true);
     try {
-      const started = await store.rpc(startLogin, { family, method });
+      const started = await store.rpc(startLogin, { family, method, ...(accountId ? { accountId } : {}) });
       setLoginId(started.id);
     } catch (error) {
       toast.error(describe(error));
@@ -650,7 +676,11 @@ function AddAccountModal({
   const activeUrl = login?.codeUrl ?? login?.url ?? null;
 
   return (
-    <Modal title={`Add ${FAMILY_LABEL[family]} account`} open onOpenChange={(open) => !open && void cancel()}>
+    <Modal
+      title={accountLabel ? `Sign in · ${accountLabel} (${FAMILY_LABEL[family]})` : `Add ${FAMILY_LABEL[family]} account`}
+      open
+      onOpenChange={(open) => !open && void cancel()}
+    >
       <Modal.Content>
         {!login ? (
           <View style={{ gap: 12 }}>
