@@ -152,6 +152,11 @@ function resolveFamily(state: StateView, provider: string): Family | undefined {
   );
 }
 
+function safeId(prefix: string, raw: string): string {
+  const clean = raw.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+  return `${prefix}-${clean || "item"}`;
+}
+
 function pillsFor(client: PluginClientContext, store: AccountsStore, state: StateView, agent: TrackedAgent): PillSpec[] {
   if (!state.showComposerPill || state.operatingMode === "opencodex") return [];
   const family = resolveFamily(state, agent.provider);
@@ -209,7 +214,7 @@ function pillsFor(client: PluginClientContext, store: AccountsStore, state: Stat
   for (const target of crossTargets) {
     wayOut.push({
       kind: "item",
-      id: `fork:${target}`,
+      id: safeId("fork", target),
       title: `Fork to ${FAMILY_LABEL[target]} (new agent)`,
       icon: "GitFork",
       behavior: {
@@ -232,7 +237,7 @@ function pillsFor(client: PluginClientContext, store: AccountsStore, state: Stat
       const label = !active && !movable ? `Continue on ${menuLabel(account)} (new agent)` : menuLabel(account);
       items.push({
         kind: "item",
-        id: `acc:${account.id}`,
+        id: safeId("acc", account.id),
         title: label,
         icon: active ? "Check" : account.status === "limited" ? "CircleAlert" : "CircleUserRound",
         disabled: active || unavailable,
@@ -275,7 +280,7 @@ function pillsFor(client: PluginClientContext, store: AccountsStore, state: Stat
       const pct = usagePctSuffix(account);
       if (isCurrent) {
         specs.push({
-          id: `account:${account.id}`,
+          id: safeId("account", account.id),
           button: {
             title: `${FAMILY_LABEL[family]}: ${account.label} (active) — click for menu`,
             icon: account.status === "limited" ? "CircleAlert" : "Check",
@@ -285,7 +290,7 @@ function pillsFor(client: PluginClientContext, store: AccountsStore, state: Stat
         });
       } else {
         specs.push({
-          id: `account:${account.id}`,
+          id: safeId("account", account.id),
           button: {
             title: movable
               ? `Switch ${FAMILY_LABEL[family]} to ${account.label}`
