@@ -26,6 +26,7 @@ import {
   startLogin,
   submitLoginCode,
   testAlert,
+  testOpenCodexGateway,
   upsertProjectGroup,
 } from "./shared/rpc";
 import { AgyAdapter } from "./server/adapters/agy";
@@ -171,6 +172,7 @@ export default function contribute(server: PluginServerContext) {
     await sendAlert(url, "Test alert", "Alerts from paseo-pulse arrive here.");
     return { ok: true as const };
   });
+  server.handle(testOpenCodexGateway, ({ url, apiKey }) => service.testOpenCodexGateway(url, apiKey));
 
   // Project time tracking & export RPCs
   server.handle(getTimeReport, (filter) => service.timeReport(filter));

@@ -10,8 +10,12 @@ export const preferences = defineSettings({
   scope: "host",
   version: 1,
   schema: z.object({
-    /** Operating mode: `direct` handles routing/quotas + telemetry; `opencodex` disables env/failover hooks for OpenCodex gateway coexistence. */
+    /** Operating mode: `direct` handles routing/quotas + telemetry; `opencodex` delegates routing to an OpenCodex gateway. */
     operatingMode: OperatingModeSchema.default("direct"),
+    /** Optional remote OpenCodex gateway URL (e.g. http://192.168.0.10:10100). Leave empty for local ocx defaults. */
+    opencodexUrl: z.string().trim().max(500).default(""),
+    /** Optional API key / auth token issued by the OpenCodex gateway. Never exposed in logs, RPC state, or exports. */
+    opencodexApiKey: z.string().trim().max(500).default(""),
     /** Move an agent to another account of the same provider when allowed by vendor policy (Claude/Codex). */
     autoSwitch: z.boolean().default(true),
     /** After an automatic switch, send a follow-up so the interrupted turn keeps going. */

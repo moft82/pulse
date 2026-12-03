@@ -12,7 +12,7 @@ import {
 import { Text, View } from "react-native";
 import type { Family } from "../shared/model";
 import { preferences } from "../shared/preferences";
-import { testAlert } from "../shared/rpc";
+import { testAlert, testOpenCodexGateway } from "../shared/rpc";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { useText } from "./ui";
@@ -75,6 +75,42 @@ export function PreferencesScreen({
             ]}
             onValueChange={(val) => update({ operatingMode: val === "opencodex" ? "opencodex" : "direct" })}
           />
+          {values.operatingMode === "opencodex" ? (
+            <>
+              <SettingsInput
+                label={t("settingsOpencodexUrl")}
+                hint={t("settingsOpencodexUrlHint")}
+                initialValue={values.opencodexUrl}
+                placeholder="http://192.168.0.10:10100"
+                onChangeText={(opencodexUrl) => update({ opencodexUrl })}
+              />
+              <SettingsInput
+                label={t("settingsOpencodexApiKey")}
+                hint={t("settingsOpencodexApiKeyHint")}
+                initialValue={values.opencodexApiKey}
+                placeholder="ocx-..."
+                onChangeText={(opencodexApiKey) => update({ opencodexApiKey })}
+              />
+              <SettingsAction
+                label={t("settingsOpencodexTest")}
+                hint={t("settingsOpencodexTestHint")}
+                actionLabel={t("settingsOpencodexTestAction")}
+                disabled={!values.opencodexUrl.trim()}
+                onPress={() =>
+                  void store
+                    .rpc(
+                      testOpenCodexGateway,
+                      { url: values.opencodexUrl.trim(), apiKey: values.opencodexApiKey.trim() },
+                      { skipStateRefresh: true },
+                    )
+                    .then((res) =>
+                      toast.show(`OpenCodex connected (${res.modelCount} model(s))`, { variant: "success" }),
+                    )
+                    .catch((error: unknown) => toast.error(describe(error)))
+                }
+              />
+            </>
+          ) : null}
         </SettingsCard>
       </SettingsSection>
 

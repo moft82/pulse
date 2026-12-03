@@ -240,11 +240,19 @@ export class Service {
 
   async onSessionOpen(request: PluginSessionOpenRequest, context: PluginHookContext): Promise<PluginSessionOpenRequest | undefined> {
     this.attach(context.paseo);
-    // OpenCodex gateway mode: never inject CLAUDE_CONFIG_DIR / CODEX_HOME / GROK_HOME or override routing.
-    if (this.prefs.operatingMode === "opencodex") return undefined;
     const map = await this.families.resolve(context.paseo);
     const family = map[request.provider];
     if (!family) return undefined;
+
+    // OpenCodex gateway mode: never inject CLAUDE_CONFIG_DIR / CODEX_HOME / GROK_HOME.
+    // If a remote OpenCodex gateway URL is configured, inject only the gateway URL & API key.
+    if (this.prefs.operatingMode === "opencodex") {
+      const gatewayUrl = this.prefs.opencodexUrl.trim();
+      if (!gatewayUrl) return undefined;
+      const patch = openCodexEnvPatch(family, gatewayUrl, this.prefs.opencodexApiKey.trim());
+      if (Object.keys(patch).length === 0) return undefined;
+      return { ...request, env: applyEnvPatch(request.env, patch) };
+    }
 
     await this.ensureFamily(family);
     const now = Date.now();
@@ -827,6 +835,7 @@ export class Service {
       fallbackOrder: this.prefs.fallbackOrder,
       projectGroups: state.projectGroups,
       operatingMode: this.prefs.operatingMode,
+      opencodexConfigured: this.prefs.operatingMode === "opencodex" && Boolean(this.prefs.opencodexUrl.trim()),
       warnings: this.prefs.operatingMode === "opencodex" ? [] : warnings,
     };
   }
@@ -1558,6 +1567,27 @@ export class Service {
       .catch(() => undefined);
   }
 
+  async testOpenCodexGateway(url: string, apiKey?: string): Promise<{ ok: true; modelCount: number }> {
+    const normalized = normalizeGatewayUrl(url);
+    const key = (apiKey ?? this.prefs.opencodexApiKey).trim();
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (key) {
+      headers.Authorization = `Bearer ${key}`;
+      headers["x-opencodex-api-key"] = key;
+    }
+    const res = await fetch(`${normalized.v1}/models`, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) {
+      throw new Error(`OpenCodex gateway returned HTTP ${res.status}`);
+    }
+    const data = (await res.json().catch(() => ({}))) as { data?: unknown[]; models?: unknown[] };
+    const list = Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : [];
+    return { ok: true, modelCount: list.length };
+  }
+
   private async legacyConflictWarning(): Promise<string | null> {
     if (this.conflictCache && Date.now() - this.conflictCache.at < 30_000) return this.conflictCache.warning;
     const warning = await checkLegacyPluginConflict();
@@ -1587,6 +1617,45 @@ export class Service {
     await sendAlert(url, title, message).catch((error: unknown) => {
       console.warn("[paseo-pulse] alert webhook failed:", describe(error));
     });
+  }
+}
+
+function normalizeGatewayUrl(raw: string): { root: string; v1: string } {
+  const clean = raw.trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(clean)) {
+    throw new Error("Gateway URL must start with http:// or https://");
+  }
+  const root = clean.endsWith("/v1") ? clean.slice(0, -3) : clean;
+  const v1 = `${root}/v1`;
+  return { root, v1 };
+}
+
+function openCodexEnvPatch(family: Family, url: string, apiKey: string): Record<string, string | null> {
+  let normalized: { root: string; v1: string };
+  try {
+    normalized = normalizeGatewayUrl(url);
+  } catch {
+    return {};
+  }
+  switch (family) {
+    case "claude":
+      return {
+        ANTHROPIC_BASE_URL: normalized.root,
+        ...(apiKey ? { ANTHROPIC_AUTH_TOKEN: apiKey, ANTHROPIC_API_KEY: apiKey } : {}),
+      };
+    case "codex":
+      return {
+        OPENAI_BASE_URL: normalized.v1,
+        ...(apiKey ? { OPENAI_API_KEY: apiKey } : {}),
+      };
+    case "grok":
+      return {
+        OPENAI_BASE_URL: normalized.v1,
+        ...(apiKey ? { XAI_API_KEY: apiKey } : {}),
+      };
+    case "agy":
+      // Policy guardrail: never touch Antigravity official CLI login.
+      return {};
   }
 }
 

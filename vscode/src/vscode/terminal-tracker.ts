@@ -31,12 +31,32 @@ export function syncTerminalEnvironment(
   state: PulseState,
   workspacePath: string | null,
   operatingMode: "direct" | "opencodex" = "direct",
+  opencodex: { url?: string; apiKey?: string } = {},
 ): void {
   const env = context.environmentVariableCollection;
+  env.clear();
+
   if (operatingMode === "opencodex") {
-    env.clear();
+    const rawUrl = (opencodex.url ?? "").trim().replace(/\/+$/, "");
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return;
+    const root = rawUrl.endsWith("/v1") ? rawUrl.slice(0, -3) : rawUrl;
+    const v1 = `${root}/v1`;
+    const key = (opencodex.apiKey ?? "").trim();
+
+    env.description = new vscode.MarkdownString(
+      `Pulse AI injects OpenCodex gateway environment variables (\`${root}\`) into integrated terminals.`,
+    );
+    env.replace("ANTHROPIC_BASE_URL", root);
+    env.replace("OPENAI_BASE_URL", v1);
+    if (key) {
+      env.replace("ANTHROPIC_AUTH_TOKEN", key);
+      env.replace("ANTHROPIC_API_KEY", key);
+      env.replace("OPENAI_API_KEY", key);
+      env.replace("XAI_API_KEY", key);
+    }
     return;
   }
+
   env.description = new vscode.MarkdownString(
     "Pulse AI injects isolated credential home variables (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`) for the active account.",
   );

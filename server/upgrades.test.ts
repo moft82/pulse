@@ -233,5 +233,35 @@ describe("P0-P2 plugin upgrades", () => {
       { paseo: fakePaseo, signal: new AbortController().signal },
     );
     expect(bypassed).toBeUndefined();
+
+    // When a remote OpenCodex router URL + API key are configured, inject gateway env without CLAUDE_CONFIG_DIR.
+    service.setPreferences(
+      preferences.schema.parse({
+        operatingMode: "opencodex",
+        opencodexUrl: "http://192.168.0.10:10100/",
+        opencodexApiKey: "ocx-secret-test",
+      }),
+    );
+    const routed = await service.onSessionOpen(
+      {
+        agentId: "oc-agent-2",
+        workspaceId: "ws-1",
+        provider: "claude",
+        cwd: dir,
+        reason: "create",
+        purpose: "interactive",
+        title: "Remote OpenCodex chat",
+        background: false,
+        labels: {},
+        metadata: {},
+        tools: [],
+        env: {},
+        mcpServers: {},
+      },
+      { paseo: fakePaseo, signal: new AbortController().signal },
+    );
+    expect(routed?.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+    expect(routed?.env.ANTHROPIC_BASE_URL).toBe("http://192.168.0.10:10100");
+    expect(routed?.env.ANTHROPIC_AUTH_TOKEN).toBe("ocx-secret-test");
   });
 });

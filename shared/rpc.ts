@@ -164,6 +164,18 @@ export const testAlert = defineRpc({
   output: z.object({ ok: z.literal(true) }),
 });
 
+export const testOpenCodexGateway = defineRpc({
+  name: "paseo-pulse.opencodex.test",
+  input: z.object({
+    url: z.string().trim().min(1).max(500),
+    apiKey: z.string().trim().max(500).optional(),
+  }),
+  output: z.object({
+    ok: z.literal(true),
+    modelCount: z.number().int().nonnegative(),
+  }),
+});
+
 export const getTimeReport = defineRpc({
   name: "paseo-pulse.time.report",
   input: TimeFilterSchema,

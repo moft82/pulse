@@ -196,6 +196,8 @@ export const StateViewSchema = z.object({
   projectGroups: z.array(ProjectGroupSchema).default([]),
   /** Active operating mode: direct (multi-account + telemetry) or opencodex (gateway telemetry only). */
   operatingMode: OperatingModeSchema.default("direct"),
+  /** True when operatingMode is opencodex and a remote gateway URL is configured (never exposes raw API key). */
+  opencodexConfigured: z.boolean().default(false),
   warnings: z.array(z.string()),
 });
 export type StateView = z.infer<typeof StateViewSchema>;

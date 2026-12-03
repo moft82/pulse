@@ -64,12 +64,17 @@ export class PulseController implements vscode.Disposable {
       this.accountStatusItem,
       ...registerTerminalTimeTracker(this.ledger, () => this.state, () => void this.refreshStatusAndNotify()),
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
-        if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), this.operatingMode());
+        if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), this.operatingMode(), this.opencodexConfig());
         void this.refreshStatusAndNotify();
       }),
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration("pulse.operatingMode") || e.affectsConfiguration("pulse.language")) {
-          if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), this.operatingMode());
+        if (
+          e.affectsConfiguration("pulse.operatingMode") ||
+          e.affectsConfiguration("pulse.opencodexUrl") ||
+          e.affectsConfiguration("pulse.opencodexApiKey") ||
+          e.affectsConfiguration("pulse.language")
+        ) {
+          if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), this.operatingMode(), this.opencodexConfig());
           if (this.operatingMode() === "opencodex") this.accountStatusItem.hide();
           else this.accountStatusItem.show();
           void this.refreshStatusAndNotify();
@@ -81,6 +86,14 @@ export class PulseController implements vscode.Disposable {
   operatingMode(): "direct" | "opencodex" {
     const mode = vscode.workspace.getConfiguration("pulse").get<string>("operatingMode", "direct");
     return mode === "opencodex" ? "opencodex" : "direct";
+  }
+
+  opencodexConfig(): { url: string; apiKey: string } {
+    const cfg = vscode.workspace.getConfiguration("pulse");
+    return {
+      url: cfg.get<string>("opencodexUrl", "").trim(),
+      apiKey: cfg.get<string>("opencodexApiKey", "").trim(),
+    };
   }
 
   onDidChange(listener: () => void): vscode.Disposable {
@@ -124,7 +137,7 @@ export class PulseController implements vscode.Disposable {
 
     this.installed = await detectInstalledFamilies();
     const mode = this.operatingMode();
-    syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), mode);
+    syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), mode, this.opencodexConfig());
 
     this.timeStatusItem.show();
     if (mode === "direct") this.accountStatusItem.show();
