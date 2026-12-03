@@ -58,7 +58,7 @@ export function contributeCommands(client: PluginClientContext, store: AccountsS
       argumentHint: "",
       context: "workspace",
       onSubmit() {
-        client.openScreen({ screenId: "accounts", params: { tab: "time" } });
+        client.openScreen({ screenId: "pulse", params: { tab: "time" } });
       },
     }),
   );
