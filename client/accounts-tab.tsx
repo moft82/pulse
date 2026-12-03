@@ -30,12 +30,9 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
   const [addingFamily, setAddingFamily] = useState<Family | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [showUninstalled, setShowUninstalled] = useState(false);
   const [renaming, setRenaming] = useState<AccountView | null>(null);
   const [confirming, setConfirming] = useState<{ account: AccountView; action: "remove" | "signout" } | null>(null);
   const families = visibleFamilies(state);
-  const activeFamilies = families.filter((f) => state.installed.includes(f) || state.accounts.some((a) => a.family === f));
-  const missingFamilies = families.filter((f) => !activeFamilies.includes(f));
 
   const policySummary = (family: Family): string | null => {
     if (family === "agy") return t("policyNoteAgy");
@@ -64,7 +61,7 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
     const note = policySummary(family);
 
     return (
-      <View key={family} style={{ gap: 8 }}>
+      <View key={family} style={{ flexBasis: "48%", flexGrow: 1, minWidth: 340, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Text style={text.heading}>{FAMILY_HEADING[family]}</Text>
@@ -96,23 +93,22 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
             </Text>
           </Card>
         ) : (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 10 }}>
+          <View style={{ gap: 8 }}>
             {accounts.map((account) => (
-              <View key={account.id} style={{ flexBasis: "48%", flexGrow: 1, minWidth: 320 }}>
-                <AccountCard
-                  theme={theme}
-                  account={account}
-                  agents={state.agents.filter((ag) => ag.accountId === account.id)}
-                  isNextUp={accounts.length > 1 && nextUpId === account.id}
-                  expanded={expandedId === account.id}
-                  onToggleExpand={() => setExpandedId((cur) => (cur === account.id ? null : account.id))}
-                  store={store}
-                  refreshing={refreshingId === account.id}
-                  onRefresh={() => void runManualRefresh(account)}
-                  onRename={() => setRenaming(account)}
-                  onConfirm={(action) => setConfirming({ account, action })}
-                />
-              </View>
+              <AccountCard
+                key={account.id}
+                theme={theme}
+                account={account}
+                agents={state.agents.filter((ag) => ag.accountId === account.id)}
+                isNextUp={accounts.length > 1 && nextUpId === account.id}
+                expanded={expandedId === account.id}
+                onToggleExpand={() => setExpandedId((cur) => (cur === account.id ? null : account.id))}
+                store={store}
+                refreshing={refreshingId === account.id}
+                onRefresh={() => void runManualRefresh(account)}
+                onRename={() => setRenaming(account)}
+                onConfirm={(action) => setConfirming({ account, action })}
+              />
             ))}
           </View>
         )}
@@ -128,38 +124,10 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
         </Card>
       ))}
 
-      {activeFamilies.map(renderFamilySection)}
-
-      {missingFamilies.length > 0 ? (
-        <View style={{ gap: 10 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showUninstalled }}
-            onPress={() => setShowUninstalled((v) => !v)}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingHorizontal: 12,
-              paddingVertical: 10,
-              borderRadius: 10,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.surface1,
-              opacity: pressed ? 0.75 : 1,
-            })}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <Icon name={showUninstalled ? "ChevronDown" : "ChevronRight"} size={14} color={theme.colors.foregroundMuted} />
-              <Text style={text.small}>
-                {t("uninstalledProviders")}: {missingFamilies.map((f) => FAMILY_LABEL[f]).join(", ")}
-              </Text>
-            </View>
-            <Badge theme={theme} label={t("cliNotFound")} tone="muted" />
-          </Pressable>
-          {showUninstalled ? missingFamilies.map(renderFamilySection) : null}
-        </View>
-      ) : null}
+      {/* 2x2 Provider Grid: Row 1 = Claude | Codex, Row 2 = Antigravity | Grok */}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 14 }}>
+        {families.map(renderFamilySection)}
+      </View>
 
       {addingFamily ? (
         <AddAccountModal theme={theme} family={addingFamily} state={state} store={store} onClose={() => setAddingFamily(null)} />

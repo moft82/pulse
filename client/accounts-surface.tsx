@@ -13,15 +13,15 @@ import { TimeTab } from "./time-tab";
 import { messages } from "./translations";
 import { Badge, Button, Card, SegmentedTabs, TABULAR_NUMS, useText } from "./ui";
 
-type TabId = "overview" | "time" | "accounts" | "projects" | "agents" | "activity";
+type TabId = "accounts" | "overview" | "time" | "projects" | "agents" | "activity";
 
-const VALID_TABS: readonly TabId[] = ["overview", "time", "accounts", "projects", "agents", "activity"];
+const VALID_TABS: readonly TabId[] = ["accounts", "overview", "time", "projects", "agents", "activity"];
 
 export function AccountsSurface({ theme, params, store }: PluginScreenProps & { store: AccountsStore }) {
   const text = useText(theme);
   const { t } = useTranslation(messages);
   const { state, error } = useStore(store);
-  const initialTab = VALID_TABS.includes(params.tab as TabId) ? (params.tab as TabId) : "overview";
+  const initialTab = VALID_TABS.includes(params.tab as TabId) ? (params.tab as TabId) : "accounts";
   const [tab, setTab] = useState<TabId>(initialTab);
   const [syncing, setSyncing] = useState(false);
 
@@ -32,9 +32,9 @@ export function AccountsSurface({ theme, params, store }: PluginScreenProps & { 
   if (!state && !error) return <Loading />;
 
   const tabs: ReadonlyArray<{ id: TabId; label: string; icon: string; count?: number }> = [
+    { id: "accounts", label: t("tabAccounts"), icon: "Users", count: state?.accounts.length },
     { id: "overview", label: t("tabOverview"), icon: "LayoutDashboard" },
     { id: "time", label: t("tabTime"), icon: "Clock" },
-    { id: "accounts", label: t("tabAccounts"), icon: "Users", count: state?.accounts.length },
     { id: "projects", label: t("tabProjects"), icon: "FolderGit2" },
     { id: "agents", label: t("tabAgents"), icon: "Bot", count: state?.agents.length },
     { id: "activity", label: t("tabActivity"), icon: "Activity" },
