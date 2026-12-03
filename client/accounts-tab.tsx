@@ -3,7 +3,7 @@ import { Icon, Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/cli
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { accountSubtitle, folderName, formatAge, formatExtra, formatPercent, formatPlan, formatResetIn, roomTone } from "../shared/format";
-import { FAMILY_HEADING, FAMILY_LABEL, type AccountPriority, type AccountView, type AgentRoute, type Family, type StateView } from "../shared/model";
+import { FAMILY_HEADING, FAMILY_LABEL, type AccountPriority, type AccountView, type Family, type StateView } from "../shared/model";
 import { policyOf } from "../shared/policy";
 import {
   cancelLogin,
@@ -99,7 +99,6 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
                 key={account.id}
                 theme={theme}
                 account={account}
-                agents={state.agents.filter((ag) => ag.accountId === account.id)}
                 isNextUp={accounts.length > 1 && nextUpId === account.id}
                 expanded={expandedId === account.id}
                 onToggleExpand={() => setExpandedId((cur) => (cur === account.id ? null : account.id))}
@@ -151,7 +150,6 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
 function AccountCard({
   theme,
   account,
-  agents,
   isNextUp,
   expanded,
   onToggleExpand,
@@ -163,7 +161,6 @@ function AccountCard({
 }: {
   theme: Theme;
   account: AccountView;
-  agents: readonly AgentRoute[];
   isNextUp: boolean;
   expanded: boolean;
   onToggleExpand(): void;
@@ -332,32 +329,6 @@ function AccountCard({
               {t("updatedPrefix")} {formatAge(account.usage.fetchedAt)}
               {account.usage.extra ? ` · ${t("extraPrefix")}: ${formatExtra(account.usage.extra)}` : ""}
             </Text>
-          ) : null}
-
-          {agents.length > 0 ? (
-            <View style={{ gap: 4 }}>
-              <Text style={text.small}>
-                {t("activeAgentsSection")} ({agents.length})
-              </Text>
-              {agents.slice(0, 5).map((ag) => (
-                <View key={ag.agentId} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <Dot
-                    color={
-                      ag.status === "running"
-                        ? theme.colors.statusSuccess
-                        : ag.status === "error"
-                          ? theme.colors.statusDanger
-                          : theme.colors.border
-                    }
-                    size={6}
-                  />
-                  <Text style={[text.body, { flex: 1, fontSize: 12 }]} numberOfLines={1}>
-                    {ag.title}
-                  </Text>
-                  {ag.cwd ? <Text style={text.small}>{folderName(ag.cwd)}</Text> : null}
-                </View>
-              ))}
-            </View>
           ) : null}
 
           {account.folders.length > 0 ? (
