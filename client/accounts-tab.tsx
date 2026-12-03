@@ -96,22 +96,25 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
             </Text>
           </Card>
         ) : (
-          accounts.map((account) => (
-            <AccountCard
-              key={account.id}
-              theme={theme}
-              account={account}
-              agents={state.agents.filter((ag) => ag.accountId === account.id)}
-              isNextUp={accounts.length > 1 && nextUpId === account.id}
-              expanded={expandedId === account.id}
-              onToggleExpand={() => setExpandedId((cur) => (cur === account.id ? null : account.id))}
-              store={store}
-              refreshing={refreshingId === account.id}
-              onRefresh={() => void runManualRefresh(account)}
-              onRename={() => setRenaming(account)}
-              onConfirm={(action) => setConfirming({ account, action })}
-            />
-          ))
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 10 }}>
+            {accounts.map((account) => (
+              <View key={account.id} style={{ flexBasis: "48%", flexGrow: 1, minWidth: 320 }}>
+                <AccountCard
+                  theme={theme}
+                  account={account}
+                  agents={state.agents.filter((ag) => ag.accountId === account.id)}
+                  isNextUp={accounts.length > 1 && nextUpId === account.id}
+                  expanded={expandedId === account.id}
+                  onToggleExpand={() => setExpandedId((cur) => (cur === account.id ? null : account.id))}
+                  store={store}
+                  refreshing={refreshingId === account.id}
+                  onRefresh={() => void runManualRefresh(account)}
+                  onRename={() => setRenaming(account)}
+                  onConfirm={(action) => setConfirming({ account, action })}
+                />
+              </View>
+            ))}
+          </View>
         )}
       </View>
     );

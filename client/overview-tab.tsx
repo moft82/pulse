@@ -160,7 +160,7 @@ export function OverviewTab({
             const usedPct = peak ? peak.usedPercent : 0;
 
             return (
-              <Pressable key={family} onPress={() => onNavigate("accounts")} style={{ flex: 1, minWidth: 200 }}>
+              <Pressable key={family} onPress={() => onNavigate("accounts")} style={{ flexBasis: "48%", flexGrow: 1, minWidth: 260 }}>
                 <Card theme={theme} padding={12}>
                   <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
