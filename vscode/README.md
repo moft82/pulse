@@ -61,4 +61,4 @@ code --install-extension pulse-vscode-0.1.0.vsix
 
 All state, caches, and exports stay strictly local under `~/.pulse-vscode/` (`0700`/`0600`). OAuth tokens and API keys are never written to time ledgers or exported reports.
 
-MIT License © 2026 [moft82](https://github.com/moft82).
+Pulse AI Source-Available License © 2026 [moft82](https://github.com/moft82) (`dmg04023@gmail.com`). Free for personal and internal use; commercial resale or paid redistribution requires prior written permission. See [LICENSE](./LICENSE).

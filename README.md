@@ -74,5 +74,5 @@ npm run package   # builds pulse-vscode-0.1.0.vsix
 
 See [SECURITY.md](./SECURITY.md) for credential isolation (`0700`/`0600`) and zero-token-exposure guarantees.
 
-Licensed under the [MIT License](./LICENSE) © 2026 [moft82](https://github.com/moft82).
+Licensed under the [Pulse AI Source-Available License](./LICENSE) © 2026 [moft82](https://github.com/moft82) (`dmg04023@gmail.com`). Free for personal and internal organizational use; commercial resale, paid redistribution, or hosted commercial offerings require prior written permission.
 Portions of the Claude/Codex multi-account routing and home overlay architecture are derived from [`jgreys/paseo-accounts`](https://github.com/jgreys/paseo-accounts) (MIT License, © Greys / Kapybara).

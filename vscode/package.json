@@ -4,9 +4,10 @@
   "description": "Standalone AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account terminal switching for Claude, Codex, Antigravity, and Grok.",
   "version": "0.1.0",
   "publisher": "moft82",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": {
     "name": "moft82",
+    "email": "dmg04023@gmail.com",
     "url": "https://github.com/moft82"
   },
   "repository": {

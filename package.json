@@ -26,8 +26,8 @@
     "type": "git",
     "url": "git+https://github.com/moft82/pulse.git"
   },
-  "license": "MIT",
-  "author": "moft82",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "moft82 <dmg04023@gmail.com>",
   "files": [
     "paseo-plugin.json",
     "index.client.tsx",

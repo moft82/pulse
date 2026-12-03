@@ -1,7 +1,49 @@
+Pulse AI Source-Available License (v1.0)
+
+Copyright (c) 2026 moft82 <dmg04023@gmail.com>
+All rights reserved.
+
+1. Permitted Use
+   You are granted a free, non-exclusive, revocable license to download,
+   install, run, inspect, and modify this Software solely for:
+   (a) personal, educational, or non-profit use; and
+   (b) internal use within an organization on developer workstations or
+       internal servers for your own development workflows.
+
+2. Commercial Restrictions
+   Without prior written permission or a separate commercial license from the
+   copyright holder (moft82 <dmg04023@gmail.com>), you may NOT:
+   (a) sell, sublicense, rent, lease, or commercially redistribute this
+       Software or any derivative work based on it;
+   (b) bundle or incorporate this Software into a commercial product or paid
+       plugin/extension; or
+   (c) offer this Software or a derivative work as a hosted, managed, or
+       commercial SaaS service to third parties.
+
+3. Commercial Licensing Inquiries
+   For commercial redistribution, OEM bundling, or enterprise licensing,
+   contact: moft82 <dmg04023@gmail.com>.
+
+4. Disclaimer of Warranty & Limitation of Liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.
+
+===============================================================================
+THIRD-PARTY NOTICES
+===============================================================================
+
+Portions of the Claude/Codex multi-account routing and home overlay
+architecture are derived from jgreys/paseo-accounts, which is licensed under
+the MIT License:
+
 MIT License
 
-Copyright (c) 2026 moft82
-Portions copyright (c) 2026 Greys (jgreys/paseo-accounts)
+Copyright (c) 2026 Greys
 Portions copyright (c) 2026 Kapybara
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
