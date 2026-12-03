@@ -132,7 +132,9 @@
           "enum": [
             "auto",
             "en",
-            "ko"
+            "ko",
+            "ja",
+            "zh"
           ],
           "default": "auto",
           "description": "Display language for Pulse Dashboard (auto follows VS Code locale)."

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./images/icon.png" alt="Pulse AI Logo" width="96" height="96" />
+</p>
+
 # Pulse AI (`moft82/pulse`)
 
 **All-in-one AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account routing — for [Paseo](https://paseo.sh), VS Code, Cursor, Windsurf, and Antigravity IDE.**
@@ -29,7 +33,7 @@ Both targets share the exact same [`shared/`](./shared) schemas, vendor policy g
   - **Claude & Codex**: Isolated homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`), priority tiers (*Use first / Normal / Only when others are out*), balancing, and failover.
   - **Antigravity (`agy`)**: Single official CLI login only + manual-only quota checks (60s cooldown) per Google ToS.
   - **Grok (`grok`)**: Folder-pinned context isolation (`GROK_HOME`) only per xAI AUP.
-- **Bilingual UI**: Native English & Korean (`en` / `ko`) support.
+- **Multilingual UI**: Native English, Korean, Japanese, and Simplified Chinese (`en` / `ko` / `ja` / `zh`) support.
 
 ---
 

@@ -20,7 +20,7 @@ import { buildTimeExport } from "../core/time-export";
 import { registerTerminalTimeTracker, syncTerminalEnvironment } from "./terminal-tracker";
 
 export interface DashboardSnapshot {
-  locale: "en" | "ko";
+  locale: "en" | "ko" | "ja" | "zh";
   workspacePath: string | null;
   installed: Family[];
   state: PulseState;
@@ -82,10 +82,14 @@ export class PulseController implements vscode.Disposable {
     return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? null;
   }
 
-  resolvedLocale(): "en" | "ko" {
+  resolvedLocale(): "en" | "ko" | "ja" | "zh" {
     const cfg = vscode.workspace.getConfiguration("pulse").get<string>("language", "auto");
-    if (cfg === "ko" || cfg === "en") return cfg;
-    return vscode.env.language.toLowerCase().startsWith("ko") ? "ko" : "en";
+    if (cfg === "ko" || cfg === "en" || cfg === "ja" || cfg === "zh") return cfg;
+    const lang = vscode.env.language.toLowerCase();
+    if (lang.startsWith("ko")) return "ko";
+    if (lang.startsWith("ja")) return "ja";
+    if (lang.startsWith("zh")) return "zh";
+    return "en";
   }
 
   async start(): Promise<void> {

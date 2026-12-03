@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./images/icon.png" alt="Pulse AI Logo" width="96" height="96" />
+</p>
+
 # Pulse AI for VS Code
 
 **Standalone AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account terminal switching for VS Code, Cursor, Windsurf, and Antigravity IDE.**
@@ -23,7 +27,7 @@ Works **100% standalone** (no external daemon required) across **Claude Code**, 
   - Pin specific workspace folders to dedicated work/personal accounts.
   - Strictly enforces vendor ToS/AUP: **Antigravity** is single official login + manual-only quota check (60s cooldown); **Grok** is context-isolation only.
   - Automatically detects existing isolated accounts from `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` with zero re-login.
-- **Bilingual UI**: Automatic English & Korean (`en` / `ko`) support matching your VS Code locale.
+- **Multilingual UI**: Automatic English, Korean, Japanese, and Simplified Chinese (`en` / `ko` / `ja` / `zh`) support matching your VS Code locale.
 
 ---
 

@@ -11,7 +11,7 @@ All-in-one AI developer telemetry, per-project time tracking, model efficiency a
   - **Claude & Codex**: Isolated credential homes share conversation history, skills, and MCP configuration with automatic failover, priority tiers, and early turn-end switching.
   - **Antigravity (`agy`)**: Single official CLI login with manual-only quota checks following Google Antigravity's terms.
   - **Grok (`grok`)**: Folder-pinned context isolation (`GROK_HOME`) for separating personal and client work without automated cycling.
-- **In-Chat Controls & Bilingual UI**: Draft account selector, active chat switcher, `/account`, `/time`, and `/fork` commands, with full English and Korean UI support.
+- **In-Chat Controls & Multilingual UI**: Draft account selector, active chat switcher, `/account`, `/time`, and `/fork` commands, with native English, Korean, Japanese, and Simplified Chinese (`en` / `ko` / `ja` / `zh`) UI support.
 
 ## Requirements
 
