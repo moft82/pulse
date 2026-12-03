@@ -109,7 +109,7 @@ export default function contribute(server: PluginServerContext) {
     const input = z.object({ accountId: z.string() });
     const autoSource: UsageSourceWithRefresh = {
       id: "paseo-pulse",
-      label: "Accounts Pro",
+      label: "Paseo Pulse",
       providers: ["claude", "codex", "grok"],
       input,
       refresh: "automatic",
@@ -118,7 +118,7 @@ export default function contribute(server: PluginServerContext) {
     };
     const agySource: UsageSourceWithRefresh = {
       id: "paseo-pulse-agy",
-      label: "Accounts Pro · Antigravity",
+      label: "Paseo Pulse · Antigravity",
       providers: ["antigravity"],
       input,
       refresh: "manual",

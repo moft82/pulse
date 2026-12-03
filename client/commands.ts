@@ -23,11 +23,11 @@ export function contributeCommands(client: PluginClientContext, store: AccountsS
       async onSubmit({ agent, args }) {
         const state = await currentState(store);
         const family = state.providers[agent.provider];
-        if (!family) throw new Error(`${agent.provider} is not managed by Accounts Pro.`);
+        if (!family) throw new Error(`${agent.provider} is not managed by Paseo Pulse.`);
 
         const query = args.trim();
         if (!query) {
-          client.openScreen({ screenId: "accounts", params: { tab: "accounts" } });
+          client.openScreen({ screenId: "pulse", params: { tab: "accounts" } });
           return;
         }
         if (!policyOf(family).supportsMultiAccount) {
