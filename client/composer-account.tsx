@@ -19,7 +19,7 @@ export function DraftAccountPicker({ store }: PluginComposerItemProps & { store:
   const { state } = useStore(store);
 
   if (composer.context === "agent") return null;
-  if (!state || !state.showComposerPill) return null;
+  if (!state || !state.showComposerPill || state.operatingMode === "opencodex") return null;
 
   const provider = composer.agent.provider;
   if (!provider) return null;

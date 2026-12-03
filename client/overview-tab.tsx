@@ -137,7 +137,8 @@ export function OverviewTab({
         </View>
       </Card>
 
-      {/* Provider Health & Quota Overview */}
+      {/* Provider Health & Quota Overview (hidden in OpenCodex gateway telemetry mode) */}
+      {state.operatingMode !== "opencodex" ? (
       <View style={{ gap: 8 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <Text style={text.heading}>{t("overviewProviderHealth")}</Text>
@@ -197,6 +198,7 @@ export function OverviewTab({
           })}
         </View>
       </View>
+      ) : null}
 
       {/* Today's Projects */}
       <Card theme={theme}>

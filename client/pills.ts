@@ -135,7 +135,7 @@ export function contributePills(client: PluginClientContext, store: AccountsStor
 }
 
 function buttonFor(client: PluginClientContext, store: AccountsStore, state: StateView, agent: TrackedAgent): PluginButton | null {
-  if (!state.showComposerPill) return null;
+  if (!state.showComposerPill || state.operatingMode === "opencodex") return null;
   const family = state.providers[agent.provider];
   if (!family) return null;
   const policy = policyOf(family);

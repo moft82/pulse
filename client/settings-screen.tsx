@@ -63,6 +63,22 @@ export function PreferencesScreen({
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 16 }}>
+      <SettingsSection title={t("settingsSectionMode")}>
+        <SettingsCard>
+          <SettingsSelect
+            label={t("settingsOperatingMode")}
+            hint={t("settingsOperatingModeHint")}
+            value={values.operatingMode}
+            options={[
+              { label: t("settingsModeDirect"), value: "direct" },
+              { label: t("settingsModeOpencodex"), value: "opencodex" },
+            ]}
+            onValueChange={(val) => update({ operatingMode: val === "opencodex" ? "opencodex" : "direct" })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      {values.operatingMode === "direct" ? (
       <SettingsSection title={t("settingsSectionRouting")}>
         <SettingsCard>
           <SettingsSwitch
@@ -114,6 +130,7 @@ export function PreferencesScreen({
           />
         </SettingsCard>
       </SettingsSection>
+      ) : null}
 
       <SettingsSection title={t("settingsSectionTimeUi")}>
         <SettingsCard>

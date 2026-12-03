@@ -240,6 +240,8 @@ export class Service {
 
   async onSessionOpen(request: PluginSessionOpenRequest, context: PluginHookContext): Promise<PluginSessionOpenRequest | undefined> {
     this.attach(context.paseo);
+    // OpenCodex gateway mode: never inject CLAUDE_CONFIG_DIR / CODEX_HOME / GROK_HOME or override routing.
+    if (this.prefs.operatingMode === "opencodex") return undefined;
     const map = await this.families.resolve(context.paseo);
     const family = map[request.provider];
     if (!family) return undefined;
@@ -332,6 +334,9 @@ export class Service {
       await this.finishDeferred(context.paseo, agent.id, family);
       return;
     }
+
+    // OpenCodex gateway mode: record project time & model telemetry only; skip limit detection & auto-failover.
+    if (this.prefs.operatingMode === "opencodex") return;
 
     // 3. Inspect recent timeline entries for limit/sign-out detection.
     const timeline = await this.readRecentTimeline(context.paseo, agent.id);
@@ -821,7 +826,8 @@ export class Service {
       workspaceTodayMs: today.byWorkspace,
       fallbackOrder: this.prefs.fallbackOrder,
       projectGroups: state.projectGroups,
-      warnings,
+      operatingMode: this.prefs.operatingMode,
+      warnings: this.prefs.operatingMode === "opencodex" ? [] : warnings,
     };
   }
 
@@ -1454,7 +1460,7 @@ export class Service {
   }
 
   private async tick(): Promise<void> {
-    if (this.stopped) return;
+    if (this.stopped || this.prefs.operatingMode === "opencodex") return;
     const state = await this.store.read();
     const now = Date.now();
     for (const account of state.accounts) {

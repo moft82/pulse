@@ -3,6 +3,9 @@ import type { Family as PolicyFamily } from "./policy";
 
 export const FamilySchema = z.enum(["claude", "codex", "agy", "grok"]);
 export type Family = z.infer<typeof FamilySchema>;
+
+export const OperatingModeSchema = z.enum(["direct", "opencodex"]);
+export type OperatingMode = z.infer<typeof OperatingModeSchema>;
 export const FAMILIES: readonly Family[] = FamilySchema.options;
 
 /** Agent metadata key written by the draft/new-workspace composer picker to pre-bind an account. */
@@ -191,6 +194,8 @@ export const StateViewSchema = z.object({
   fallbackOrder: z.array(FamilySchema).default([...FALLBACK_ORDER]),
   /** User-defined client/task groups combining multiple repositories. */
   projectGroups: z.array(ProjectGroupSchema).default([]),
+  /** Active operating mode: direct (multi-account + telemetry) or opencodex (gateway telemetry only). */
+  operatingMode: OperatingModeSchema.default("direct"),
   warnings: z.array(z.string()),
 });
 export type StateView = z.infer<typeof StateViewSchema>;

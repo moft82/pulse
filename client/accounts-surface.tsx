@@ -29,16 +29,31 @@ export function AccountsSurface({ theme, params, store }: PluginScreenProps & { 
     return store.watch(VISIBLE_POLL_MS);
   }, [store]);
 
+  const isOpenCodex = state?.operatingMode === "opencodex";
+
+  useEffect(() => {
+    if (isOpenCodex && (tab === "accounts" || tab === "agents")) {
+      setTab("overview");
+    }
+  }, [isOpenCodex, tab]);
+
   if (!state && !error) return <Loading />;
 
-  const tabs: ReadonlyArray<{ id: TabId; label: string; icon: string; count?: number }> = [
-    { id: "accounts", label: t("tabAccounts"), icon: "Users", count: state?.accounts.length },
-    { id: "overview", label: t("tabOverview"), icon: "LayoutDashboard" },
-    { id: "time", label: t("tabTime"), icon: "Clock" },
-    { id: "projects", label: t("tabProjects"), icon: "FolderGit2" },
-    { id: "agents", label: t("tabAgents"), icon: "Bot", count: state?.agents.length },
-    { id: "activity", label: t("tabActivity"), icon: "Activity" },
-  ];
+  const tabs: ReadonlyArray<{ id: TabId; label: string; icon: string; count?: number }> = isOpenCodex
+    ? [
+        { id: "overview", label: t("tabOverview"), icon: "LayoutDashboard" },
+        { id: "time", label: t("tabTime"), icon: "Clock" },
+        { id: "projects", label: t("tabProjects"), icon: "FolderGit2" },
+        { id: "activity", label: t("tabActivity"), icon: "Activity" },
+      ]
+    : [
+        { id: "accounts", label: t("tabAccounts"), icon: "Users", count: state?.accounts.length },
+        { id: "overview", label: t("tabOverview"), icon: "LayoutDashboard" },
+        { id: "time", label: t("tabTime"), icon: "Clock" },
+        { id: "projects", label: t("tabProjects"), icon: "FolderGit2" },
+        { id: "agents", label: t("tabAgents"), icon: "Bot", count: state?.agents.length },
+        { id: "activity", label: t("tabActivity"), icon: "Activity" },
+      ];
 
   const syncAll = async () => {
     setSyncing(true);
@@ -61,18 +76,21 @@ export function AccountsSurface({ theme, params, store }: PluginScreenProps & { 
         </View>
         {state ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {isOpenCodex ? <Badge theme={theme} label={t("opencodexBadge")} tone="warning" /> : null}
             <Badge theme={theme} label={`${t("presetToday")}: ${formatDurationMs(state.todayWallClockMs)}`} tone="accent" />
             {state.activeTurnCount > 0 ? (
               <Badge theme={theme} label={`${state.activeTurnCount} ${t("liveLabel")}`} tone="ok" />
             ) : null}
-            <Button
-              theme={theme}
-              size="small"
-              icon="RefreshCw"
-              busy={syncing}
-              label={t("syncAuto")}
-              onPress={() => void syncAll()}
-            />
+            {!isOpenCodex ? (
+              <Button
+                theme={theme}
+                size="small"
+                icon="RefreshCw"
+                busy={syncing}
+                label={t("syncAuto")}
+                onPress={() => void syncAll()}
+              />
+            ) : null}
           </View>
         ) : null}
       </View>

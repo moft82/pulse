@@ -21,6 +21,7 @@ import { registerTerminalTimeTracker, syncTerminalEnvironment } from "./terminal
 
 export interface DashboardSnapshot {
   locale: "en" | "ko" | "ja" | "zh";
+  operatingMode: "direct" | "opencodex";
   workspacePath: string | null;
   installed: Family[];
   state: PulseState;
@@ -63,10 +64,23 @@ export class PulseController implements vscode.Disposable {
       this.accountStatusItem,
       ...registerTerminalTimeTracker(this.ledger, () => this.state, () => void this.refreshStatusAndNotify()),
       vscode.workspace.onDidChangeWorkspaceFolders(() => {
-        if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath());
+        if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), this.operatingMode());
         void this.refreshStatusAndNotify();
       }),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration("pulse.operatingMode") || e.affectsConfiguration("pulse.language")) {
+          if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), this.operatingMode());
+          if (this.operatingMode() === "opencodex") this.accountStatusItem.hide();
+          else this.accountStatusItem.show();
+          void this.refreshStatusAndNotify();
+        }
+      }),
     );
+  }
+
+  operatingMode(): "direct" | "opencodex" {
+    const mode = vscode.workspace.getConfiguration("pulse").get<string>("operatingMode", "direct");
+    return mode === "opencodex" ? "opencodex" : "direct";
   }
 
   onDidChange(listener: () => void): vscode.Disposable {
@@ -109,18 +123,20 @@ export class PulseController implements vscode.Disposable {
     }
 
     this.installed = await detectInstalledFamilies();
-    syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath());
+    const mode = this.operatingMode();
+    syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), mode);
 
     this.timeStatusItem.show();
-    this.accountStatusItem.show();
+    if (mode === "direct") this.accountStatusItem.show();
+    else this.accountStatusItem.hide();
     await this.refreshStatusAndNotify();
 
-    // Initial background auto-quota refresh (skips manual-only Antigravity)
-    void this.refreshQuotas({ manual: false });
+    // Initial background auto-quota refresh (skipped in OpenCodex telemetry mode)
+    if (mode === "direct") void this.refreshQuotas({ manual: false });
 
     const intervalMin = Math.max(2, vscode.workspace.getConfiguration("pulse").get<number>("refreshIntervalMinutes", 5));
     this.pollTimer = setInterval(() => {
-      void this.refreshQuotas({ manual: false });
+      if (this.operatingMode() === "direct") void this.refreshQuotas({ manual: false });
       void this.refreshStatusAndNotify();
     }, intervalMin * 60_000);
   }
@@ -159,6 +175,7 @@ export class PulseController implements vscode.Disposable {
 
     return {
       locale: this.resolvedLocale(),
+      operatingMode: this.operatingMode(),
       workspacePath: this.currentWorkspacePath(),
       installed: this.installed,
       state,

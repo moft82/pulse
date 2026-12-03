@@ -302,8 +302,13 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
       const root = document.getElementById("root");
       if (!snap) return;
       const t = I18N[snap.locale] || I18N.en;
+      const isOC = snap.operatingMode === "opencodex";
+      if (isOC && activeTab === "accounts") activeTab = "overview";
 
       let body = "";
+      if (isOC) {
+        body += '<div class="row"><span class="badge warn">OpenCodex Mode (Telemetry Only)</span></div>';
+      }
       if (activeTab === "overview") {
         const r = snap.todayReport;
         const w = snap.weekReport;
@@ -319,21 +324,23 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         body += '<button class="btn" data-action="copyDigest" data-preset="7d">' + t.copyWeek + '</button>';
         body += '</div></div></div>';
 
-        body += '<div class="card"><div class="row"><span class="title">' + t.providers + '</span><button class="btn" data-action="refreshAll">' + t.refresh + '</button></div>';
-        for (const fam of ["claude", "codex", "agy", "grok"]) {
-          const activeId = snap.state.activeByFamily[fam];
-          const acc = snap.state.accounts.find((a) => a.id === activeId) || snap.state.accounts.find((a) => a.family === fam);
-          if (!acc) continue;
-          const u = snap.usage[acc.id];
-          const pk = peakWindow(u);
-          const pct = pk ? Math.round(pk.usedPercent) : null;
-          body += '<div><div class="row"><span class="strong">' + LABELS[fam] + ' · ' + esc(acc.label) + '</span><span class="muted num">' + (pct !== null ? pct + '%' : (fam === "agy" ? t.manualOnly : '-')) + '</span></div>';
-          if (pct !== null) {
-            body += '<div class="bar-track" style="margin-top:4px"><div class="bar-fill" style="width:' + Math.min(100, pct) + '%;background:' + barColor(pct) + '"></div></div>';
+        if (!isOC) {
+          body += '<div class="card"><div class="row"><span class="title">' + t.providers + '</span><button class="btn" data-action="refreshAll">' + t.refresh + '</button></div>';
+          for (const fam of ["claude", "codex", "agy", "grok"]) {
+            const activeId = snap.state.activeByFamily[fam];
+            const acc = snap.state.accounts.find((a) => a.id === activeId) || snap.state.accounts.find((a) => a.family === fam);
+            if (!acc) continue;
+            const u = snap.usage[acc.id];
+            const pk = peakWindow(u);
+            const pct = pk ? Math.round(pk.usedPercent) : null;
+            body += '<div><div class="row"><span class="strong">' + LABELS[fam] + ' · ' + esc(acc.label) + '</span><span class="muted num">' + (pct !== null ? pct + '%' : (fam === "agy" ? t.manualOnly : '-')) + '</span></div>';
+            if (pct !== null) {
+              body += '<div class="bar-track" style="margin-top:4px"><div class="bar-fill" style="width:' + Math.min(100, pct) + '%;background:' + barColor(pct) + '"></div></div>';
+            }
+            body += '</div>';
           }
           body += '</div>';
         }
-        body += '</div>';
 
         body += '<div class="card"><div class="title">' + t.todayProjects + '</div>';
         if (!r.projects.length) {
@@ -427,7 +434,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         '<div class="tabs">' +
         '<button class="tab ' + (activeTab === "overview" ? "active" : "") + '" data-tab="overview">' + t.overview + '</button>' +
         '<button class="tab ' + (activeTab === "time" ? "active" : "") + '" data-tab="time">' + t.time + '</button>' +
-        '<button class="tab ' + (activeTab === "accounts" ? "active" : "") + '" data-tab="accounts">' + t.accounts + '</button>' +
+        (isOC ? '' : '<button class="tab ' + (activeTab === "accounts" ? "active" : "") + '" data-tab="accounts">' + t.accounts + '</button>') +
         '</div>' + body;
     }
 

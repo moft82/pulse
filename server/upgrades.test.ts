@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { preferences } from "../shared/preferences";
 import { findAccountByQuery } from "../client/commands";
 import { ACCOUNT_METADATA_KEY, fallbackFamilies, type AccountView } from "../shared/model";
 import type { TurnRecord } from "../shared/time-model";
@@ -210,5 +211,27 @@ describe("P0-P2 plugin upgrades", () => {
     const saved = await store.read();
     expect(saved.bindings["new-agent-1"]?.accountId).toBe("claude-info");
     expect(saved.bindings["new-agent-1"]?.source).toBe("user");
+
+    // In OpenCodex gateway telemetry mode, onSessionOpen must NEVER inject CLI env vars.
+    service.setPreferences(preferences.schema.parse({ operatingMode: "opencodex" }));
+    const bypassed = await service.onSessionOpen(
+      {
+        agentId: "oc-agent-1",
+        workspaceId: "ws-1",
+        provider: "claude",
+        cwd: dir,
+        reason: "create",
+        purpose: "interactive",
+        title: "OpenCodex chat",
+        background: false,
+        labels: {},
+        metadata: { [ACCOUNT_METADATA_KEY]: "claude-info" },
+        tools: [],
+        env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:4141" },
+        mcpServers: {},
+      },
+      { paseo: fakePaseo, signal: new AbortController().signal },
+    );
+    expect(bypassed).toBeUndefined();
   });
 });

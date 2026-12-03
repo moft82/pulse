@@ -30,8 +30,13 @@ export function syncTerminalEnvironment(
   context: vscode.ExtensionContext,
   state: PulseState,
   workspacePath: string | null,
+  operatingMode: "direct" | "opencodex" = "direct",
 ): void {
   const env = context.environmentVariableCollection;
+  if (operatingMode === "opencodex") {
+    env.clear();
+    return;
+  }
   env.description = new vscode.MarkdownString(
     "Pulse AI injects isolated credential home variables (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`) for the active account.",
   );

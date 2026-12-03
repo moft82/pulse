@@ -1,6 +1,6 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
-import { FALLBACK_ORDER, FamilySchema } from "./model";
+import { FALLBACK_ORDER, FamilySchema, OperatingModeSchema } from "./model";
 
 export const DEFAULT_CONTINUE_PROMPT =
   "You were interrupted by a usage limit; that has been sorted out. Continue exactly where you left off.";
@@ -10,6 +10,8 @@ export const preferences = defineSettings({
   scope: "host",
   version: 1,
   schema: z.object({
+    /** Operating mode: `direct` handles routing/quotas + telemetry; `opencodex` disables env/failover hooks for OpenCodex gateway coexistence. */
+    operatingMode: OperatingModeSchema.default("direct"),
     /** Move an agent to another account of the same provider when allowed by vendor policy (Claude/Codex). */
     autoSwitch: z.boolean().default(true),
     /** After an automatic switch, send a follow-up so the interrupted turn keeps going. */

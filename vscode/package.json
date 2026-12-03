@@ -108,6 +108,15 @@
     "configuration": {
       "title": "Pulse AI",
       "properties": {
+        "pulse.operatingMode": {
+          "type": "string",
+          "enum": [
+            "direct",
+            "opencodex"
+          ],
+          "default": "direct",
+          "description": "Use 'direct' for multi-account terminal switching + telemetry, or 'opencodex' for zero-conflict gateway telemetry only (disables env injection and quota polling)."
+        },
         "pulse.autoImportPaseo": {
           "type": "boolean",
           "default": true,
