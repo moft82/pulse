@@ -2,12 +2,14 @@ import { openExternalUrl, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { accountSubtitle, folderName, formatAge, formatExtra, formatPercent, formatPlan, formatResetIn, roomTone } from "../shared/format";
+import { formatStandupDigest } from "../shared/digest";
+import { accountSubtitle, folderName, formatAge, formatDurationMs, formatExtra, formatPercent, formatPlan, formatResetIn, roomTone } from "../shared/format";
 import { FAMILY_HEADING, FAMILY_LABEL, type AccountPriority, type AccountView, type Family, type StateView } from "../shared/model";
 import { policyOf } from "../shared/policy";
 import {
   cancelLogin,
   clearAccountLimit,
+  getTimeReport,
   redeemReset,
   refreshUsage,
   removeAccount,
@@ -30,9 +32,24 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
   const [addingFamily, setAddingFamily] = useState<Family | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [copyingDigest, setCopyingDigest] = useState(false);
   const [renaming, setRenaming] = useState<AccountView | null>(null);
   const [confirming, setConfirming] = useState<{ account: AccountView; action: "remove" | "signout" } | null>(null);
   const families = visibleFamilies(state);
+  const readyAccounts = state.accounts.filter((a) => a.status === "ready").length;
+
+  const copyTodayDigest = async () => {
+    setCopyingDigest(true);
+    try {
+      const report = await store.rpc(getTimeReport, { preset: "today" }, { skipStateRefresh: true });
+      await copyText(formatStandupDigest(report));
+      toast.show(t("digestCopied"), { variant: "success" });
+    } catch (error) {
+      toast.error(describe(error));
+    } finally {
+      setCopyingDigest(false);
+    }
+  };
 
   const policySummary = (family: Family): string | null => {
     if (family === "agy") return t("policyNoteAgy");
@@ -122,6 +139,37 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
           <Text style={[text.small, { color: theme.colors.statusWarning }]}>{warning}</Text>
         </Card>
       ))}
+
+      {/* Compact Pulse Telemetry Strip */}
+      <Card theme={theme} padding={10}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Icon name="Clock" size={14} color={theme.colors.accent} />
+              <Text style={text.small}>{t("overviewTodayWall")}:</Text>
+              <Text style={[text.strong, TABULAR_NUMS]}>{formatDurationMs(state.todayWallClockMs)}</Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Dot color={readyAccounts > 0 ? theme.colors.statusSuccess : theme.colors.statusWarning} size={7} />
+              <Text style={[text.small, TABULAR_NUMS]}>
+                {t("overviewProvidersReady")}: {readyAccounts}/{state.accounts.length}
+              </Text>
+            </View>
+            {state.activeTurnCount > 0 ? (
+              <Badge theme={theme} label={`${state.activeTurnCount} ${t("liveLabel")}`} tone="ok" />
+            ) : null}
+          </View>
+          <Button
+            theme={theme}
+            size="small"
+            tone="primary"
+            icon="Copy"
+            busy={copyingDigest}
+            label={t("copyDailyDigest")}
+            onPress={() => void copyTodayDigest()}
+          />
+        </View>
+      </Card>
 
       {/* 2x2 Provider Grid: Row 1 = Claude | Codex, Row 2 = Antigravity | Grok */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 14 }}>

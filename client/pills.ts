@@ -225,8 +225,8 @@ function buttonFor(client: PluginClientContext, store: AccountsStore, state: Sta
     const fallback = accounts.find((account) => account.isDefault);
     items.push({
       kind: "item",
-      id: "follow-default",
-      title: fallback ? `Follow default (${fallback.label})` : "Follow default",
+      id: "auto-route",
+      title: fallback ? `Auto route (${fallback.label})` : "Auto route",
       icon: "Undo2",
       behavior: { kind: "action", onPress: choose(null) },
     });
@@ -235,17 +235,17 @@ function buttonFor(client: PluginClientContext, store: AccountsStore, state: Sta
   items.push({
     kind: "item",
     id: "manage",
-    title: "Accounts & Time…",
-    icon: "Users",
+    title: "Open Paseo Pulse…",
+    icon: "Activity",
     behavior: {
       kind: "action",
       onPress() {
-        client.openScreen({ screenId: "accounts" });
+        client.openScreen({ screenId: "pulse" });
       },
     },
   });
 
-  const pending = route?.pendingAccountId ? " (after this turn)" : "";
+  const pending = route?.pendingAccountId ? " (queued)" : "";
   return {
     title: `${FAMILY_LABEL[family]}: ${current.label}${current.email && current.email !== current.label ? ` (${current.email})` : ""}`,
     icon: current.status === "limited" ? "CircleAlert" : "CircleUserRound",
