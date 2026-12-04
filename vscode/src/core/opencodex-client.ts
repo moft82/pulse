@@ -21,12 +21,16 @@ function buildHeaders(apiKey?: string): Record<string, string> {
   return headers;
 }
 
-export async function testAndListOpenCodexModels(url: string, apiKey?: string): Promise<OpenCodexModelItem[]> {
+export async function testAndListOpenCodexModels(
+  url: string,
+  apiKey?: string,
+  timeoutMs = 8_000,
+): Promise<OpenCodexModelItem[]> {
   const normalized = normalizeOpenCodexUrl(url);
   const res = await fetch(`${normalized.v1}/models`, {
     method: "GET",
     headers: buildHeaders(apiKey),
-    signal: AbortSignal.timeout(8_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     throw new Error(`OpenCodex gateway returned HTTP ${res.status}`);
@@ -39,6 +43,7 @@ export async function fetchOpenCodexUsage(
   url: string,
   apiKey: string | undefined,
   range: OpenCodexRange = "7d",
+  timeoutMs = 6_000,
 ): Promise<OpenCodexTelemetrySummary | null> {
   let normalized: { root: string; v1: string };
   try {
@@ -55,7 +60,7 @@ export async function fetchOpenCodexUsage(
       const res = await fetch(endpoint, {
         method: "GET",
         headers: buildHeaders(apiKey),
-        signal: AbortSignal.timeout(6_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) continue;
       const body = await res.json().catch(() => null);
@@ -68,21 +73,25 @@ export async function fetchOpenCodexUsage(
   return null;
 }
 
-/** Scans local `~/.opencodex/usage.jsonl` with mtime+size caching. */
+interface CachedOpenCodexScan {
+  file: string;
+  range: OpenCodexRange;
+  mtimeMs: number;
+  size: number;
+  dayKey: string;
+  rawEntries: number;
+  turns: TurnRecord[];
+  summary: OpenCodexTelemetrySummary;
+}
+
+/** Scans local `~/.opencodex/usage.jsonl` with mtime+size+range caching. */
 export class OpenCodexLogScanner {
-  private cache: {
-    file: string;
-    range: OpenCodexRange;
-    mtimeMs: number;
-    size: number;
-    turns: TurnRecord[];
-    summary: OpenCodexTelemetrySummary;
-  } | null = null;
+  private readonly cache = new Map<string, CachedOpenCodexScan>();
 
   async scan(
     range: OpenCodexRange = "7d",
     filePath: string = openCodexUsageLogPath(),
-  ): Promise<{ turns: TurnRecord[]; summary: OpenCodexTelemetrySummary } | null> {
+  ): Promise<{ turns: TurnRecord[]; summary: OpenCodexTelemetrySummary; rawEntries: number } | null> {
     let info;
     try {
       info = await stat(filePath);
@@ -91,30 +100,32 @@ export class OpenCodexLogScanner {
     }
     if (!info.isFile() || info.size === 0) return null;
 
-    if (
-      this.cache &&
-      this.cache.file === filePath &&
-      this.cache.range === range &&
-      this.cache.mtimeMs === info.mtimeMs &&
-      this.cache.size === info.size
-    ) {
-      return { turns: this.cache.turns, summary: this.cache.summary };
+    const nowMs = Date.now();
+    const dayKey = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(
+      new Date(nowMs),
+    );
+    const cacheKey = `${filePath}:${range}`;
+    const hit = this.cache.get(cacheKey);
+    if (hit && hit.mtimeMs === info.mtimeMs && hit.size === info.size && hit.dayKey === dayKey) {
+      return { turns: hit.turns, summary: hit.summary, rawEntries: hit.rawEntries };
     }
 
     const raw = await readFile(filePath, "utf8").catch(() => "");
     if (!raw.trim()) return null;
 
-    const parsed = parseOpenCodexUsageJsonl(raw, { range });
+    const parsed = parseOpenCodexUsageJsonl(raw, { range, nowMs });
     if (parsed.rawEntries === 0) return null;
 
-    this.cache = {
+    this.cache.set(cacheKey, {
       file: filePath,
       range,
       mtimeMs: info.mtimeMs,
       size: info.size,
+      dayKey,
+      rawEntries: parsed.rawEntries,
       turns: parsed.turns,
       summary: parsed.summary,
-    };
-    return { turns: parsed.turns, summary: parsed.summary };
+    });
+    return { turns: parsed.turns, summary: parsed.summary, rawEntries: parsed.rawEntries };
   }
 }

@@ -468,7 +468,7 @@
 
       <section id="why">
         <h2>Why Developers Use Pulse AI</h2>
-        <p class="section-sub">Two distribution targets — the Paseo Plugin (<code>paseo-pulse</code>) and the standalone IDE extension (<code>pulse-vscode</code>) — powered by one shared core.</p>
+        <p class="section-sub">Three ways to use Pulse AI — Zero-upload <a href="./analyzer/">Browser Analyzer</a>, <a href="#install">PC Local Web Dashboard (<code>127.0.0.1:4190</code>)</a>, and the Paseo plugin / VS Code extension — powered by one shared core.</p>
         <div class="grid-3">
           <article class="card">
             <h3>Worktree-Aware Time Ledger</h3>
@@ -570,17 +570,22 @@
 
       <section id="install">
         <h2>Installation</h2>
-        <p class="section-sub">Choose the Paseo plugin for full daemon lifecycle hooks or the standalone VS Code extension with zero external dependencies.</p>
-        <div class="grid-2">
+        <p class="section-sub">Start immediately in the browser, run the ActivityWatch-style localhost web dashboard on <code>127.0.0.1:4190</code>, or install inside Paseo / VS Code.</p>
+        <div class="grid-3">
           <div class="card">
             <h3>1. Paseo Plugin (<code>paseo-pulse</code>)</h3>
             <p style="margin-bottom:14px;">Install from the <a href="https://paseo.sh/plugins/moft82/pulse">Paseo Plugin Marketplace</a> or via CLI (requires Paseo <code>&gt;=0.18.0</code>):</p>
             <pre><code>paseo plugin install https://github.com/moft82/pulse</code></pre>
           </div>
           <div class="card">
-            <h3>2. VS Code / Cursor / Windsurf / Antigravity IDE</h3>
-            <p style="margin-bottom:14px;">100% standalone — download <code>pulse-vscode-0.1.0.vsix</code> from <a href="https://github.com/moft82/pulse/releases">GitHub Releases</a>:</p>
+            <h3>2. VS Code / Cursor / Antigravity IDE</h3>
+            <p style="margin-bottom:14px;">100% standalone with built-in <strong>Full Web ↗</strong> localhost dashboard — download <code>.vsix</code> from <a href="https://github.com/moft82/pulse/releases">GitHub Releases</a>:</p>
             <pre><code>code --install-extension pulse-vscode-0.1.0.vsix</code></pre>
+          </div>
+          <div class="card">
+            <h3>3. PC Local Web Dashboard CLI</h3>
+            <p style="margin-bottom:14px;">Auto-scans Claude, Codex, OpenCodex &amp; Paseo logs on <code>http://127.0.0.1:4190</code> with zero external dependencies:</p>
+            <pre><code>npx @moft82/pulse-local</code></pre>
           </div>
         </div>
       </section>

@@ -21,11 +21,32 @@ const I18N = {
     pageTitle: "Pulse AI — Local AI Session Analyzer",
     navHome: "Home",
     navAnalyzer: "Web Analyzer",
+    navLocalDashboard: "Local Dashboard",
     navPaseo: "Paseo Marketplace",
     navGitHub: "GitHub",
     privacyPill: "100% Browser-Local · 0 Bytes Uploaded · Works Offline",
+    livePrivacyPill: "127.0.0.1 Loopback Server · Auto-Scanned Locally · 0 Bytes Uploaded",
     heroTitle: "Analyze Your Claude & Codex AI Time in Seconds",
+    liveHeroTitle: "Your Local AI Developer Dashboard",
     heroSub: "Drop your local ~/.claude/projects or ~/.codex/sessions folder (or OpenCodex ~/.opencodex/usage.jsonl / Pulse ledger). Everything runs inside your browser with zero uploads.",
+    liveHeroSub: "Automatically scanning local ~/.claude, ~/.codex, ~/.opencodex, Paseo, and VS Code session telemetry on this machine.",
+    liveStatusLabel: "Live Local Daemon",
+    liveBtnRefresh: "Refresh Now",
+    liveBtnRefreshing: "Refreshing…",
+    liveAutoPoll: "Auto-refresh 30s",
+    liveToggleDrop: "Import Extra Files",
+    liveHideDrop: "Hide Import Tools",
+    liveUpdatedAt: "Updated {time}",
+    liveGatewayConnected: "OpenCodex {url}",
+    liveSrcClaude: "Claude {n} files",
+    liveSrcCodex: "Codex {n} files",
+    liveSrcLedger: "Ledger {n} files",
+    liveSrcOcx: "ocx {n} req",
+    liveBanner: "Live local mode · {turns} turns loaded automatically from your machine (0 bytes sent externally).",
+    liveEmpty: "Connected to local Pulse server, but no Claude, Codex, OpenCodex, or Pulse session files were found yet. Run a CLI session or import files below.",
+    liveFetchError: "Failed to refresh local snapshot: {error}",
+    kpiSourceCli: "Live Local CLI",
+    kpiSourceVscode: "VS Code Local",
     dropTitle: "Drop .jsonl / .json files or session folders here",
     dropHint: "Supports Claude Code (~/.claude/projects), Codex CLI / Extension (~/.codex/sessions), OpenCodex (~/.opencodex/usage.jsonl or ocx usage --json), and Pulse AI ledgers.",
     btnPickFolder: "Select Folder",
@@ -96,11 +117,32 @@ const I18N = {
     pageTitle: "Pulse AI — 브라우저 로컬 AI 세션 분석기",
     navHome: "홈",
     navAnalyzer: "웹 분석기",
+    navLocalDashboard: "로컬 대시보드",
     navPaseo: "Paseo 마켓",
     navGitHub: "GitHub",
     privacyPill: "100% 브라우저 로컬 처리 · 서버 전송 0바이트 · 오프라인 동작",
+    livePrivacyPill: "127.0.0.1 로컬 서버 · PC 자동 스캔 · 외부 전송 0바이트",
     heroTitle: "Claude · Codex AI 작업 시간을 설치 없이 바로 분석하세요",
+    liveHeroTitle: "내 PC 실시간 AI 작업 대시보드",
     heroSub: "로컬 ~/.claude/projects, ~/.codex/sessions 폴더 또는 OpenCodex (~/.opencodex/usage.jsonl / ocx usage --json)를 드롭하세요. 모든 계산은 브라우저 안에서만 실행됩니다.",
+    liveHeroSub: "이 PC의 ~/.claude, ~/.codex, ~/.opencodex, Paseo·VS Code 장부를 자동으로 스캔해 실시간 시각화합니다.",
+    liveStatusLabel: "로컬 실시간 데몬",
+    liveBtnRefresh: "지금 새로고침",
+    liveBtnRefreshing: "스캔 중…",
+    liveAutoPoll: "30초 자동 갱신",
+    liveToggleDrop: "추가 파일 가져오기",
+    liveHideDrop: "파일 업로드 숨기기",
+    liveUpdatedAt: "갱신 {time}",
+    liveGatewayConnected: "OpenCodex {url}",
+    liveSrcClaude: "Claude 파일 {n}개",
+    liveSrcCodex: "Codex 파일 {n}개",
+    liveSrcLedger: "장부 {n}개",
+    liveSrcOcx: "ocx {n}건",
+    liveBanner: "로컬 실시간 대시보드 · 이 PC에서 총 {turns}턴을 자동 스캔했습니다 (외부 전송 0바이트).",
+    liveEmpty: "로컬 Pulse 서버에 연결되었지만 아직 Claude·Codex·OpenCodex 세션 파일이 없습니다. CLI를 실행하거나 아래에서 파일을 직접 올려 보세요.",
+    liveFetchError: "로컬 스냅샷을 불러오지 못했습니다: {error}",
+    kpiSourceCli: "로컬 CLI 실시간",
+    kpiSourceVscode: "VS Code 로컬",
     dropTitle: ".jsonl / .json 파일 또는 세션 폴더를 여기에 드래그하세요",
     dropHint: "Claude Code, Codex CLI·확장, OpenCodex (~/.opencodex/usage.jsonl · ocx usage --json), Pulse AI 장부를 자동 인식합니다.",
     btnPickFolder: "폴더 선택",
@@ -171,11 +213,32 @@ const I18N = {
     pageTitle: "Pulse AI — ローカルAIセッション分析",
     navHome: "ホーム",
     navAnalyzer: "Webアナライザ",
+    navLocalDashboard: "ローカルダッシュボード",
     navPaseo: "Paseoマーケット",
     navGitHub: "GitHub",
     privacyPill: "100%ブラウザ完結 · 送信0バイト · オフライン動作",
+    livePrivacyPill: "127.0.0.1 ローカルサーバ · PC自動スキャン · 外部送信0バイト",
     heroTitle: "Claude・CodexのAI開発時間をブラウザだけで即座に分析",
+    liveHeroTitle: "ローカル AI 開発ダッシュボード",
     heroSub: "ローカルの ~/.claude/projects、~/.codex/sessions、または OpenCodex (~/.opencodex/usage.jsonl) をドロップするだけ。データは外部へ送信されません。",
+    liveHeroSub: "このPC内の ~/.claude、~/.codex、~/.opencodex、Paseo / VS Code 台帳を自動スキャンしてリアルタイム集計します。",
+    liveStatusLabel: "ローカルリアルタイム",
+    liveBtnRefresh: "今すぐ更新",
+    liveBtnRefreshing: "更新中…",
+    liveAutoPoll: "30秒自動更新",
+    liveToggleDrop: "追加ファイル読込",
+    liveHideDrop: "読込ツールを隠す",
+    liveUpdatedAt: "更新 {time}",
+    liveGatewayConnected: "OpenCodex {url}",
+    liveSrcClaude: "Claude {n}件",
+    liveSrcCodex: "Codex {n}件",
+    liveSrcLedger: "台帳 {n}件",
+    liveSrcOcx: "ocx {n}件",
+    liveBanner: "ローカルリアルタイムモード · PCから{turns}ターンを自動読み込みしました（外部送信0バイト）。",
+    liveEmpty: "ローカル Pulse サーバに接続しましたが、まだ Claude / Codex / OpenCodex ログが見つかりません。セッション実行後に更新してください。",
+    liveFetchError: "ローカルスナップショットの更新に失敗しました: {error}",
+    kpiSourceCli: "ローカルCLI",
+    kpiSourceVscode: "VS Codeローカル",
     dropTitle: ".jsonl / .json ファイルまたはフォルダをここにドロップ",
     dropHint: "Claude Code、Codex CLI/拡張、OpenCodex (usage.jsonl / ocx usage --json)、Pulse AI 台帳を自動判別します。",
     btnPickFolder: "フォルダ選択",
@@ -246,11 +309,32 @@ const I18N = {
     pageTitle: "Pulse AI — 本地 AI 会话分析器",
     navHome: "首页",
     navAnalyzer: "Web 分析器",
+    navLocalDashboard: "本地仪表盘",
     navPaseo: "Paseo 市场",
     navGitHub: "GitHub",
     privacyPill: "100% 浏览器本地处理 · 零上传 · 支持离线",
+    livePrivacyPill: "127.0.0.1 本地服务 · 本机自动扫描 · 零外部上传",
     heroTitle: "无需安装，秒级分析你的 Claude 与 Codex AI 开发耗时",
+    liveHeroTitle: "本机实时 AI 开发仪表盘",
     heroSub: "将本地 ~/.claude/projects、~/.codex/sessions 或 OpenCodex (~/.opencodex/usage.jsonl) 拖入页面即可生成报表。所有解析完全在浏览器本地完成。",
+    liveHeroSub: "自动扫描本机 ~/.claude、~/.codex、~/.opencodex 以及 Paseo / VS Code 记录并实时统计。",
+    liveStatusLabel: "本地实时守护",
+    liveBtnRefresh: "立即刷新",
+    liveBtnRefreshing: "扫描中…",
+    liveAutoPoll: "30秒自动刷新",
+    liveToggleDrop: "导入额外文件",
+    liveHideDrop: "隐藏导入面板",
+    liveUpdatedAt: "更新于 {time}",
+    liveGatewayConnected: "OpenCodex {url}",
+    liveSrcClaude: "Claude {n} 个文件",
+    liveSrcCodex: "Codex {n} 个文件",
+    liveSrcLedger: "账本 {n} 个",
+    liveSrcOcx: "ocx {n} 次",
+    liveBanner: "本地实时模式 · 已从本机自动加载 {turns} 条轮次（零外部网络上传）。",
+    liveEmpty: "已连接本地 Pulse 服务，但暂未发现 Claude、Codex 或 OpenCodex 会话日志。",
+    liveFetchError: "刷新本地快照失败: {error}",
+    kpiSourceCli: "本地 CLI 实时",
+    kpiSourceVscode: "VS Code 本地",
     dropTitle: "拖放 .jsonl / .json 文件或会话目录到此处",
     dropHint: "自动识别 Claude Code、Codex CLI/扩展、OpenCodex (usage.jsonl / ocx usage --json) 与 Pulse AI 账本格式。",
     btnPickFolder: "选择文件夹",
@@ -368,12 +452,32 @@ async function collectEntriesFiles(entries, depth = 0, out = []) {
   return out;
 }
 
+function detectLocalOrigin() {
+  if (typeof location === "undefined" || typeof document === "undefined") return null;
+  const host = location.hostname;
+  if (host !== "127.0.0.1" && host !== "localhost") return null;
+  const meta = document.querySelector('meta[name="pulse-local-api"]');
+  const content = meta?.getAttribute("content")?.trim();
+  return content === "cli" || content === "vscode" ? content : null;
+}
+
+const LOCAL_ORIGIN = detectLocalOrigin();
+
 const state = {
   locale: detectLocale(),
-  mode: "sample", // "sample" | "local"
+  mode: LOCAL_ORIGIN ? "live" : "sample", // "sample" | "local" | "live"
+  liveOrigin: LOCAL_ORIGIN,
+  liveAutoPoll: true,
+  liveExtraOpen: false,
+  liveLoading: false,
+  liveError: null,
+  liveSources: null,
+  liveGeneratedAt: null,
+  liveFirstLoadDone: false,
   records: [],
   opencodexEntries: [],
   opencodexReport: null,
+  opencodexSummariesByRange: null,
   opencodexModels: [],
   opencodexStatus: null,
   filesScanned: 0,
@@ -384,6 +488,57 @@ const state = {
   anonymize: false,
   notice: null,
 };
+
+let livePollTimer = null;
+
+async function refreshLiveSnapshot() {
+  if (!state.liveOrigin) return;
+  state.liveLoading = true;
+  updateStaticShellText();
+  try {
+    const res = await fetch("/api/snapshot", {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    state.mode = "live";
+    state.liveOrigin = data.origin === "vscode" || data.origin === "cli" ? data.origin : state.liveOrigin;
+    state.records = Array.isArray(data.records) ? data.records : [];
+    state.liveSources = data.sources ?? null;
+    state.liveGeneratedAt = data.generatedAt ?? new Date().toISOString();
+    state.liveError = null;
+    state.notice = null;
+
+    const ocx = data.openCodex ?? {};
+    state.opencodexSummariesByRange = ocx.summariesByRange ?? null;
+    state.opencodexReport = ocx.gatewayConnected && ocx.summary && ocx.summary.requests > 0 ? ocx.summary : null;
+    state.opencodexModels = Array.isArray(ocx.models) ? ocx.models : [];
+    state.opencodexStatus = ocx.gatewayError ? { kind: "err", text: ocx.gatewayError } : null;
+
+    if (!state.liveFirstLoadDone) {
+      state.liveFirstLoadDone = true;
+      if (state.records.length > 0 && aggregateTimeReport(state.records, { preset: "7d" }).totals.turnCount === 0) {
+        state.preset = aggregateTimeReport(state.records, { preset: "30d" }).totals.turnCount > 0 ? "30d" : "all";
+      }
+    }
+  } catch (err) {
+    state.liveError = err instanceof Error ? err.message : String(err);
+  } finally {
+    state.liveLoading = false;
+    render();
+  }
+}
+
+function startLivePolling() {
+  if (!state.liveOrigin || livePollTimer) return;
+  livePollTimer = setInterval(() => {
+    if (!state.liveAutoPoll || document.hidden || state.mode !== "live") return;
+    void refreshLiveSnapshot();
+  }, 30_000);
+}
 
 function loadSample() {
   state.mode = "sample";
@@ -576,7 +731,7 @@ function generateShareCardPng(displayReport) {
   ctx.fillText(`AI Developer Telemetry Recap · ${rangeText}`, 120, 100);
 
   // Badge on top right
-  const badgeText = state.mode === "sample" ? "SAMPLE DEMO" : "100% LOCAL";
+  const badgeText = state.mode === "sample" ? "SAMPLE DEMO" : state.mode === "live" ? "LOCAL DASHBOARD" : "100% LOCAL";
   ctx.font = "700 13px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
   const bw = ctx.measureText(badgeText).width + 28;
   drawRoundedRect(ctx, 1144 - bw, 52, bw, 32, 16);
@@ -698,18 +853,27 @@ function generateShareCardPng(displayReport) {
 
 function updateStaticShellText() {
   const t = I18N[state.locale];
-  document.title = t.pageTitle;
+  const isLiveShell = Boolean(state.liveOrigin);
+  document.title = isLiveShell ? `${t.navLocalDashboard} · Pulse AI` : t.pageTitle;
   const setTxt = (id, val) => {
     const el = document.getElementById(id);
     if (el) el.textContent = val;
   };
+
+  const navHomeEl = document.getElementById("nav-home");
+  if (navHomeEl && isLiveShell) {
+    navHomeEl.setAttribute("href", "https://moft82.github.io/pulse/");
+    navHomeEl.setAttribute("target", "_blank");
+    navHomeEl.setAttribute("rel", "noopener noreferrer");
+  }
+
   setTxt("nav-home", t.navHome);
-  setTxt("nav-analyzer", t.navAnalyzer);
+  setTxt("nav-analyzer", isLiveShell ? t.navLocalDashboard : t.navAnalyzer);
   setTxt("nav-paseo", t.navPaseo);
   setTxt("nav-github", t.navGitHub);
-  setTxt("privacy-pill-text", t.privacyPill);
-  setTxt("hero-title", t.heroTitle);
-  setTxt("hero-sub", t.heroSub);
+  setTxt("privacy-pill-text", isLiveShell ? t.livePrivacyPill : t.privacyPill);
+  setTxt("hero-title", isLiveShell ? t.liveHeroTitle : t.heroTitle);
+  setTxt("hero-sub", isLiveShell ? t.liveHeroSub : t.heroSub);
   setTxt("drop-title", t.dropTitle);
   setTxt("drop-hint", t.dropHint);
   setTxt("btn-pick-folder", t.btnPickFolder);
@@ -726,6 +890,59 @@ function updateStaticShellText() {
     ocxSt.textContent = state.opencodexStatus?.text ?? "";
     ocxSt.className = state.opencodexStatus?.kind === "err" ? "ocx-status err" : "ocx-status";
   }
+
+  const liveBar = document.getElementById("live-bar");
+  const dropZone = document.getElementById("drop-zone");
+  const ocxPanel = document.getElementById("opencodex-connect");
+  const convVscode = document.getElementById("conv-vscode");
+  if (isLiveShell) {
+    if (liveBar) liveBar.hidden = false;
+    if (dropZone) dropZone.hidden = !state.liveExtraOpen;
+    if (ocxPanel) ocxPanel.hidden = !state.liveExtraOpen;
+    if (convVscode && state.liveOrigin === "vscode") convVscode.style.display = "none";
+    setTxt("live-status-label", t.liveStatusLabel);
+    setTxt("live-autopoll-label", t.liveAutoPoll);
+    setTxt("btn-live-refresh", state.liveLoading ? t.liveBtnRefreshing : t.liveBtnRefresh);
+    setTxt("btn-toggle-drop", state.liveExtraOpen ? t.liveHideDrop : t.liveToggleDrop);
+    const refreshBtn = document.getElementById("btn-live-refresh");
+    if (refreshBtn) refreshBtn.disabled = state.liveLoading;
+    const autoPollChk = document.getElementById("live-autopoll");
+    if (autoPollChk) autoPollChk.checked = state.liveAutoPoll;
+    const timeLocaleMap = { en: "en-US", ko: "ko-KR", ja: "ja-JP", zh: "zh-CN" };
+    const timeStr = state.liveGeneratedAt
+      ? new Date(state.liveGeneratedAt).toLocaleTimeString(timeLocaleMap[state.locale] || "en-US", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      : "...";
+    setTxt("live-updated-at", fmt(t.liveUpdatedAt, { time: timeStr }));
+    const pillsEl = document.getElementById("live-source-pills");
+    if (pillsEl) {
+      const s = state.liveSources;
+      if (!s) {
+        pillsEl.innerHTML = "";
+      } else {
+        const pills = [
+          `<span class="live-pill">${esc(fmt(t.liveSrcClaude, { n: s.claudeFiles ?? 0 }))}</span>`,
+          `<span class="live-pill">${esc(fmt(t.liveSrcCodex, { n: s.codexFiles ?? 0 }))}</span>`,
+          `<span class="live-pill">${esc(fmt(t.liveSrcLedger, { n: s.ledgerFiles ?? 0 }))}</span>`,
+        ];
+        if ((s.opencodexEntries ?? 0) > 0) {
+          pills.push(`<span class="live-pill ok">${esc(fmt(t.liveSrcOcx, { n: s.opencodexEntries }))}</span>`);
+        }
+        if (s.opencodexGatewayConnected && s.opencodexGatewayUrl) {
+          pills.push(`<span class="live-pill ok">${esc(fmt(t.liveGatewayConnected, { url: s.opencodexGatewayUrl }))}</span>`);
+        }
+        pillsEl.innerHTML = pills.join("");
+      }
+    }
+  } else {
+    if (liveBar) liveBar.hidden = true;
+    if (dropZone) dropZone.hidden = false;
+    if (ocxPanel) ocxPanel.hidden = false;
+  }
+
   setTxt("conv-title", t.convTitle);
   setTxt("conv-sub", t.convSub);
   setTxt("conv-paseo", t.convPaseo);
@@ -744,11 +961,17 @@ function render() {
   const statusBanner =
     state.notice
       ? `<div class="banner warn">${esc(state.notice.text)}</div>`
-      : state.mode === "sample"
-        ? `<div class="banner info">${esc(t.sampleBanner)}</div>`
-        : state.records.length === 0
-          ? `<div class="banner">${esc(t.emptyLocal)}</div>`
-          : `<div class="banner ok">${esc(fmt(t.localBanner, { files: state.filesScanned, turns: state.records.length }))}</div>`;
+      : state.mode === "live" && state.liveError
+        ? `<div class="banner warn">${esc(fmt(t.liveFetchError, { error: state.liveError }))}</div>`
+        : state.mode === "live"
+          ? state.records.length === 0
+            ? `<div class="banner">${esc(t.liveEmpty)}</div>`
+            : `<div class="banner ok">${esc(fmt(t.liveBanner, { turns: state.records.length }))}</div>`
+          : state.mode === "sample"
+            ? `<div class="banner info">${esc(t.sampleBanner)}</div>`
+            : state.records.length === 0
+              ? `<div class="banner">${esc(t.emptyLocal)}</div>`
+              : `<div class="banner ok">${esc(fmt(t.localBanner, { files: state.filesScanned, turns: state.records.length }))}</div>`;
 
   const selectedProjectName = state.projectId
     ? displayReport.projects.find((p) => p.projectId === state.projectId)?.projectName ??
@@ -851,11 +1074,25 @@ function render() {
 
   const digest = formatStandupDigest(displayReport);
 
+  const ocxRangeKey =
+    state.preset === "month"
+      ? "30d"
+      : state.preset === "today" || state.preset === "7d" || state.preset === "30d" || state.preset === "all"
+        ? state.preset
+        : "7d";
+  const liveLocalOcx = state.opencodexSummariesByRange
+    ? state.opencodexSummariesByRange[ocxRangeKey] ??
+      state.opencodexSummariesByRange["7d"] ??
+      state.opencodexSummariesByRange.all ??
+      null
+    : null;
   const ocxSummary =
-    state.opencodexReport ??
-    (state.mode === "local" && state.opencodexEntries.length > 0
-      ? summarizeOpenCodexEntries(state.opencodexEntries, { range: state.preset, family: state.family })
-      : null);
+    state.mode === "live"
+      ? state.opencodexReport ?? liveLocalOcx
+      : state.opencodexReport ??
+        (state.mode === "local" && state.opencodexEntries.length > 0
+          ? summarizeOpenCodexEntries(state.opencodexEntries, { range: state.preset, family: state.family })
+          : null);
 
   const ocxCardHtml =
     (ocxSummary && ocxSummary.requests > 0) || state.opencodexModels.length > 0
@@ -962,7 +1199,15 @@ function render() {
       </div>
       <div class="card kpi">
         <div class="muted">${esc(t.kpiScope)}</div>
-        <div class="kpi-val" id="kpi-source">${esc(state.mode === "sample" ? t.kpiSourceSample : t.kpiSourceLocal)}</div>
+        <div class="kpi-val" id="kpi-source">${esc(
+          state.mode === "sample"
+            ? t.kpiSourceSample
+            : state.mode === "live"
+              ? state.liveOrigin === "vscode"
+                ? t.kpiSourceVscode
+                : t.kpiSourceCli
+              : t.kpiSourceLocal,
+        )}</div>
         <div class="muted num">${esc(fmt(t.kpiScopeSub, { days: displayReport.byDay.length }))}</div>
       </div>
     </div>
@@ -1024,6 +1269,14 @@ function wireEvents() {
   document.getElementById("btn-pick-files")?.addEventListener("click", () => filesInput?.click());
   document.getElementById("btn-sample")?.addEventListener("click", () => loadSample());
   document.getElementById("btn-clear")?.addEventListener("click", () => clearRecords());
+  document.getElementById("btn-live-refresh")?.addEventListener("click", () => void refreshLiveSnapshot());
+  document.getElementById("btn-toggle-drop")?.addEventListener("click", () => {
+    state.liveExtraOpen = !state.liveExtraOpen;
+    updateStaticShellText();
+  });
+  document.getElementById("live-autopoll")?.addEventListener("change", (e) => {
+    state.liveAutoPoll = Boolean(e.target.checked);
+  });
 
   langSelect?.addEventListener("change", (e) => {
     const val = e.target.value;
@@ -1247,4 +1500,10 @@ function wireEvents() {
 }
 
 wireEvents();
-loadSample();
+if (LOCAL_ORIGIN) {
+  render();
+  void refreshLiveSnapshot();
+  startLivePolling();
+} else {
+  loadSample();
+}

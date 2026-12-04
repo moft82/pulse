@@ -24,6 +24,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("pulse.exportReport", () => controller.exportReport()),
     vscode.commands.registerCommand("pulse.openTerminalWithAccount", () => controller.openTerminalWithActiveAccount()),
     vscode.commands.registerCommand("pulse.testOpenCodexGateway", () => controller.testOpenCodexGateway()),
+    vscode.commands.registerCommand("pulse.openWebDashboard", () => controller.openWebDashboard()),
   );
 
   await controller.start();

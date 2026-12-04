@@ -27,6 +27,8 @@ Works **100% standalone** (no external daemon required) across **Claude Code**, 
   - Pin specific workspace folders to dedicated work/personal accounts.
   - Strictly enforces vendor ToS/AUP: **Antigravity** is single official login + manual-only quota check (60s cooldown); **Grok** is context-isolation only.
   - Automatically detects existing isolated accounts from `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` with zero re-login.
+- **Full-Width Local Web Dashboard**:
+  - Click **Full Web ↗** in the Pulse sidebar (or run `Pulse: Open Full Web Dashboard`) to open a local `127.0.0.1:4190` browser dashboard with full-screen charts, OpenCodex token/cache telemetry, PNG share cards, and CSV/Markdown exports — strictly loopback-only with zero uploads.
 - **Multilingual UI**: Automatic English, Korean, Japanese, and Simplified Chinese (`en` / `ko` / `ja` / `zh`) support matching your VS Code locale.
 
 ---
@@ -40,6 +42,8 @@ Works **100% standalone** (no external daemon required) across **Claude Code**, 
 - `Pulse: Refresh Quotas`
 - `Pulse: Export Project Time Report`
 - `Pulse: Open Terminal with Active Account`
+- `Pulse: Test OpenCodex Gateway & List Models`
+- `Pulse: Open Full Web Dashboard`
 
 ---
 

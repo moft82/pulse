@@ -10,6 +10,7 @@ import { parseClaudeSessionJsonl, parseCodexSessionJsonl } from "./session-scann
 import { PulseStateStore, resolveActiveAccount } from "./state";
 import { aggregateTimeReport, mergeIntervalsMs } from "./time-engine";
 import { formatTimeMarkdown } from "./time-export";
+import { injectLocalBootstrap, sanitizeProjectRoot } from "../../../cli/src/local-server";
 
 const tempDirs: string[] = [];
 
@@ -150,5 +151,11 @@ describe("Pulse for VS Code core", () => {
       models: [{ provider: "openai", model: "gpt-6.2-astra", requests: 3, inputTokens: 10_000, outputTokens: 1_000, cachedInputTokens: 7_500, totalTokens: 11_000, cacheHitRate: 0.75 }],
     });
     expect(parsedReport?.cacheHitRatePct).toBe(75);
+  });
+
+  it("prepares vscode local web dashboard HTML bootstrap and sanitizes home paths", () => {
+    const html = injectLocalBootstrap("<html><head><title>Pulse</title></head><body></body></html>", "vscode");
+    expect(html).toContain('<meta name="pulse-local-api" content="vscode" />');
+    expect(sanitizeProjectRoot("/Users/alice/projects/pulse", "/Users/alice")).toBe("~/projects/pulse");
   });
 });

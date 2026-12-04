@@ -480,6 +480,7 @@ export function aggregateTimeReport(
 export class LocalTurnLedger {
   private readonly dirFn: () => string;
   private readonly cache = new Map<string, { mtimeMs: number; size: number; records: TurnRecord[] }>();
+  public lastFileCount = 0;
 
   constructor(dirFn: () => string = ledgerDir) {
     this.dirFn = dirFn;
@@ -500,8 +501,10 @@ export class LocalTurnLedger {
     try {
       names = (await readdir(dir)).filter((n) => n.endsWith(".jsonl")).sort();
     } catch {
+      this.lastFileCount = 0;
       return [];
     }
+    this.lastFileCount = names.length;
     const out: TurnRecord[] = [];
     for (const name of names) {
       const file = join(dir, name);

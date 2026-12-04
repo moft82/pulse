@@ -244,11 +244,14 @@ async function listJsonlRecursive(rootDir: string, minMtimeMs: number, maxDepth 
  */
 export class CliSessionScanner {
   private readonly cache = new Map<string, FileCacheEntry>();
+  public lastCounts = { claudeFiles: 0, codexFiles: 0 };
 
   async scanAll(accounts: readonly PulseAccount[], lookbackDays = 35): Promise<TurnRecord[]> {
     const minMtimeMs = Date.now() - lookbackDays * 86_400_000;
     const seenHomes = new Set<string>();
     const dedup = new Map<string, TurnRecord>();
+    let claudeFiles = 0;
+    let codexFiles = 0;
 
     for (const account of accounts) {
       if (account.family !== "claude" && account.family !== "codex") continue;
@@ -259,6 +262,8 @@ export class CliSessionScanner {
 
       const scanRoot = account.family === "claude" ? join(home, "projects") : join(home, "sessions");
       const files = await listJsonlRecursive(scanRoot, minMtimeMs);
+      if (account.family === "claude") claudeFiles += files.length;
+      else codexFiles += files.length;
 
       for (const file of files) {
         let info;
@@ -285,6 +290,7 @@ export class CliSessionScanner {
       }
     }
 
+    this.lastCounts = { claudeFiles, codexFiles };
     return [...dedup.values()];
   }
 }

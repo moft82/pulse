@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { basename, join } from "node:path";
 import * as vscode from "vscode";
+import {
+  DEFAULT_LOCAL_PORT,
+  sanitizeProjectRoot,
+  type LocalDashboardSnapshot,
+} from "../../../cli/src/local-server";
 import { formatStandupDigest } from "../../../shared/digest";
 import { formatDurationMs, formatPercent, peakUsage } from "../../../shared/format";
 import { FAMILIES, FAMILY_LABEL, type Family, type Usage } from "../../../shared/model";
@@ -8,6 +15,7 @@ import { policyOf } from "../../../shared/policy";
 import type { TimeExportFormat, TimeRangePreset, TimeReport } from "../../../shared/time-model";
 import { OpenCodexLogScanner, fetchOpenCodexUsage, testAndListOpenCodexModels } from "../core/opencodex-client";
 import { detectInstalledFamilies, envForAccount, fetchQuotaForAccount } from "../core/quota-client";
+import { paseoCandidateDirs } from "../core/paths";
 import { CliSessionScanner } from "../core/session-scanner";
 import {
   PulseStateStore,
@@ -20,6 +28,7 @@ import {
 import { LocalTurnLedger, aggregateTimeReport } from "../core/time-engine";
 import { buildTimeExport } from "../core/time-export";
 import { registerTerminalTimeTracker, syncTerminalEnvironment } from "./terminal-tracker";
+import { LocalWebDashboardManager } from "./local-web";
 
 export interface DashboardSnapshot {
   locale: "en" | "ko" | "ja" | "zh";
@@ -46,7 +55,9 @@ export class PulseController implements vscode.Disposable {
   private readonly store = new PulseStateStore();
   private readonly scanner = new CliSessionScanner();
   private readonly ledger = new LocalTurnLedger();
+  private readonly paseoLedger = new LocalTurnLedger(() => join(paseoCandidateDirs()[0]!, "time-ledger"));
   private readonly ocxScanner = new OpenCodexLogScanner();
+  private readonly localWeb: LocalWebDashboardManager;
   private readonly usage = new Map<string, Usage>();
   private readonly alertedAccounts = new Set<string>();
   private readonly disposables: vscode.Disposable[] = [];
@@ -61,9 +72,22 @@ export class PulseController implements vscode.Disposable {
   private ocxModels: OpenCodexModelItem[] = [];
   private ocxRemoteTelemetry: OpenCodexTelemetrySummary | null = null;
   private ocxStatus: { ok: boolean; checkedAt: string; message: string } | null = null;
+  private ocxWebProbeCache: {
+    checkedAtMs: number;
+    url: string | null;
+    connected: boolean;
+    models: OpenCodexModelItem[];
+    summary: OpenCodexTelemetrySummary | null;
+    error: string | null;
+  } | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly context: vscode.ExtensionContext) {
+    const extVersion = typeof context.extension?.packageJSON?.version === "string"
+      ? context.extension.packageJSON.version
+      : "0.1.0";
+    this.localWeb = new LocalWebDashboardManager(context.extensionPath, () => this.buildLocalWebSnapshot(), extVersion);
+
     this.timeStatusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
     this.timeStatusItem.command = "pulse.openDashboard";
     this.timeStatusItem.tooltip = "Pulse AI — Today's project AI time (click to open dashboard)";
@@ -73,6 +97,7 @@ export class PulseController implements vscode.Disposable {
     this.accountStatusItem.tooltip = "Pulse AI — Active AI account (click to switch)";
 
     this.disposables.push(
+      this.localWeb,
       this.timeStatusItem,
       this.accountStatusItem,
       ...registerTerminalTimeTracker(this.ledger, () => this.state, () => void this.refreshStatusAndNotify()),
@@ -94,6 +119,7 @@ export class PulseController implements vscode.Disposable {
             this.ocxModels = [];
             this.ocxRemoteTelemetry = null;
             this.ocxStatus = null;
+            this.ocxWebProbeCache = null;
           }
           void this.refreshStatusAndNotify();
         }
@@ -176,6 +202,166 @@ export class PulseController implements vscode.Disposable {
     if (this.pollTimer) clearInterval(this.pollTimer);
     for (const d of this.disposables) d.dispose();
     this.listeners.clear();
+  }
+
+  async openWebDashboard(): Promise<void> {
+    const preferredPort = vscode.workspace
+      .getConfiguration("pulse")
+      .get<number>("localWebPort", DEFAULT_LOCAL_PORT);
+    const url = await this.localWeb.ensureStarted(preferredPort);
+    await vscode.env.openExternal(vscode.Uri.parse(url));
+    vscode.window.setStatusBarMessage(`Pulse AI Web Dashboard: ${url}`, 5_000);
+  }
+
+  private async probeOpenCodexForWeb(): Promise<{
+    url: string | null;
+    connected: boolean;
+    models: OpenCodexModelItem[];
+    summary: OpenCodexTelemetrySummary | null;
+    error: string | null;
+  }> {
+    const { url: configuredUrl, apiKey } = this.opencodexConfig();
+    const targetUrl = configuredUrl || (this.operatingMode() === "opencodex" ? "http://127.0.0.1:10100" : "");
+    if (!targetUrl) {
+      return { url: null, connected: false, models: [], summary: null, error: null };
+    }
+    if (
+      this.ocxStatus?.ok &&
+      this.ocxModels.length > 0 &&
+      (!configuredUrl || configuredUrl === targetUrl)
+    ) {
+      return {
+        url: targetUrl,
+        connected: true,
+        models: this.ocxModels,
+        summary: this.ocxRemoteTelemetry,
+        error: null,
+      };
+    }
+    if (
+      this.ocxWebProbeCache &&
+      this.ocxWebProbeCache.url === targetUrl &&
+      Date.now() - this.ocxWebProbeCache.checkedAtMs < 30_000
+    ) {
+      return this.ocxWebProbeCache;
+    }
+    try {
+      const [models, summary] = await Promise.all([
+        testAndListOpenCodexModels(targetUrl, apiKey, 2_500),
+        fetchOpenCodexUsage(targetUrl, apiKey, "7d", 2_500),
+      ]);
+      const res = {
+        checkedAtMs: Date.now(),
+        url: targetUrl,
+        connected: true,
+        models,
+        summary,
+        error: null,
+      };
+      this.ocxWebProbeCache = res;
+      return res;
+    } catch (err) {
+      const res = {
+        checkedAtMs: Date.now(),
+        url: targetUrl,
+        connected: false,
+        models: [],
+        summary: null,
+        error: configuredUrl ? (err instanceof Error ? err.message : String(err)) : null,
+      };
+      this.ocxWebProbeCache = res;
+      return res;
+    }
+  }
+
+  async buildLocalWebSnapshot(): Promise<LocalDashboardSnapshot> {
+    const state = this.state ?? (await this.store.read());
+    const [cliRecords, vscodeRecords, paseoRecords, ocxToday, ocx7d, ocx30d, ocxAll, gateway] = await Promise.all([
+      this.scanner.scanAll(state.accounts, 35),
+      this.ledger.loadAll(),
+      this.paseoLedger.loadAll(),
+      this.ocxScanner.scan("today").catch(() => null),
+      this.ocxScanner.scan("7d").catch(() => null),
+      this.ocxScanner.scan("30d").catch(() => null),
+      this.ocxScanner.scan("all").catch(() => null),
+      this.probeOpenCodexForWeb(),
+    ]);
+
+    let paseoHomesDetected = 0;
+    await Promise.all(
+      paseoCandidateDirs().map(async (dir) => {
+        try {
+          if ((await stat(dir)).isDirectory()) paseoHomesDetected += 1;
+        } catch {
+          // Ignore absent Paseo directories
+        }
+      }),
+    );
+
+    const dedup = new Map<string, (typeof cliRecords)[number]>();
+    for (const r of cliRecords) {
+      if (!dedup.has(r.id)) dedup.set(r.id, r);
+    }
+    for (const r of vscodeRecords) {
+      if (!dedup.has(r.id)) dedup.set(r.id, r);
+    }
+    for (const r of paseoRecords) {
+      if (!dedup.has(r.id)) dedup.set(r.id, r);
+    }
+    if (ocxAll) {
+      for (const t of ocxAll.turns) {
+        const overlapsCli = cliRecords.some(
+          (c) => c.family === t.family && t.startedAtMs <= c.endedAtMs + 5_000 && t.endedAtMs >= c.startedAtMs - 5_000,
+        );
+        if (!overlapsCli && !dedup.has(t.id)) {
+          dedup.set(t.id, t);
+        }
+      }
+    }
+
+    const sanitizedRecords = [...dedup.values()]
+      .sort((a, b) => a.startedAtMs - b.startedAtMs)
+      .map((r) => ({ ...r, projectRoot: sanitizeProjectRoot(r.projectRoot) }));
+
+    const ws = this.currentWorkspacePath();
+    const extVersion = typeof this.context.extension?.packageJSON?.version === "string"
+      ? this.context.extension.packageJSON.version
+      : "0.1.0";
+
+    return {
+      mode: "local-server",
+      origin: "vscode",
+      version: extVersion,
+      generatedAt: new Date().toISOString(),
+      sources: {
+        claudeFiles: this.scanner.lastCounts.claudeFiles,
+        codexFiles: this.scanner.lastCounts.codexFiles,
+        ledgerFiles: this.ledger.lastFileCount + this.paseoLedger.lastFileCount,
+        opencodexEntries: ocxAll?.rawEntries ?? 0,
+        opencodexGatewayUrl: gateway.url,
+        opencodexGatewayConnected: gateway.connected,
+        paseoHomesDetected,
+        vscodeLedgerDetected: this.ledger.lastFileCount > 0,
+      },
+      records: sanitizedRecords,
+      openCodex: {
+        summary: gateway.summary ?? ocx7d?.summary ?? null,
+        summariesByRange: {
+          today: ocxToday?.summary ?? null,
+          "7d": ocx7d?.summary ?? null,
+          "30d": ocx30d?.summary ?? null,
+          all: ocxAll?.summary ?? null,
+        },
+        models: gateway.models,
+        gatewayUrl: gateway.url,
+        gatewayConnected: gateway.connected,
+        gatewayError: gateway.error,
+      },
+      vscodeInfo: {
+        operatingMode: this.operatingMode(),
+        workspaceName: ws ? basename(ws) : null,
+      },
+    };
   }
 
   async setReportFilter(preset: TimeRangePreset, family: Family | "all"): Promise<void> {

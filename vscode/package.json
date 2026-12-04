@@ -108,6 +108,11 @@
         "command": "pulse.testOpenCodexGateway",
         "title": "Pulse: Test OpenCodex Gateway & List Models",
         "icon": "$(plug)"
+      },
+      {
+        "command": "pulse.openWebDashboard",
+        "title": "Pulse: Open Full Web Dashboard",
+        "icon": "$(globe)"
       }
     ],
     "configuration": {
@@ -162,12 +167,19 @@
           ],
           "default": "auto",
           "description": "Display language for Pulse Dashboard (auto follows VS Code locale)."
+        },
+        "pulse.localWebPort": {
+          "type": "number",
+          "default": 4190,
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Preferred loopback port (127.0.0.1) for the built-in full web dashboard."
         }
       }
     }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --alias:zod=./node_modules/zod --sourcemap",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --alias:zod=./node_modules/zod --sourcemap && node scripts/copy-web.mjs",
     "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --alias:zod=./node_modules/zod --sourcemap --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

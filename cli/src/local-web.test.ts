@@ -1,0 +1,340 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { parseCliArgs } from "./cli";
+import {
+  injectLocalBootstrap,
+  isAllowedLocalHost,
+  isAllowedLocalOrigin,
+  sanitizeProjectRoot,
+  startLocalDashboardServer,
+  type LocalDashboardServerHandle,
+} from "./local-server";
+import { LocalTelemetryScanner } from "./scanner";
+
+const tempDirs: string[] = [];
+const handles: LocalDashboardServerHandle[] = [];
+
+afterEach(async () => {
+  while (handles.length > 0) {
+    await handles.pop()!.close().catch(() => undefined);
+  }
+  while (tempDirs.length > 0) {
+    await rm(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+function execGit(cwd: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile("git", args, { cwd, timeout: 5_000 }, (err, _stdout, stderr) => {
+      if (err) reject(new Error(`git ${args.join(" ")} failed: ${stderr || err.message}`));
+      else resolve();
+    });
+  });
+}
+
+describe("Pulse AI local web server & CLI scanner", () => {
+  it("validates pure helpers and CLI argument parsing", () => {
+    expect(isAllowedLocalHost("127.0.0.1:4190", 4190)).toBe(true);
+    expect(isAllowedLocalHost("localhost:4190", 4190)).toBe(true);
+    expect(isAllowedLocalHost("[::1]:4190", 4190)).toBe(true);
+    expect(isAllowedLocalHost("evil.com:4190", 4190)).toBe(false);
+    expect(isAllowedLocalHost("127.0.0.1:9999", 4190)).toBe(false);
+
+    expect(isAllowedLocalOrigin(undefined, 4190)).toBe(true);
+    expect(isAllowedLocalOrigin("http://127.0.0.1:4190", 4190)).toBe(true);
+    expect(isAllowedLocalOrigin("https://evil.example", 4190)).toBe(false);
+
+    expect(sanitizeProjectRoot(`${homedir()}/Desktop/app`)).toBe("~/Desktop/app");
+    expect(sanitizeProjectRoot("/opt/work/app", "/Users/alice")).toBe("/opt/work/app");
+
+    const htmlOut = injectLocalBootstrap("<html><head><title>x</title></head><body></body></html>", "cli");
+    expect(htmlOut).toContain('<meta name="pulse-local-api" content="cli" />');
+    expect(injectLocalBootstrap("<head></head>", "vscode")).toContain('content="vscode"');
+
+    const parsed = parseCliArgs([
+      "--port",
+      "4200",
+      "--no-open",
+      "--lookback",
+      "14",
+      "--opencodex-url",
+      "http://127.0.0.1:10100",
+      "--no-gateway",
+    ]);
+    expect(parsed.port).toBe(4200);
+    expect(parsed.allowFallbackPort).toBe(false);
+    expect(parsed.openBrowser).toBe(false);
+    expect(parsed.lookbackDays).toBe(14);
+    expect(parsed.opencodexUrl).toBe("http://127.0.0.1:10100");
+    expect(parsed.disableGateway).toBe(true);
+  });
+
+  it("enforces host/origin/method hardening, blocks traversal, and falls back when port is busy", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pulse-local-web-"));
+    tempDirs.push(dir);
+    await writeFile(join(dir, "index.html"), "<html><head></head><body>ok</body></html>", "utf8");
+    await writeFile(join(dir, "app.js"), "export const ok = true;", "utf8");
+    await writeFile(join(dir, "engine.js"), "export const v = 1;", "utf8");
+
+    const srv = await startLocalDashboardServer({
+      origin: "cli",
+      version: "0.1.0",
+      webDir: dir,
+      port: 0,
+      getSnapshot: async () => ({
+        mode: "local-server",
+        origin: "cli",
+        version: "0.1.0",
+        generatedAt: new Date().toISOString(),
+        sources: {
+          claudeFiles: 0,
+          codexFiles: 0,
+          ledgerFiles: 0,
+          opencodexEntries: 0,
+          opencodexGatewayUrl: null,
+          opencodexGatewayConnected: false,
+          paseoHomesDetected: 0,
+          vscodeLedgerDetected: false,
+        },
+        records: [],
+        openCodex: {
+          summary: null,
+          summariesByRange: { today: null, "7d": null, "30d": null, all: null },
+          models: [],
+          gatewayUrl: null,
+          gatewayConnected: false,
+          gatewayError: null,
+        },
+      }),
+    });
+    handles.push(srv);
+
+    const htmlRes = await fetch(srv.url);
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("access-control-allow-origin")).toBeNull();
+    expect(htmlRes.headers.get("x-frame-options")).toBe("DENY");
+    expect(await htmlRes.text()).toContain('<meta name="pulse-local-api" content="cli" />');
+
+    const healthRes = await fetch(`${srv.url}/api/health`);
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as { ok: boolean; origin: string; port: number };
+    expect(health.ok).toBe(true);
+    expect(health.origin).toBe("cli");
+    expect(health.port).toBe(srv.port);
+
+    // Cross-origin header rejected
+    const corsAttack = await fetch(`${srv.url}/api/snapshot`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(corsAttack.status).toBe(403);
+
+    // Sec-Fetch-Site cross-site rejected
+    const secFetchAttack = await fetch(`${srv.url}/api/snapshot`, {
+      headers: { "Sec-Fetch-Site": "cross-site" },
+    });
+    expect(secFetchAttack.status).toBe(403);
+
+    // POST rejected
+    const postRes = await fetch(`${srv.url}/api/snapshot`, { method: "POST" });
+    expect(postRes.status).toBe(405);
+    expect(postRes.headers.get("allow")).toContain("GET");
+
+    // Traversal rejected
+    const travRes = await fetch(`${srv.url}/../../etc/passwd`);
+    expect(travRes.status).toBe(404);
+
+    // Raw socket Host header spoofing rejected (DNS rebinding guard)
+    const net = await import("node:net");
+    const spoofStatus = await new Promise<string>((resolve) => {
+      const sock = net.createConnection({ host: "127.0.0.1", port: srv.port }, () => {
+        sock.write(`GET /api/health HTTP/1.1\r\nHost: evil.com:${srv.port}\r\nConnection: close\r\n\r\n`);
+      });
+      let chunks = "";
+      sock.on("data", (d) => {
+        chunks += d.toString("utf8");
+      });
+      sock.on("end", () => resolve(chunks.split("\r\n")[0] ?? ""));
+    });
+    expect(spoofStatus).toContain("403");
+
+    // Busy port falls back cleanly when allowFallbackPort is true
+    const srv2 = await startLocalDashboardServer({
+      origin: "vscode",
+      version: "0.1.0",
+      webDir: dir,
+      port: srv.port,
+      allowFallbackPort: true,
+      getSnapshot: async () => {
+        throw new Error("unused");
+      },
+    });
+    handles.push(srv2);
+    expect(srv2.port).not.toBe(srv.port);
+    const health2 = (await (await fetch(`${srv2.url}/api/health`)).json()) as { origin: string };
+    expect(health2.origin).toBe("vscode");
+  });
+
+  it("auto-scans Claude, Codex, Pulse ledger, and OpenCodex fixtures while unifying worktrees and stripping secrets", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pulse-scanner-e2e-"));
+    tempDirs.push(root);
+
+    const webDir = join(root, "web");
+    const repoMain = join(root, "repo-main");
+    const repoWt = join(root, "repo-wt");
+    const claudeDir = join(root, "claude-projects");
+    const codexDir = join(root, "codex-sessions");
+    const ledgerDir = join(root, "ledger");
+    const ocxUsage = join(root, "usage.jsonl");
+
+    await Promise.all([
+      mkdir(webDir, { recursive: true }),
+      mkdir(repoMain, { recursive: true }),
+      mkdir(join(claudeDir, "proj-a"), { recursive: true }),
+      mkdir(join(codexDir, "2026", "12"), { recursive: true }),
+      mkdir(ledgerDir, { recursive: true }),
+    ]);
+
+    await writeFile(join(webDir, "index.html"), "<html><head></head><body>ok</body></html>", "utf8");
+    await execGit(repoMain, ["init"]);
+    await execGit(repoMain, ["-c", "user.name=Pulse", "-c", "user.email=pulse@example.com", "commit", "--allow-empty", "-m", "init"]);
+    await execGit(repoMain, ["worktree", "add", "--detach", repoWt]);
+
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+
+    await writeFile(
+      join(claudeDir, "proj-a", "session-1.jsonl"),
+      [
+        JSON.stringify({
+          type: "user",
+          timestamp: iso(now - 300_000),
+          cwd: repoWt,
+          sessionId: "s-claude-1",
+          message: { role: "user", content: "TOP_SECRET_PROMPT_DO_NOT_LEAK sk-fake-secret-123" },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: iso(now - 240_000),
+          cwd: repoWt,
+          sessionId: "s-claude-1",
+          message: { role: "assistant", model: "claude-sonnet-4-5" },
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    await writeFile(
+      join(codexDir, "2026", "12", "rollout-1.jsonl"),
+      [
+        JSON.stringify({ type: "session_meta", timestamp: iso(now - 180_000), payload: { id: "s-codex-1", cwd: repoMain } }),
+        JSON.stringify({ type: "turn_context", timestamp: iso(now - 179_000), payload: { cwd: repoMain, model: "gpt-5.4" } }),
+        JSON.stringify({ type: "event_msg", timestamp: iso(now - 170_000), payload: { type: "task_started" } }),
+        JSON.stringify({ type: "event_msg", timestamp: iso(now - 140_000), payload: { type: "task_complete" } }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    await writeFile(
+      join(ledgerDir, "2026-12.jsonl"),
+      JSON.stringify({
+        id: "ledger-agy-1",
+        projectId: "proj-ledger",
+        projectName: "ledger-app",
+        projectRoot: `${homedir()}/work/ledger-app`,
+        workspaceId: null,
+        agentId: "agy:1",
+        provider: "agy",
+        family: "agy",
+        model: "gemini-3-pro",
+        accountId: "agy-main",
+        accountLabel: "Antigravity",
+        startedAtMs: now - 90_000,
+        endedAtMs: now - 60_000,
+        durationMs: 30_000,
+        outcome: "completed",
+        background: false,
+      }),
+      "utf8",
+    );
+
+    // One overlaps Codex turn (-170s..140s), one is distinct Grok turn (-40s..32s)
+    await writeFile(
+      ocxUsage,
+      [
+        JSON.stringify({
+          requestId: "ocx-overlap",
+          client: "codex_cli",
+          timestamp: now - 169_000,
+          provider: "openai",
+          servedModel: "gpt-5.4",
+          status: 200,
+          durationMs: 28_000,
+          firstOutputMs: 1_100,
+          totalTokens: 5_000,
+          usage: { inputTokens: 4_000, outputTokens: 1_000, cachedInputTokens: 3_000 },
+        }),
+        JSON.stringify({
+          requestId: "ocx-distinct",
+          client: "opencode",
+          timestamp: now - 40_000,
+          provider: "xai",
+          servedModel: "grok-code-fast-1",
+          status: 200,
+          durationMs: 8_000,
+          firstOutputMs: 600,
+          totalTokens: 2_200,
+          usage: { inputTokens: 2_000, outputTokens: 200, cachedInputTokens: 1_000 },
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    const scanner = new LocalTelemetryScanner({
+      claudeDirs: [claudeDir],
+      codexDirs: [codexDir],
+      ledgerDirs: [ledgerDir],
+      opencodexUsagePath: ocxUsage,
+      paseoRoot: join(root, "absent-paseo"),
+      pulseVscodeHome: join(root, "absent-vscode"),
+      disableGateway: true,
+    });
+
+    const srv = await startLocalDashboardServer({
+      origin: "cli",
+      version: "0.1.0",
+      webDir,
+      port: 0,
+      getSnapshot: () => scanner.scan(),
+    });
+    handles.push(srv);
+
+    const snapRes = await fetch(`${srv.url}/api/snapshot`);
+    expect(snapRes.status).toBe(200);
+    const snapText = await snapRes.text();
+    expect(snapText).not.toContain("TOP_SECRET_PROMPT_DO_NOT_LEAK");
+    expect(snapText).not.toContain("sk-fake-secret-123");
+
+    const snap = JSON.parse(snapText) as Awaited<ReturnType<LocalTelemetryScanner["scan"]>>;
+    expect(snap.sources.claudeFiles).toBe(1);
+    expect(snap.sources.codexFiles).toBe(1);
+    expect(snap.sources.ledgerFiles).toBe(1);
+    expect(snap.sources.opencodexEntries).toBe(2);
+
+    // 4 turns total: Claude (wt), Codex (main), Ledger (agy), OpenCodex (grok); overlapping Codex ocx entry skipped!
+    expect(snap.records).toHaveLength(4);
+    const claudeRec = snap.records.find((r) => r.family === "claude")!;
+    const codexRec = snap.records.find((r) => r.family === "codex")!;
+    // Both repo-wt and repo-main resolved to unified repo-main project!
+    expect(claudeRec.projectId).toBe(codexRec.projectId);
+    expect(claudeRec.projectName).toBe("repo-main");
+
+    const ledgerRec = snap.records.find((r) => r.id === "ledger-agy-1")!;
+    expect(ledgerRec.projectRoot).toBe("~/work/ledger-app");
+
+    expect(snap.openCodex.summariesByRange["7d"]?.totalTokens).toBe(7_200);
+    expect(snap.openCodex.summariesByRange["7d"]?.cacheHitRatePct).toBeCloseTo(66.7, 1);
+  });
+});

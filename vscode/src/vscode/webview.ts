@@ -14,7 +14,8 @@ type WebviewMessage =
   | { type: "copyDigest"; preset: "today" | "7d" }
   | { type: "exportReport"; format: TimeExportFormat }
   | { type: "setFilter"; preset: TimeRangePreset; family: Family | "all" }
-  | { type: "testOpenCodex" };
+  | { type: "testOpenCodex" }
+  | { type: "openWebDashboard" };
 
 export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
   public static readonly viewId = "pulse.dashboard";
@@ -71,6 +72,9 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         break;
       case "testOpenCodex":
         await this.controller.testOpenCodexGateway();
+        break;
+      case "openWebDashboard":
+        await this.controller.openWebDashboard();
         break;
     }
   }
@@ -218,6 +222,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         ocxModels: "Models",
         ocxLocal: "Local ocx",
         ocxGateway: "Gateway",
+        openWeb: "Full Web ↗",
       },
       ko: {
         overview: "오늘 현황",
@@ -249,6 +254,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         ocxModels: "모델",
         ocxLocal: "로컬 ocx",
         ocxGateway: "게이트웨이",
+        openWeb: "전체 웹 대시보드 ↗",
       },
       ja: {
         overview: "今日の概要",
@@ -280,6 +286,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         ocxModels: "モデル",
         ocxLocal: "ローカル ocx",
         ocxGateway: "ゲートウェイ",
+        openWeb: "フルWeb ↗",
       },
       zh: {
         overview: "今日概览",
@@ -311,6 +318,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         ocxModels: "模型",
         ocxLocal: "本地 ocx",
         ocxGateway: "网关",
+        openWeb: "完整网页版 ↗",
       },
     };
 
@@ -353,9 +361,10 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
       if (isOC && activeTab === "accounts") activeTab = "overview";
 
       let body = "";
-      if (isOC) {
-        body += '<div class="row"><span class="badge warn">OpenCodex Mode (Telemetry Only)</span></div>';
-      }
+      body += '<div class="row">';
+      body += isOC ? '<span class="badge warn">OpenCodex Mode (Telemetry Only)</span>' : '<span></span>';
+      body += '<button class="btn" data-action="openWebDashboard">' + t.openWeb + '</button>';
+      body += '</div>';
       if (activeTab === "overview") {
         const r = snap.todayReport;
         const w = snap.weekReport;
@@ -533,6 +542,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
       else if (act === "exportReport") vscode.postMessage({ type: "exportReport", format: target.dataset.format });
       else if (act === "setPreset") vscode.postMessage({ type: "setFilter", preset: target.dataset.preset, family: snap ? snap.reportFamily : "all" });
       else if (act === "testOpenCodex") vscode.postMessage({ type: "testOpenCodex" });
+      else if (act === "openWebDashboard") vscode.postMessage({ type: "openWebDashboard" });
     });
 
     window.addEventListener("message", (event) => {

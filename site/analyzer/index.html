@@ -470,6 +470,48 @@
       gap: 8px;
     }
     details.ocx-panel summary::-webkit-details-marker { display: none; }
+
+    .live-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      background: var(--surface0);
+      border: 1px solid rgba(108, 177, 123, 0.35);
+      border-radius: 16px;
+      padding: 16px 18px;
+    }
+    .live-bar[hidden], .drop-zone[hidden], details.ocx-panel[hidden] { display: none; }
+    .live-left { display: flex; flex-direction: column; gap: 8px; }
+    .live-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font-size: 14.5px; }
+    .live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent-bright);
+      box-shadow: 0 0 0 4px rgba(108, 177, 123, 0.2);
+      flex-shrink: 0;
+    }
+    .live-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #121514;
+      border: 1px solid var(--border);
+      color: #d1d5db;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .live-pill.ok {
+      border-color: rgba(108, 177, 123, 0.45);
+      color: #8ce0a3;
+    }
+    .live-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
     .ocx-grid {
       display: grid;
       grid-template-columns: 1.5fr 1fr auto auto;
@@ -542,6 +584,25 @@
       <div class="pill"><span class="pill-dot"></span><span id="privacy-pill-text">100% Browser-Local · 0 Bytes Uploaded · Works Offline</span></div>
       <h1 id="hero-title">Analyze Your Claude &amp; Codex AI Time in Seconds</h1>
       <p class="lead" id="hero-sub">Drop your local ~/.claude/projects or ~/.codex/sessions folder (or Pulse ledger .jsonl). Everything runs inside your browser with zero uploads.</p>
+    </section>
+
+    <section class="live-bar" id="live-bar" hidden>
+      <div class="live-left">
+        <div class="live-head">
+          <span class="live-dot" aria-hidden="true"></span>
+          <strong id="live-status-label">Live Local Dashboard</strong>
+          <span class="muted num" id="live-updated-at"></span>
+        </div>
+        <div class="live-pills" id="live-source-pills"></div>
+      </div>
+      <div class="live-actions">
+        <label class="toggle-anon">
+          <input type="checkbox" id="live-autopoll" checked />
+          <span id="live-autopoll-label">Auto-refresh 30s</span>
+        </label>
+        <button type="button" class="btn btn-primary" id="btn-live-refresh">Refresh Now</button>
+        <button type="button" class="btn" id="btn-toggle-drop">Import extra files</button>
+      </div>
     </section>
 
     <section class="drop-zone" id="drop-zone">
