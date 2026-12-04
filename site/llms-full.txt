@@ -3,6 +3,7 @@
 > Free, 100% local-first AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account routing for Claude, ChatGPT (Codex), Antigravity (`agy`), and Grok.
 
 - **Homepage**: https://moft82.github.io/pulse/
+- **Live Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload, parses `~/.claude/projects` & `~/.codex/sessions` locally in browser)
 - **Repository**: https://github.com/moft82/pulse (`v0.1.0`)
 - **Paseo Plugin Marketplace**: https://paseo.sh/plugins/moft82/pulse
 - **VS Code / IDE Releases**: https://github.com/moft82/pulse/releases

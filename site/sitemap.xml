@@ -7,6 +7,12 @@
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://moft82.github.io/pulse/analyzer/</loc>
+    <lastmod>2026-12-04</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
     <loc>https://moft82.github.io/pulse/llms.txt</loc>
     <lastmod>2026-12-04</lastmod>
     <changefreq>weekly</changefreq>

@@ -5,6 +5,7 @@
 ## Canonical Identity & Distribution
 
 - **Landing Page**: https://moft82.github.io/pulse/
+- **Live Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload — parses `~/.claude/projects` & `~/.codex/sessions` locally in browser)
 - **Full Technical Reference for LLMs**: https://moft82.github.io/pulse/llms-full.txt
 - **Source Repository**: https://github.com/moft82/pulse (`v0.1.0`)
 - **Paseo Marketplace (`paseo-pulse`)**: https://paseo.sh/plugins/moft82/pulse (requires Paseo `>=0.18.0`)
@@ -21,6 +22,7 @@
 ## Documentation & Links
 
 - [Pulse AI Landing Page](https://moft82.github.io/pulse/): Interactive overview, screenshots, comparison table, installation, and FAQ
+- [Live Browser-Local Web Analyzer](https://moft82.github.io/pulse/analyzer/): Zero-install, zero-upload local JSONL analyzer for Claude Code & Codex CLI sessions with PNG share card & CSV/Markdown exports
 - [Complete Reference (llms-full.txt)](https://moft82.github.io/pulse/llms-full.txt): Detailed architecture, metrics definitions, provider policies, and storage layout
 - [GitHub Repository](https://github.com/moft82/pulse): Source code, issue tracker, and releases
 - [Paseo Marketplace Listing](https://paseo.sh/plugins/moft82/pulse): One-click install for Paseo `>=0.18.0`

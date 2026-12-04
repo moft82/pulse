@@ -15,6 +15,7 @@
   </p>
 
   <p>
+    <a href="https://moft82.github.io/pulse/analyzer/">Web Analyzer (No Install)</a> ·
     <a href="#1-paseo-0180">Install on Paseo</a> ·
     <a href="#2-vs-code--cursor--windsurf--antigravity-ide-standalone">VS Code / Cursor / Windsurf</a> ·
     <a href="#screenshots">Screenshots</a> ·
@@ -27,6 +28,8 @@
 <p align="center">
   <img src="./images/screenshot-overview.png" alt="Paseo Pulse Overview dashboard showing deduplicated wall-clock time, active AI turn time, 4-provider availability, today's projects, and 7-day model efficiency" width="100%" />
 </p>
+
+> **Try immediately in your browser (no install, 0 bytes uploaded):** Open the **[Pulse AI Web Analyzer](https://moft82.github.io/pulse/analyzer/)** to explore an interactive 30-day sample or drop your local `~/.claude/projects` / `~/.codex/sessions` logs to generate deduplicated Wall-Clock reports, Standup Digests, and Share Cards locally.
 
 **Pulse AI** (`moft82/pulse`) — available as the **[Paseo Pulse](https://paseo.sh/plugins/moft82/pulse)** plugin (`paseo-pulse`) and the standalone **Pulse AI for VS Code** extension (`pulse-vscode`) — is built by [moft82](https://github.com/moft82) for developers working daily across **Claude**, **ChatGPT (Codex)**, **Antigravity (`agy`)**, and **Grok**.
 

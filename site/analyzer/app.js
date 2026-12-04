@@ -1,0 +1,981 @@
+import {
+  anonymizeReport,
+  aggregateTimeReport,
+  FAMILY_LABEL,
+  formatDurationMs,
+  formatStandupDigest,
+  formatTimeCsv,
+  formatTimeJson,
+  formatTimeMarkdown,
+  generateSampleRecords,
+  parseAnyJsonl,
+} from "./engine.js";
+
+const I18N = {
+  en: {
+    pageTitle: "Pulse AI — Local AI Session Analyzer",
+    navHome: "Home",
+    navAnalyzer: "Web Analyzer",
+    navPaseo: "Paseo Marketplace",
+    navGitHub: "GitHub",
+    privacyPill: "100% Browser-Local · 0 Bytes Uploaded · Works Offline",
+    heroTitle: "Analyze Your Claude & Codex AI Time in Seconds",
+    heroSub: "Drop your local ~/.claude/projects or ~/.codex/sessions folder (or Pulse ledger .jsonl). Everything runs inside your browser with zero uploads.",
+    dropTitle: "Drop .jsonl files or session folders here",
+    dropHint: "Supports Claude Code (~/.claude/projects), Codex CLI / Extension (~/.codex/sessions), and Pulse AI ledgers.",
+    btnPickFolder: "Select Folder",
+    btnPickFiles: "Select .jsonl Files",
+    btnSample: "Sample Demo",
+    btnClear: "Clear",
+    finderTip: "macOS Finder tip: press Cmd + Shift + . to view hidden folders like ~/.claude or ~/.codex",
+    copyCmd: "Copy command",
+    copied: "Copied!",
+    sampleBanner: "Viewing built-in 30-day sample data. Drop your local ~/.claude/projects or ~/.codex/sessions folder above to inspect your real AI time.",
+    localBanner: "Local mode · {files} file(s) scanned · {turns} turns loaded (0 bytes sent over network).",
+    emptyLocal: "No turns found yet. Drop a Claude Code, Codex CLI, or Pulse JSONL file, or click Sample Demo.",
+    presets: { today: "Today", "7d": "7 Days", "30d": "30 Days", month: "This Month", all: "All Time" },
+    allProviders: "All Providers",
+    hideNames: "Hide project names",
+    clearProjectFilter: "Filtered project: {name} ×",
+    kpiWall: "Wall-Clock (dedup)",
+    kpiWallSub: "{projects} project(s)",
+    kpiActive: "Active AI (sum)",
+    kpiActiveSub: "{turns} turns · {mult}× parallel",
+    kpiReliability: "Model Reliability",
+    kpiReliabilitySub: "avg {avg} · {wasted} wasted",
+    kpiScope: "Scope & Source",
+    kpiSourceSample: "Sample Demo",
+    kpiSourceLocal: "Local Browser",
+    kpiScopeSub: "{days} active day(s)",
+    chartTitle: "Daily Wall-Clock vs Active AI",
+    chartLegendWall: "Wall-Clock (dedup)",
+    chartLegendActive: "Active AI (sum)",
+    projectsTitle: "Projects",
+    projectsHint: "Click a project to filter",
+    modelsTitle: "Model Efficiency",
+    digestTitle: "Standup Digest & Exports",
+    btnCopyDigest: "Copy Digest",
+    btnShareCard: "Download Share Card (PNG)",
+    btnExportMd: "Markdown (.md)",
+    btnExportCsvSum: "CSV Summary (.csv)",
+    btnExportCsvRaw: "CSV Raw (.csv)",
+    btnExportJson: "JSON (.json)",
+    colProject: "Project",
+    colWall: "Wall",
+    colActive: "Active AI",
+    colTurns: "Turns",
+    colSuccess: "Success",
+    colAvg: "Avg",
+    noDataInRange: "No turns recorded in this filter.",
+    convTitle: "Want automatic tracking every day + live provider quotas?",
+    convSub: "Install Pulse AI locally as a Paseo plugin (with automatic multi-account failover) or standalone VS Code / Cursor / Windsurf extension.",
+    convPaseo: "Install on Paseo Marketplace",
+    convVscode: "Download VS Code / Cursor .vsix",
+    parseError: "No valid Claude, Codex, or Pulse JSONL turns detected in the dropped files.",
+  },
+  ko: {
+    pageTitle: "Pulse AI — 브라우저 로컬 AI 세션 분석기",
+    navHome: "홈",
+    navAnalyzer: "웹 분석기",
+    navPaseo: "Paseo 마켓",
+    navGitHub: "GitHub",
+    privacyPill: "100% 브라우저 로컬 처리 · 서버 전송 0바이트 · 오프라인 동작",
+    heroTitle: "Claude · Codex AI 작업 시간을 설치 없이 바로 분석하세요",
+    heroSub: "로컬 ~/.claude/projects 또는 ~/.codex/sessions 폴더(또는 Pulse 장부 .jsonl)를 드롭하세요. 모든 계산은 브라우저 안에서만 실행됩니다.",
+    dropTitle: ".jsonl 파일 또는 세션 폴더를 여기에 드래그하세요",
+    dropHint: "Claude Code (~/.claude/projects), Codex CLI·확장 (~/.codex/sessions), Pulse AI 장부를 자동 인식합니다.",
+    btnPickFolder: "폴더 선택",
+    btnPickFiles: ".jsonl 파일 선택",
+    btnSample: "샘플 데모",
+    btnClear: "초기화",
+    finderTip: "macOS Finder 팁: Cmd + Shift + . 를 누르면 ~/.claude, ~/.codex 같은 숨김 폴더가 보입니다",
+    copyCmd: "명령어 복사",
+    copied: "복사됨!",
+    sampleBanner: "현재 내장된 30일 샘플 데이터를 보고 있습니다. 위 영역에 로컬 ~/.claude/projects 또는 ~/.codex/sessions 폴더를 드롭하면 실제 기록을 바로 분석합니다.",
+    localBanner: "로컬 분석 모드 · 파일 {files}개 스캔 · 총 {turns}턴 로드됨 (외부 전송 0바이트).",
+    emptyLocal: "표시할 턴 기록이 없습니다. Claude/Codex JSONL 파일이나 폴더를 올리거나 샘플 데모를 눌러 보세요.",
+    presets: { today: "오늘", "7d": "최근 7일", "30d": "최근 30일", month: "이번 달", all: "전체" },
+    allProviders: "전체 프로바이더",
+    hideNames: "프로젝트 이름 숨기기",
+    clearProjectFilter: "선택된 프로젝트: {name} ×",
+    kpiWall: "실제 체류시간 (중복 제거)",
+    kpiWallSub: "프로젝트 {projects}개",
+    kpiActive: "AI 가동시간 합계",
+    kpiActiveSub: "{turns}턴 · 병렬 {mult}×",
+    kpiReliability: "모델 성공률",
+    kpiReliabilitySub: "평균 {avg} · 실패 낭비 {wasted}",
+    kpiScope: "분석 범위 · 출처",
+    kpiSourceSample: "샘플 데모",
+    kpiSourceLocal: "로컬 파일",
+    kpiScopeSub: "활동 {days}일",
+    chartTitle: "일별 체류시간 vs AI 가동시간",
+    chartLegendWall: "체류시간 (중복 제거)",
+    chartLegendActive: "AI 합계",
+    projectsTitle: "프로젝트별 투입 시간",
+    projectsHint: "프로젝트를 클릭하면 필터링됩니다",
+    modelsTitle: "모델별 효율 비교",
+    digestTitle: "스탠드업 회고 & 내보내기",
+    btnCopyDigest: "회고 복사",
+    btnShareCard: "공유 카드 저장 (PNG)",
+    btnExportMd: "Markdown (.md)",
+    btnExportCsvSum: "CSV 요약 (.csv)",
+    btnExportCsvRaw: "CSV 원본 (.csv)",
+    btnExportJson: "JSON (.json)",
+    colProject: "프로젝트",
+    colWall: "체류",
+    colActive: "AI 합계",
+    colTurns: "턴",
+    colSuccess: "성공률",
+    colAvg: "평균",
+    noDataInRange: "선택한 조건에 해당하는 턴이 없습니다.",
+    convTitle: "매일 자동 추적과 실시간 쿼터 관리까지 원하시나요?",
+    convSub: "Paseo 플러그인(자동 멀티계정 페일오버 포함) 또는 VS Code · Cursor · Windsurf 단독 확장을 무료로 설치할 수 있습니다.",
+    convPaseo: "Paseo 마켓에서 설치",
+    convVscode: "VS Code / Cursor .vsix 다운로드",
+    parseError: "올린 파일에서 유효한 Claude, Codex 또는 Pulse JSONL 턴 기록을 찾지 못했습니다.",
+  },
+  ja: {
+    pageTitle: "Pulse AI — ローカルAIセッション分析",
+    navHome: "ホーム",
+    navAnalyzer: "Webアナライザ",
+    navPaseo: "Paseoマーケット",
+    navGitHub: "GitHub",
+    privacyPill: "100%ブラウザ完結 · 送信0バイト · オフライン動作",
+    heroTitle: "Claude・CodexのAI開発時間をブラウザだけで即座に分析",
+    heroSub: "ローカルの ~/.claude/projects や ~/.codex/sessions フォルダをドロップするだけ。データは外部へ一切送信されません。",
+    dropTitle: ".jsonl ファイルまたはフォルダをここにドロップ",
+    dropHint: "Claude Code、Codex CLI/拡張、Pulse AI 台帳を自動判別します。",
+    btnPickFolder: "フォルダ選択",
+    btnPickFiles: ".jsonl ファイル選択",
+    btnSample: "サンプルデモ",
+    btnClear: "クリア",
+    finderTip: "macOS Finder: Cmd + Shift + . で ~/.claude や ~/.codex が表示されます",
+    copyCmd: "コピー",
+    copied: "コピー完了!",
+    sampleBanner: "30日分のサンプルデータを表示中。上のエリアに ~/.claude/projects または ~/.codex/sessions をドロップすると実際の履歴を分析します。",
+    localBanner: "ローカルモード · {files}ファイルをスキャン · {turns}ターン読み込み完了（外部送信0バイト）。",
+    emptyLocal: "ターン履歴がありません。JSONLファイルをドロップするか、サンプルデモをお試しください。",
+    presets: { today: "今日", "7d": "7日間", "30d": "30日間", month: "今月", all: "全期間" },
+    allProviders: "全プロバイダー",
+    hideNames: "プロジェクト名を隠す",
+    clearProjectFilter: "絞り込み: {name} ×",
+    kpiWall: "実滞在時間 (重複除外)",
+    kpiWallSub: "{projects} プロジェクト",
+    kpiActive: "AI稼働合計",
+    kpiActiveSub: "{turns}ターン · 並列 {mult}×",
+    kpiReliability: "モデル成功率",
+    kpiReliabilitySub: "平均 {avg} · 失敗ロス {wasted}",
+    kpiScope: "対象範囲・ソース",
+    kpiSourceSample: "サンプルデモ",
+    kpiSourceLocal: "ローカル読込",
+    kpiScopeSub: "稼働 {days}日",
+    chartTitle: "日別 実滞在時間 vs AI稼働時間",
+    chartLegendWall: "実滞在時間 (重複除外)",
+    chartLegendActive: "AI稼働合計",
+    projectsTitle: "プロジェクト別内訳",
+    projectsHint: "クリックで絞り込み",
+    modelsTitle: "モデル効率比較",
+    digestTitle: "日報ダイジェスト & エクスポート",
+    btnCopyDigest: "日報をコピー",
+    btnShareCard: "シェア画像を保存 (PNG)",
+    btnExportMd: "Markdown (.md)",
+    btnExportCsvSum: "CSV 集計 (.csv)",
+    btnExportCsvRaw: "CSV 生データ (.csv)",
+    btnExportJson: "JSON (.json)",
+    colProject: "プロジェクト",
+    colWall: "滞在",
+    colActive: "AI合計",
+    colTurns: "ターン",
+    colSuccess: "成功率",
+    colAvg: "平均",
+    noDataInRange: "条件に一致するターンがありません。",
+    convTitle: "毎日の自動記録とリアルタイムクォータ管理も使ってみませんか？",
+    convSub: "Paseo プラグイン（自動フェイルオーバー対応）または VS Code / Cursor / Windsurf 単体拡張を無料で導入できます。",
+    convPaseo: "Paseo Marketplace で導入",
+    convVscode: "VS Code / Cursor .vsix を入手",
+    parseError: "有効な Claude / Codex / Pulse JSONL ターンが見つかりませんでした。",
+  },
+  zh: {
+    pageTitle: "Pulse AI — 本地 AI 会话分析器",
+    navHome: "首页",
+    navAnalyzer: "Web 分析器",
+    navPaseo: "Paseo 市场",
+    navGitHub: "GitHub",
+    privacyPill: "100% 浏览器本地处理 · 零上传 · 支持离线",
+    heroTitle: "无需安装，秒级分析你的 Claude 与 Codex AI 开发耗时",
+    heroSub: "将本地 ~/.claude/projects 或 ~/.codex/sessions 文件夹拖入页面即可生成报表。所有解析完全在浏览器本地完成。",
+    dropTitle: "拖放 .jsonl 文件或会话目录到此处",
+    dropHint: "自动识别 Claude Code、Codex CLI/扩展与 Pulse AI 账本格式。",
+    btnPickFolder: "选择文件夹",
+    btnPickFiles: "选择 .jsonl 文件",
+    btnSample: "示例数据",
+    btnClear: "清空",
+    finderTip: "macOS 访达提示：按 Cmd + Shift + . 显示 ~/.claude 与 ~/.codex 等隐藏目录",
+    copyCmd: "复制命令",
+    copied: "已复制!",
+    sampleBanner: "当前正在查看内置 30 天示例数据。拖入本地 ~/.claude/projects 或 ~/.codex/sessions 文件夹即可分析你的真实记录。",
+    localBanner: "本地模式 · 已扫描 {files} 个文件 · 加载 {turns} 条轮次（零网络上传）。",
+    emptyLocal: "暂无数据。请拖入 Claude/Codex JSONL 文件，或点击“示例数据”。",
+    presets: { today: "今日", "7d": "近7天", "30d": "近30天", month: "本月", all: "全部" },
+    allProviders: "全部提供商",
+    hideNames: "隐藏项目名称",
+    clearProjectFilter: "已筛选项目: {name} ×",
+    kpiWall: "实际耗时（去重）",
+    kpiWallSub: "{projects} 个项目",
+    kpiActive: "AI 累计运行",
+    kpiActiveSub: "{turns} 轮 · {mult}× 并行",
+    kpiReliability: "模型成功率",
+    kpiReliabilitySub: "平均 {avg} · 失败损耗 {wasted}",
+    kpiScope: "范围与来源",
+    kpiSourceSample: "示例数据",
+    kpiSourceLocal: "本地文件",
+    kpiScopeSub: "活跃 {days} 天",
+    chartTitle: "每日实际耗时 vs AI 累计耗时",
+    chartLegendWall: "实际耗时（去重）",
+    chartLegendActive: "AI 累计耗时",
+    projectsTitle: "项目分布",
+    projectsHint: "点击项目可筛选",
+    modelsTitle: "模型效率对比",
+    digestTitle: "站会摘要与导出",
+    btnCopyDigest: "复制摘要",
+    btnShareCard: "下载分享卡片 (PNG)",
+    btnExportMd: "Markdown (.md)",
+    btnExportCsvSum: "CSV 汇总 (.csv)",
+    btnExportCsvRaw: "CSV 明细 (.csv)",
+    btnExportJson: "JSON (.json)",
+    colProject: "项目",
+    colWall: "实际",
+    colActive: "AI 累计",
+    colTurns: "轮次",
+    colSuccess: "成功率",
+    colAvg: "平均",
+    noDataInRange: "当前筛选条件下没有记录。",
+    convTitle: "想要每天自动统计并监控各账号实时配额？",
+    convSub: "可免费安装 Paseo 插件（支持自动故障切换）或独立的 VS Code / Cursor / Windsurf 扩展。",
+    convPaseo: "前往 Paseo 市场安装",
+    convVscode: "下载 VS Code / Cursor .vsix",
+    parseError: "未能从拖入的文件中识别出有效的 Claude、Codex 或 Pulse JSONL 记录。",
+  },
+};
+
+function esc(str) {
+  return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function detectLocale() {
+  const qs = new URLSearchParams(location.search).get("lang");
+  if (qs && qs in I18N) return qs;
+  const nav = (navigator.language || "en").toLowerCase();
+  if (nav.startsWith("ko")) return "ko";
+  if (nav.startsWith("ja")) return "ja";
+  if (nav.startsWith("zh")) return "zh";
+  return "en";
+}
+
+function fmt(template, vars) {
+  let out = template;
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.replaceAll(`{${k}}`, String(v));
+  }
+  return out;
+}
+
+const SKIP_DIRS = new Set([".git", "node_modules", ".Trash"]);
+
+async function collectEntriesFiles(entries, depth = 0, out = []) {
+  if (depth > 6) return out;
+  for (const entry of entries) {
+    if (!entry) continue;
+    if (entry.isFile) {
+      if (entry.name.endsWith(".jsonl") || entry.name.endsWith(".json")) {
+        const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+        if (file) {
+          out.push({ file, path: entry.fullPath || file.webkitRelativePath || file.name });
+        }
+      }
+    } else if (entry.isDirectory && !SKIP_DIRS.has(entry.name)) {
+      const reader = entry.createReader();
+      const children = [];
+      while (true) {
+        const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+        if (!batch || batch.length === 0) break;
+        children.push(...batch);
+      }
+      await collectEntriesFiles(children, depth + 1, out);
+    }
+  }
+  return out;
+}
+
+const state = {
+  locale: detectLocale(),
+  mode: "sample", // "sample" | "local"
+  records: [],
+  filesScanned: 0,
+  formatCounts: { claude: 0, codex: 0, "pulse-ledger": 0, unknown: 0 },
+  preset: "7d",
+  family: "all",
+  projectId: null,
+  anonymize: false,
+  notice: null,
+};
+
+function loadSample() {
+  state.mode = "sample";
+  state.records = generateSampleRecords();
+  state.filesScanned = 0;
+  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, unknown: 0 };
+  state.projectId = null;
+  state.notice = null;
+  render();
+}
+
+function clearRecords() {
+  state.mode = "local";
+  state.records = [];
+  state.filesScanned = 0;
+  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, unknown: 0 };
+  state.projectId = null;
+  state.notice = null;
+  render();
+}
+
+async function ingestFiles(fileItems) {
+  if (!fileItems || fileItems.length === 0) return;
+  const jsonlItems = fileItems.filter(({ file }) => file.name.endsWith(".jsonl") || file.name.endsWith(".json"));
+  if (jsonlItems.length === 0) {
+    state.notice = { kind: "warn", text: I18N[state.locale].parseError };
+    render();
+    return;
+  }
+
+  const dedup = new Map();
+  if (state.mode === "local") {
+    for (const r of state.records) dedup.set(r.id, r);
+  }
+
+  let addedTurns = 0;
+  let scanned = 0;
+  const counts = state.mode === "local" ? { ...state.formatCounts } : { claude: 0, codex: 0, "pulse-ledger": 0, unknown: 0 };
+
+  for (const { file, path } of jsonlItems) {
+    scanned += 1;
+    const raw = await file.text();
+    const res = parseAnyJsonl(raw, { fileKey: path || file.name, fallbackPath: path || file.name });
+    counts[res.format] = (counts[res.format] ?? 0) + 1;
+    for (const rec of res.records) {
+      if (!dedup.has(rec.id)) {
+        dedup.set(rec.id, rec);
+        addedTurns += 1;
+      }
+    }
+  }
+
+  if (dedup.size === 0) {
+    state.notice = { kind: "warn", text: I18N[state.locale].parseError };
+    render();
+    return;
+  }
+
+  const wasLocal = state.mode === "local";
+  state.mode = "local";
+  state.records = [...dedup.values()];
+  state.filesScanned = (wasLocal ? state.filesScanned : 0) + scanned;
+  state.formatCounts = counts;
+  state.projectId = null;
+  state.notice = addedTurns === 0 ? { kind: "info", text: I18N[state.locale].parseError } : null;
+  // Default to 30d if 7d is empty for older local logs
+  const probe7d = aggregateTimeReport(state.records, { preset: "7d" });
+  if (probe7d.totals.turnCount === 0) state.preset = "30d";
+  render();
+}
+
+function getEffectiveReport() {
+  const filter = {
+    preset: state.preset,
+    ...(state.family !== "all" ? { family: state.family } : {}),
+    ...(state.projectId ? { projectId: state.projectId } : {}),
+  };
+  const rawReport = aggregateTimeReport(state.records, filter);
+  const displayReport = state.anonymize ? anonymizeReport(rawReport).report : rawReport;
+  return { rawReport, displayReport };
+}
+
+function triggerDownload(filename, content, mimeType) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function generateShareCardPng(displayReport) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 630;
+  const ctx = canvas.getContext("2d");
+
+  // Background gradient
+  ctx.fillStyle = "#101413";
+  ctx.fillRect(0, 0, 1200, 630);
+  const g1 = ctx.createRadialGradient(180, 110, 10, 180, 110, 520);
+  g1.addColorStop(0, "rgba(32, 116, 74, 0.28)");
+  g1.addColorStop(1, "rgba(16, 20, 19, 0)");
+  ctx.fillStyle = g1;
+  ctx.fillRect(0, 0, 1200, 630);
+
+  const g2 = ctx.createRadialGradient(1040, 520, 10, 1040, 520, 460);
+  g2.addColorStop(0, "rgba(14, 165, 233, 0.14)");
+  g2.addColorStop(1, "rgba(16, 20, 19, 0)");
+  ctx.fillStyle = g2;
+  ctx.fillRect(0, 0, 1200, 630);
+
+  // Header brand emblem
+  drawRoundedRect(ctx, 56, 48, 48, 48, 12);
+  ctx.fillStyle = "#16202e";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.16)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Pulse wave inside emblem
+  ctx.beginPath();
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 3;
+  ctx.moveTo(64, 72);
+  ctx.lineTo(72, 72);
+  ctx.lineTo(76, 61);
+  ctx.lineTo(80, 84);
+  ctx.lineTo(85, 65);
+  ctx.lineTo(89, 72);
+  ctx.lineTo(96, 72);
+  ctx.stroke();
+
+  ctx.fillStyle = "#fafafa";
+  ctx.font = "700 28px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillText("Pulse AI", 120, 74);
+
+  const rangeText =
+    displayReport.range.from && displayReport.range.to
+      ? `${displayReport.range.from} ~ ${displayReport.range.to}`
+      : displayReport.range.preset;
+  ctx.fillStyle = "#9ca3af";
+  ctx.font = "500 17px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillText(`AI Developer Telemetry Recap · ${rangeText}`, 120, 100);
+
+  // Badge on top right
+  const badgeText = state.mode === "sample" ? "SAMPLE DEMO" : "100% LOCAL";
+  ctx.font = "700 13px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+  const bw = ctx.measureText(badgeText).width + 28;
+  drawRoundedRect(ctx, 1144 - bw, 52, bw, 32, 16);
+  ctx.fillStyle = "rgba(32, 116, 74, 0.25)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(108, 177, 123, 0.5)";
+  ctx.stroke();
+  ctx.fillStyle = "#8ce0a3";
+  ctx.fillText(badgeText, 1144 - bw + 14, 73);
+
+  // 3 KPI cards
+  const successRate =
+    displayReport.totals.turnCount > 0
+      ? Math.round(((displayReport.totals.turnCount - displayReport.totals.failedTurnCount) / displayReport.totals.turnCount) * 1000) / 10
+      : 100;
+  const kpis = [
+    {
+      label: "WALL-CLOCK (DEDUP)",
+      value: formatDurationMs(displayReport.totals.wallClockMs),
+      sub: `${displayReport.totals.projectCount} project(s)`,
+      color: "#6cb17b",
+    },
+    {
+      label: "ACTIVE AI TURN TIME",
+      value: formatDurationMs(displayReport.totals.activeTurnMs),
+      sub: `${displayReport.totals.turnCount} turns · avg ${formatDurationMs(displayReport.totals.avgTurnMs)}`,
+      color: "#38bdf8",
+    },
+    {
+      label: "MODEL RELIABILITY",
+      value: `${successRate}%`,
+      sub: `${displayReport.totals.failedTurnCount} failed · ${formatDurationMs(displayReport.totals.wastedTurnMs)} wasted`,
+      color: successRate >= 95 ? "#6cb17b" : successRate >= 80 ? "#f59e0b" : "#ef4444",
+    },
+  ];
+
+  kpis.forEach((k, idx) => {
+    const x = 56 + idx * 368;
+    const y = 136;
+    drawRoundedRect(ctx, x, y, 348, 132, 14);
+    ctx.fillStyle = "#1a1e1d";
+    ctx.fill();
+    ctx.strokeStyle = "#2b3230";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = "#9ca3af";
+    ctx.font = "700 12px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(k.label, x + 22, y + 32);
+
+    ctx.fillStyle = k.color;
+    ctx.font = "800 40px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(k.value, x + 22, y + 84);
+
+    ctx.fillStyle = "#a1a5a4";
+    ctx.font = "500 14px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(k.sub, x + 22, y + 112);
+  });
+
+  // Two lower panels: Top Projects & Top Models
+  const panels = [
+    { x: 56, title: "TOP PROJECTS", rows: displayReport.projects.slice(0, 4), kind: "project" },
+    { x: 610, title: "TOP MODELS", rows: displayReport.byModel.slice(0, 4), kind: "model" },
+  ];
+
+  panels.forEach((panel) => {
+    drawRoundedRect(ctx, panel.x, 294, 534, 250, 14);
+    ctx.fillStyle = "#1a1e1d";
+    ctx.fill();
+    ctx.strokeStyle = "#2b3230";
+    ctx.stroke();
+
+    ctx.fillStyle = "#9ca3af";
+    ctx.font = "700 12px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(panel.title, panel.x + 24, 326);
+
+    const maxVal = Math.max(
+      1,
+      ...panel.rows.map((r) => (panel.kind === "project" ? r.wallClockMs : r.activeTurnMs)),
+    );
+
+    panel.rows.forEach((r, idx) => {
+      const ry = 358 + idx * 44;
+      const label = panel.kind === "project" ? r.projectName : `${FAMILY_LABEL[r.family] ?? r.family} · ${r.model}`;
+      const valText =
+        panel.kind === "project"
+          ? `${formatDurationMs(r.wallClockMs)} (${r.turnCount})`
+          : `${formatDurationMs(r.activeTurnMs)} · ${r.successRatePct}%`;
+      const ratio = (panel.kind === "project" ? r.wallClockMs : r.activeTurnMs) / maxVal;
+
+      ctx.fillStyle = "#fafafa";
+      ctx.font = "600 15px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(label.slice(0, 34), panel.x + 24, ry);
+
+      ctx.fillStyle = "#a1a5a4";
+      ctx.font = "600 14px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+      const vw = ctx.measureText(valText).width;
+      ctx.fillText(valText, panel.x + 510 - vw, ry);
+
+      drawRoundedRect(ctx, panel.x + 24, ry + 10, 486, 7, 3.5);
+      ctx.fillStyle = "#252b2a";
+      ctx.fill();
+
+      drawRoundedRect(ctx, panel.x + 24, ry + 10, Math.max(12, Math.round(486 * ratio)), 7, 3.5);
+      ctx.fillStyle = panel.kind === "project" ? "#20744A" : "#0ea5e9";
+      ctx.fill();
+    });
+  });
+
+  // Footer
+  ctx.fillStyle = "#6b7280";
+  ctx.font = "500 15px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.fillText("moft82.github.io/pulse/analyzer · Zero-upload local AI developer telemetry", 56, 588);
+
+  canvas.toBlob((blob) => {
+    if (blob) triggerDownload("pulse-ai-recap.png", blob, "image/png");
+  }, "image/png");
+}
+
+function updateStaticShellText() {
+  const t = I18N[state.locale];
+  document.title = t.pageTitle;
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setTxt("nav-home", t.navHome);
+  setTxt("nav-analyzer", t.navAnalyzer);
+  setTxt("nav-paseo", t.navPaseo);
+  setTxt("nav-github", t.navGitHub);
+  setTxt("privacy-pill-text", t.privacyPill);
+  setTxt("hero-title", t.heroTitle);
+  setTxt("hero-sub", t.heroSub);
+  setTxt("drop-title", t.dropTitle);
+  setTxt("drop-hint", t.dropHint);
+  setTxt("btn-pick-folder", t.btnPickFolder);
+  setTxt("btn-pick-files", t.btnPickFiles);
+  setTxt("btn-sample", t.btnSample);
+  setTxt("btn-clear", t.btnClear);
+  setTxt("finder-tip", t.finderTip);
+  setTxt("conv-title", t.convTitle);
+  setTxt("conv-sub", t.convSub);
+  setTxt("conv-paseo", t.convPaseo);
+  setTxt("conv-vscode", t.convVscode);
+  const langSelect = document.getElementById("lang-select");
+  if (langSelect) langSelect.value = state.locale;
+}
+
+function render() {
+  updateStaticShellText();
+  const root = document.getElementById("dashboard");
+  if (!root) return;
+  const t = I18N[state.locale];
+  const { rawReport, displayReport } = getEffectiveReport();
+
+  const statusBanner =
+    state.notice
+      ? `<div class="banner warn">${esc(state.notice.text)}</div>`
+      : state.mode === "sample"
+        ? `<div class="banner info">${esc(t.sampleBanner)}</div>`
+        : state.records.length === 0
+          ? `<div class="banner">${esc(t.emptyLocal)}</div>`
+          : `<div class="banner ok">${esc(fmt(t.localBanner, { files: state.filesScanned, turns: state.records.length }))}</div>`;
+
+  const selectedProjectName = state.projectId
+    ? displayReport.projects.find((p) => p.projectId === state.projectId)?.projectName ??
+      rawReport.projects.find((p) => p.projectId === state.projectId)?.projectName ??
+      "Project"
+    : null;
+
+  const presetsHtml = ["today", "7d", "30d", "month", "all"]
+    .map(
+      (p) =>
+        `<button type="button" class="chip ${state.preset === p ? "active" : ""}" data-preset="${p}">${esc(t.presets[p])}</button>`,
+    )
+    .join("");
+
+  const familiesHtml = [
+    ["all", t.allProviders],
+    ["claude", FAMILY_LABEL.claude],
+    ["codex", FAMILY_LABEL.codex],
+    ["agy", FAMILY_LABEL.agy],
+    ["grok", FAMILY_LABEL.grok],
+  ]
+    .map(
+      ([id, label]) =>
+        `<button type="button" class="chip ${state.family === id ? "active" : ""}" data-family="${id}">${esc(label)}</button>`,
+    )
+    .join("");
+
+  const successRate =
+    displayReport.totals.turnCount > 0
+      ? Math.round(((displayReport.totals.turnCount - displayReport.totals.failedTurnCount) / displayReport.totals.turnCount) * 1000) / 10
+      : 100;
+  const mult =
+    displayReport.totals.wallClockMs > 0
+      ? (displayReport.totals.activeTurnMs / displayReport.totals.wallClockMs).toFixed(2)
+      : "1.00";
+
+  // Daily Bar Chart
+  const days = displayReport.byDay;
+  const maxDayMs = Math.max(1, ...days.map((d) => Math.max(d.wallClockMs, d.activeTurnMs)));
+  const chartHtml =
+    days.length === 0
+      ? `<div class="empty">${esc(t.noDataInRange)}</div>`
+      : `<div class="chart-bars" data-count="${days.length}">
+          ${days
+            .map((d, i) => {
+              const wallPct = Math.max(2, Math.round((d.wallClockMs / maxDayMs) * 100));
+              const activePct = Math.max(2, Math.round((d.activeTurnMs / maxDayMs) * 100));
+              const showLabel = days.length <= 10 || i === 0 || i === days.length - 1 || i % Math.ceil(days.length / 7) === 0;
+              const tooltip = `${d.date} · ${t.colWall} ${formatDurationMs(d.wallClockMs)} · ${t.colActive} ${formatDurationMs(d.activeTurnMs)} (${d.turnCount})`;
+              return `<div class="day-col" title="${esc(tooltip)}">
+                <div class="day-pair">
+                  <div class="bar bar-wall" style="height:${wallPct}%"></div>
+                  <div class="bar bar-active" style="height:${activePct}%"></div>
+                </div>
+                <span class="day-lbl">${showLabel ? esc(d.date.slice(5)) : ""}</span>
+              </div>`;
+            })
+            .join("")}
+        </div>`;
+
+  // Projects Breakdown
+  const maxProjMs = Math.max(1, ...displayReport.projects.map((p) => p.wallClockMs));
+  const projectsHtml =
+    displayReport.projects.length === 0
+      ? `<div class="empty">${esc(t.noDataInRange)}</div>`
+      : displayReport.projects
+          .map((p) => {
+            const pct = Math.max(2, Math.round((p.wallClockMs / maxProjMs) * 100));
+            const failPct = p.turnCount > 0 ? Math.round((p.failedTurnCount / p.turnCount) * 100) : 0;
+            const activeCls = state.projectId === p.projectId ? "selected" : "";
+            return `<button type="button" class="proj-row ${activeCls}" data-project-id="${esc(p.projectId)}">
+              <div class="proj-top">
+                <span class="proj-name">${esc(p.projectName)}</span>
+                <span class="num muted">${esc(formatDurationMs(p.wallClockMs))} wall · ${esc(formatDurationMs(p.activeTurnMs))} AI (${p.turnCount}${failPct > 0 ? `, ${failPct}% fail` : ""})</span>
+              </div>
+              <div class="track"><div class="fill" style="width:${pct}%"></div></div>
+            </button>`;
+          })
+          .join("");
+
+  // Models Breakdown
+  const modelsHtml =
+    displayReport.byModel.length === 0
+      ? `<div class="empty">${esc(t.noDataInRange)}</div>`
+      : displayReport.byModel
+          .map((m) => {
+            const tone = m.successRatePct >= 95 ? "ok" : m.successRatePct >= 80 ? "warn" : "danger";
+            return `<div class="model-row">
+              <div class="model-left">
+                <span class="fam-badge">${esc(FAMILY_LABEL[m.family] ?? m.family)}</span>
+                <span class="model-name">${esc(m.model)}</span>
+              </div>
+              <div class="model-right num">
+                <span class="muted">${esc(formatDurationMs(m.activeTurnMs))} · ${esc(t.colAvg)} ${esc(formatDurationMs(m.avgTurnMs))} (${m.turnCount})</span>
+                <span class="rate-badge ${tone}">${m.successRatePct}%</span>
+              </div>
+            </div>`;
+          })
+          .join("");
+
+  const digest = formatStandupDigest(displayReport);
+
+  root.innerHTML = `
+    ${statusBanner}
+    <div class="filter-bar">
+      <div class="chip-group" role="group" aria-label="Time Range">${presetsHtml}</div>
+      <div class="chip-group" role="group" aria-label="Providers">${familiesHtml}</div>
+      <div class="filter-right">
+        ${
+          selectedProjectName
+            ? `<button type="button" class="chip active" id="clear-project-filter">${esc(fmt(t.clearProjectFilter, { name: selectedProjectName }))}</button>`
+            : ""
+        }
+        <label class="toggle-anon">
+          <input type="checkbox" id="anonymize-toggle" ${state.anonymize ? "checked" : ""} />
+          <span>${esc(t.hideNames)}</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="card kpi">
+        <div class="muted">${esc(t.kpiWall)}</div>
+        <div class="kpi-val num" id="kpi-wall">${esc(formatDurationMs(displayReport.totals.wallClockMs))}</div>
+        <div class="muted num">${esc(fmt(t.kpiWallSub, { projects: displayReport.totals.projectCount }))}</div>
+      </div>
+      <div class="card kpi">
+        <div class="muted">${esc(t.kpiActive)}</div>
+        <div class="kpi-val num" id="kpi-active">${esc(formatDurationMs(displayReport.totals.activeTurnMs))}</div>
+        <div class="muted num">${esc(fmt(t.kpiActiveSub, { turns: displayReport.totals.turnCount, mult }))}</div>
+      </div>
+      <div class="card kpi">
+        <div class="muted">${esc(t.kpiReliability)}</div>
+        <div class="kpi-val num" id="kpi-rate">${successRate}%</div>
+        <div class="muted num">${esc(fmt(t.kpiReliabilitySub, { avg: formatDurationMs(displayReport.totals.avgTurnMs), wasted: formatDurationMs(displayReport.totals.wastedTurnMs) }))}</div>
+      </div>
+      <div class="card kpi">
+        <div class="muted">${esc(t.kpiScope)}</div>
+        <div class="kpi-val" id="kpi-source">${esc(state.mode === "sample" ? t.kpiSourceSample : t.kpiSourceLocal)}</div>
+        <div class="muted num">${esc(fmt(t.kpiScopeSub, { days: displayReport.byDay.length }))}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>${esc(t.chartTitle)}</h2>
+        <div class="legend">
+          <span><i class="swatch wall"></i>${esc(t.chartLegendWall)}</span>
+          <span><i class="swatch active"></i>${esc(t.chartLegendActive)}</span>
+        </div>
+      </div>
+      ${chartHtml}
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-head">
+          <h2>${esc(t.projectsTitle)}</h2>
+          <span class="muted">${esc(t.projectsHint)}</span>
+        </div>
+        <div class="proj-list">${projectsHtml}</div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h2>${esc(t.modelsTitle)}</h2>
+        </div>
+        <div class="model-list">${modelsHtml}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>${esc(t.digestTitle)}</h2>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-copy-digest">${esc(t.btnCopyDigest)}</button>
+          <button type="button" class="btn" id="btn-share-card">${esc(t.btnShareCard)}</button>
+          <button type="button" class="btn" id="btn-export-md">${esc(t.btnExportMd)}</button>
+          <button type="button" class="btn" id="btn-export-csv-sum">${esc(t.btnExportCsvSum)}</button>
+          <button type="button" class="btn" id="btn-export-csv-raw">${esc(t.btnExportCsvRaw)}</button>
+          <button type="button" class="btn" id="btn-export-json">${esc(t.btnExportJson)}</button>
+        </div>
+      </div>
+      <pre class="digest-preview" id="digest-preview">${esc(digest)}</pre>
+    </div>
+  `;
+}
+
+function wireEvents() {
+  const dropZone = document.getElementById("drop-zone");
+  const folderInput = document.getElementById("folder-input");
+  const filesInput = document.getElementById("files-input");
+  const langSelect = document.getElementById("lang-select");
+  const dashboard = document.getElementById("dashboard");
+
+  document.getElementById("btn-pick-folder")?.addEventListener("click", () => folderInput?.click());
+  document.getElementById("btn-pick-files")?.addEventListener("click", () => filesInput?.click());
+  document.getElementById("btn-sample")?.addEventListener("click", () => loadSample());
+  document.getElementById("btn-clear")?.addEventListener("click", () => clearRecords());
+
+  langSelect?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val in I18N) {
+      state.locale = val;
+      render();
+    }
+  });
+
+  folderInput?.addEventListener("change", (e) => {
+    const list = Array.from(e.target.files ?? []).map((file) => ({
+      file,
+      path: file.webkitRelativePath || file.name,
+    }));
+    e.target.value = "";
+    void ingestFiles(list);
+  });
+
+  filesInput?.addEventListener("change", (e) => {
+    const list = Array.from(e.target.files ?? []).map((file) => ({
+      file,
+      path: file.webkitRelativePath || file.name,
+    }));
+    e.target.value = "";
+    void ingestFiles(list);
+  });
+
+  if (dropZone) {
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      const items = Array.from(e.dataTransfer?.items ?? []);
+      const entries = items
+        .map((it) => (typeof it.webkitGetAsEntry === "function" ? it.webkitGetAsEntry() : null))
+        .filter(Boolean);
+      if (entries.length > 0) {
+        const collected = await collectEntriesFiles(entries);
+        void ingestFiles(collected);
+      } else {
+        const fallbackFiles = Array.from(e.dataTransfer?.files ?? []).map((file) => ({
+          file,
+          path: file.webkitRelativePath || file.name,
+        }));
+        void ingestFiles(fallbackFiles);
+      }
+    });
+  }
+
+  document.querySelectorAll("[data-copy-cmd]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cmd = btn.getAttribute("data-copy-cmd") || "";
+      try {
+        await navigator.clipboard.writeText(cmd);
+        const old = btn.textContent;
+        btn.textContent = I18N[state.locale].copied;
+        setTimeout(() => {
+          btn.textContent = old;
+        }, 1400);
+      } catch {
+        // Ignore clipboard errors in restricted browsers
+      }
+    });
+  });
+
+  dashboard?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.preset) {
+      state.preset = btn.dataset.preset;
+      render();
+      return;
+    }
+    if (btn.dataset.family) {
+      state.family = btn.dataset.family;
+      render();
+      return;
+    }
+    if (btn.dataset.projectId) {
+      state.projectId = state.projectId === btn.dataset.projectId ? null : btn.dataset.projectId;
+      render();
+      return;
+    }
+    if (btn.id === "clear-project-filter") {
+      state.projectId = null;
+      render();
+      return;
+    }
+
+    const { rawReport, displayReport } = getEffectiveReport();
+    const matched = state.records.filter((r) => {
+      if (state.family !== "all" && r.family !== state.family) return false;
+      if (state.projectId && r.projectId !== state.projectId) return false;
+      return true;
+    });
+
+    if (btn.id === "btn-copy-digest") {
+      const digest = formatStandupDigest(displayReport);
+      try {
+        await navigator.clipboard.writeText(digest);
+        const orig = btn.textContent;
+        btn.textContent = I18N[state.locale].copied;
+        setTimeout(() => {
+          btn.textContent = orig;
+        }, 1400);
+      } catch {
+        // Ignore clipboard failure
+      }
+    } else if (btn.id === "btn-share-card") {
+      generateShareCardPng(displayReport);
+    } else if (btn.id === "btn-export-md") {
+      const res = formatTimeMarkdown(rawReport, { anonymizeProjects: state.anonymize });
+      triggerDownload(`pulse-time-${state.preset}.md`, res.content, "text/markdown;charset=utf-8");
+    } else if (btn.id === "btn-export-csv-sum") {
+      const res = formatTimeCsv(rawReport, matched, "summary", { anonymizeProjects: state.anonymize });
+      triggerDownload(`pulse-time-${state.preset}-summary.csv`, res.content, "text/csv;charset=utf-8");
+    } else if (btn.id === "btn-export-csv-raw") {
+      const res = formatTimeCsv(rawReport, matched, "raw", { anonymizeProjects: state.anonymize });
+      triggerDownload(`pulse-time-${state.preset}-raw.csv`, res.content, "text/csv;charset=utf-8");
+    } else if (btn.id === "btn-export-json") {
+      const res = formatTimeJson(rawReport, matched, "summary", { anonymizeProjects: state.anonymize });
+      triggerDownload(`pulse-time-${state.preset}.json`, res.content, "application/json;charset=utf-8");
+    }
+  });
+
+  dashboard?.addEventListener("change", (e) => {
+    if (e.target.id === "anonymize-toggle") {
+      state.anonymize = Boolean(e.target.checked);
+      render();
+    }
+  });
+}
+
+wireEvents();
+loadSample();
