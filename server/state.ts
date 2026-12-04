@@ -1,6 +1,7 @@
 import { copyFile } from "node:fs/promises";
 import { z } from "zod";
 import { AccountKindSchema, AccountPrioritySchema, FAMILIES, FamilySchema, ProjectGroupSchema, type Family, type ProjectGroup } from "../shared/model";
+import { OpenCodexStoredProfileSchema, type OpenCodexStoredProfile } from "../shared/opencodex";
 import { Mutex, readJson, writeJsonAtomic } from "./json-file";
 import { statePath } from "./paths";
 
@@ -68,9 +69,13 @@ export const StoredStateSchema = z.object({
   continuations: z.array(ContinuationLinkSchema).default([]),
   /** Account IDs already imported once from legacy `paseo-accounts`, so removed ones aren't resurrected. */
   importedLegacyIds: z.array(z.string()).default([]),
+  /** Saved OpenCodex gateway profiles (secrets stay on disk under 0600, never returned in StateView). */
+  opencodexProfiles: z.array(OpenCodexStoredProfileSchema).default([]),
+  /** Active saved OpenCodex profile ID, or null to fall back to plugin preferences/local defaults. */
+  activeOpencodexProfileId: z.string().nullable().default(null),
 });
 export type StoredState = z.infer<typeof StoredStateSchema>;
-export type { ProjectGroup };
+export type { OpenCodexStoredProfile, ProjectGroup };
 
 export const MAIN_ACCOUNT_ID = Object.fromEntries(FAMILIES.map((family) => [family, `${family}-main`])) as Record<Family, string>;
 
@@ -112,6 +117,11 @@ export function salvageState(raw: unknown): { state: StoredState; dropped: boole
   const importedLegacyIds = Array.isArray(source.importedLegacyIds)
     ? source.importedLegacyIds.filter((entry): entry is string => typeof entry === "string")
     : [];
+  const opencodexProfiles = (Array.isArray(source.opencodexProfiles) ? source.opencodexProfiles : [])
+    .map((entry) => keep(OpenCodexStoredProfileSchema, entry))
+    .filter((entry): entry is OpenCodexStoredProfile => entry !== undefined);
+  const activeOpencodexProfileId =
+    typeof source.activeOpencodexProfileId === "string" ? source.activeOpencodexProfileId : null;
   return {
     state: {
       version: 1,
@@ -123,6 +133,8 @@ export function salvageState(raw: unknown): { state: StoredState; dropped: boole
       projectGroups,
       continuations,
       importedLegacyIds,
+      opencodexProfiles,
+      activeOpencodexProfileId,
     },
     dropped,
   };

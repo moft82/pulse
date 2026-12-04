@@ -1,5 +1,22 @@
 import { z } from "zod";
+import {
+  OpenCodexModelItemSchema,
+  OpenCodexProfileSchema,
+  OpenCodexTelemetrySummarySchema,
+  type OpenCodexModelItem,
+  type OpenCodexProfile,
+  type OpenCodexTelemetrySummary,
+} from "./opencodex";
 import type { Family as PolicyFamily } from "./policy";
+
+export {
+  OpenCodexModelItemSchema,
+  OpenCodexProfileSchema,
+  OpenCodexTelemetrySummarySchema,
+  type OpenCodexModelItem,
+  type OpenCodexProfile,
+  type OpenCodexTelemetrySummary,
+};
 
 export const FamilySchema = z.enum(["claude", "codex", "agy", "grok"]);
 export type Family = z.infer<typeof FamilySchema>;
@@ -198,6 +215,14 @@ export const StateViewSchema = z.object({
   operatingMode: OperatingModeSchema.default("direct"),
   /** True when operatingMode is opencodex and a remote gateway URL is configured (never exposes raw API key). */
   opencodexConfigured: z.boolean().default(false),
+  /** Saved OpenCodex gateway profiles (raw apiKey is stripped; only hasApiKey is returned). */
+  opencodexProfiles: z.array(OpenCodexProfileSchema).default([]),
+  /** Active saved OpenCodex profile ID, or null when using preference URL/local defaults. */
+  activeOpencodexProfileId: z.string().nullable().default(null),
+  /** Discovered `/v1/models` items from the last OpenCodex gateway probe/refresh. */
+  opencodexModels: z.array(OpenCodexModelItemSchema).default([]),
+  /** Local `~/.opencodex/usage.jsonl` or remote `/v1/usage` telemetry snapshot. */
+  opencodexTelemetry: OpenCodexTelemetrySummarySchema.nullable().default(null),
   warnings: z.array(z.string()),
 });
 export type StateView = z.infer<typeof StateViewSchema>;

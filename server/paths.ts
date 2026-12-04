@@ -55,3 +55,12 @@ export function mainGrokHome(): string {
   const configured = process.env.GROK_HOME?.trim();
   return configured ? resolve(configured) : join(homedir(), ".grok");
 }
+
+export function mainOpenCodexHome(): string {
+  const configured = process.env.OPENCODEX_HOME?.trim();
+  return configured ? resolve(configured) : join(homedir(), ".opencodex");
+}
+
+export function openCodexUsageLogPath(): string {
+  return join(mainOpenCodexHome(), "usage.jsonl");
+}

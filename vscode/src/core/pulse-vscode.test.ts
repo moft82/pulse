@@ -1,9 +1,11 @@
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { formatStandupDigest } from "../../../shared/digest";
+import { parseOpenCodexUsageJsonl, parseOpenCodexUsageReportJson } from "../../../shared/opencodex";
 import { writeJsonAtomic } from "./json-file";
+import { OpenCodexLogScanner } from "./opencodex-client";
 import { parseClaudeSessionJsonl, parseCodexSessionJsonl } from "./session-scanner";
 import { PulseStateStore, resolveActiveAccount } from "./state";
 import { aggregateTimeReport, mergeIntervalsMs } from "./time-engine";
@@ -84,5 +86,69 @@ describe("Pulse for VS Code core", () => {
     expect(state.projectGroups).toHaveLength(1);
     expect(resolveActiveAccount(state, "claude", "/work/client-a/backend")?.id).toBe("claude-work");
     expect(resolveActiveAccount(state, "claude", "/other/repo")?.id).toBe("claude-main");
+  });
+
+  it("scans local OpenCodex usage.jsonl and parses ocx usage --json telemetry", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pulse-vscode-ocx-"));
+    tempDirs.push(dir);
+    const usageFile = join(dir, "usage.jsonl");
+    const now = Date.now();
+    await writeFile(
+      usageFile,
+      [
+        JSON.stringify({
+          requestId: "req-1",
+          client: "codex_cli",
+          timestamp: now - 30_000,
+          provider: "openai",
+          servedModel: "gpt-6.2-astra",
+          status: 200,
+          durationMs: 18_000,
+          firstOutputMs: 1_800,
+          totalTokens: 12_000,
+          usage: { inputTokens: 10_000, outputTokens: 2_000, cachedInputTokens: 8_000 },
+        }),
+        JSON.stringify({
+          requestId: "req-2",
+          client: "codex_cli",
+          timestamp: now - 10_000,
+          provider: "openai",
+          servedModel: "gpt-6.2-astra",
+          status: 499,
+          durationMs: 2_500,
+          usage: { inputTokens: 1_000, outputTokens: 0, cachedInputTokens: 0 },
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    const scanner = new OpenCodexLogScanner();
+    const scanned = await scanner.scan("30d", usageFile);
+    expect(scanned).not.toBeNull();
+    expect(scanned!.turns).toHaveLength(2);
+    expect(scanned!.turns[1]!.outcome).toBe("interrupted");
+    expect(scanned!.summary.totalTokens).toBe(13_000);
+    expect(scanned!.summary.avgTtftMs).toBe(1_800);
+
+    const direct = parseOpenCodexUsageJsonl(
+      JSON.stringify({
+        requestId: "req-3",
+        timestamp: now - 5_000,
+        provider: "xai",
+        model: "grok-code-fast-1",
+        status: 200,
+        durationMs: 4_000,
+        usage: { inputTokens: 4_000, outputTokens: 400, cachedInputTokens: 2_000 },
+      }),
+      { range: "today", nowMs: now },
+    );
+    expect(direct.turns[0]!.family).toBe("grok");
+
+    const parsedReport = parseOpenCodexUsageReportJson({
+      range: "7d",
+      summary: { requests: 3, inputTokens: 10_000, outputTokens: 1_000, cachedInputTokens: 7_500, totalTokens: 11_000 },
+      models: [{ provider: "openai", model: "gpt-6.2-astra", requests: 3, inputTokens: 10_000, outputTokens: 1_000, cachedInputTokens: 7_500, totalTokens: 11_000, cacheHitRate: 0.75 }],
+    });
+    expect(parsedReport?.cacheHitRatePct).toBe(75);
   });
 });

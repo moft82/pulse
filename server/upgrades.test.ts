@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { preferences } from "../shared/preferences";
 import { findAccountByQuery } from "../client/commands";
 import { ACCOUNT_METADATA_KEY, fallbackFamilies, type AccountView } from "../shared/model";
+import { parseOpenCodexModelsResponse, parseOpenCodexUsageJsonl, parseOpenCodexUsageReportJson } from "../shared/opencodex";
 import type { TurnRecord } from "../shared/time-model";
 import { writeJsonAtomic } from "./json-file";
 import { ProjectResolver } from "./project-resolver";
@@ -263,5 +264,104 @@ describe("P0-P2 plugin upgrades", () => {
     expect(routed?.env.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(routed?.env.ANTHROPIC_BASE_URL).toBe("http://192.168.0.10:10100");
     expect(routed?.env.ANTHROPIC_AUTH_TOKEN).toBe("ocx-secret-test");
+
+    // Multi-profile OpenCodex management: active profile overrides preference URL, and StateView never leaks apiKey.
+    const created = await service.upsertOpenCodexProfile({
+      name: "Staging Gateway",
+      url: "https://ocx.internal.dev/v1/",
+      apiKey: "ocx-profile-secret-xyz",
+      activate: true,
+    });
+    expect(created.profile.url).toBe("https://ocx.internal.dev");
+    expect(created.profile.hasApiKey).toBe(true);
+
+    const viewPaseo = {
+      config: { get: async () => ({ config: { providers: {} } }) },
+      agents: { list: async () => ({ entries: [] }) },
+    } as never;
+    const view = await service.view(viewPaseo);
+    expect(view.opencodexProfiles).toHaveLength(1);
+    expect(view.activeOpencodexProfileId).toBe(created.profile.id);
+    expect(JSON.stringify(view)).not.toContain("ocx-profile-secret-xyz");
+
+    const profileRouted = await service.onSessionOpen(
+      {
+        agentId: "oc-agent-3",
+        workspaceId: "ws-1",
+        provider: "codex",
+        cwd: dir,
+        reason: "create",
+        purpose: "interactive",
+        title: "Profile OpenCodex chat",
+        background: false,
+        labels: {},
+        metadata: {},
+        tools: [],
+        env: {},
+        mcpServers: {},
+      },
+      { paseo: fakePaseo, signal: new AbortController().signal },
+    );
+    expect(profileRouted?.env.OPENAI_BASE_URL).toBe("https://ocx.internal.dev/v1");
+    expect(profileRouted?.env.OPENAI_API_KEY).toBe("ocx-profile-secret-xyz");
+
+    await service.setActiveOpenCodexProfile(null);
+    await service.removeOpenCodexProfile(created.profile.id);
+    const afterRemove = await service.view(viewPaseo);
+    expect(afterRemove.opencodexProfiles).toHaveLength(0);
+    expect(afterRemove.activeOpencodexProfileId).toBeNull();
+  });
+
+  it("parses OpenCodex usage.jsonl, ocx usage --json, and /v1/models payloads", () => {
+    const now = Date.parse("2026-12-04T12:00:00.000Z");
+    const rawJsonl = [
+      JSON.stringify({
+        requestId: "r1",
+        client: "codex_cli",
+        timestamp: now - 60_000,
+        provider: "openai",
+        servedModel: "gpt-6.2-astra",
+        status: 200,
+        durationMs: 25_000,
+        firstOutputMs: 2_500,
+        totalTokens: 20_000,
+        usage: { inputTokens: 19_000, outputTokens: 1_000, cachedInputTokens: 15_200, reasoningOutputTokens: 200 },
+      }),
+      JSON.stringify({
+        requestId: "r2",
+        client: "claude_code",
+        timestamp: now - 30_000,
+        provider: "anthropic",
+        model: "claude-sonnet-4-5",
+        status: 503,
+        durationMs: 4_000,
+        usage: { inputTokens: 1_000, outputTokens: 0, cachedInputTokens: 0 },
+      }),
+    ].join("\n");
+
+    const parsed = parseOpenCodexUsageJsonl(rawJsonl, { range: "7d", nowMs: now, timeZone: "UTC" });
+    expect(parsed.rawEntries).toBe(2);
+    expect(parsed.turns).toHaveLength(2);
+    expect(parsed.turns[0]!.family).toBe("codex");
+    expect(parsed.turns[1]!.family).toBe("claude");
+    expect(parsed.turns[1]!.outcome).toBe("failed");
+    expect(parsed.summary.requests).toBe(2);
+    expect(parsed.summary.failedRequests).toBe(1);
+    expect(parsed.summary.totalTokens).toBe(21_000);
+    expect(parsed.summary.cacheHitRatePct).toBe(76);
+    expect(parsed.summary.avgTtftMs).toBe(2500);
+
+    const reportJson = parseOpenCodexUsageReportJson({
+      range: "30d",
+      generatedAt: now,
+      summary: { requests: 10, inputTokens: 50_000, outputTokens: 5_000, cachedInputTokens: 40_000, totalTokens: 55_000, estimatedCostUsd: 0.42 },
+      models: [{ provider: "openai", model: "gpt-6.2-astra", requests: 10, inputTokens: 50_000, outputTokens: 5_000, cachedInputTokens: 40_000, totalTokens: 55_000, cacheHitRate: 0.8, throughputTokensPerSec: 34.5 }],
+    });
+    expect(reportJson?.cacheHitRatePct).toBe(80);
+    expect(reportJson?.estimatedCostUsd).toBe(0.42);
+    expect(reportJson?.models[0]?.throughputTps).toBe(34.5);
+
+    const models = parseOpenCodexModelsResponse({ data: [{ id: "gpt-6.2-astra", owned_by: "openai" }, { id: "claude-sonnet-4-5", owned_by: "anthropic" }] });
+    expect(models.map((m) => m.id)).toEqual(["claude-sonnet-4-5", "gpt-6.2-astra"]);
   });
 });

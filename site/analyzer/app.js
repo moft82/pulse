@@ -7,8 +7,13 @@ import {
   formatTimeCsv,
   formatTimeJson,
   formatTimeMarkdown,
+  formatTokensCompact,
   generateSampleRecords,
+  normalizeOpenCodexUrl,
   parseAnyJsonl,
+  parseOpenCodexModelsResponse,
+  parseOpenCodexUsageReportJson,
+  summarizeOpenCodexEntries,
 } from "./engine.js";
 
 const I18N = {
@@ -20,19 +25,33 @@ const I18N = {
     navGitHub: "GitHub",
     privacyPill: "100% Browser-Local · 0 Bytes Uploaded · Works Offline",
     heroTitle: "Analyze Your Claude & Codex AI Time in Seconds",
-    heroSub: "Drop your local ~/.claude/projects or ~/.codex/sessions folder (or Pulse ledger .jsonl). Everything runs inside your browser with zero uploads.",
-    dropTitle: "Drop .jsonl files or session folders here",
-    dropHint: "Supports Claude Code (~/.claude/projects), Codex CLI / Extension (~/.codex/sessions), and Pulse AI ledgers.",
+    heroSub: "Drop your local ~/.claude/projects or ~/.codex/sessions folder (or OpenCodex ~/.opencodex/usage.jsonl / Pulse ledger). Everything runs inside your browser with zero uploads.",
+    dropTitle: "Drop .jsonl / .json files or session folders here",
+    dropHint: "Supports Claude Code (~/.claude/projects), Codex CLI / Extension (~/.codex/sessions), OpenCodex (~/.opencodex/usage.jsonl or ocx usage --json), and Pulse AI ledgers.",
     btnPickFolder: "Select Folder",
-    btnPickFiles: "Select .jsonl Files",
+    btnPickFiles: "Select .jsonl / .json",
     btnSample: "Sample Demo",
     btnClear: "Clear",
-    finderTip: "macOS Finder tip: press Cmd + Shift + . to view hidden folders like ~/.claude or ~/.codex",
+    finderTip: "macOS Finder tip: press Cmd + Shift + . to view hidden folders like ~/.claude, ~/.codex, or ~/.opencodex",
     copyCmd: "Copy command",
     copied: "Copied!",
-    sampleBanner: "Viewing built-in 30-day sample data. Drop your local ~/.claude/projects or ~/.codex/sessions folder above to inspect your real AI time.",
+    sampleBanner: "Viewing built-in 30-day sample data. Drop your local ~/.claude/projects, ~/.codex/sessions, or ~/.opencodex folder above to inspect your real AI time.",
     localBanner: "Local mode · {files} file(s) scanned · {turns} turns loaded (0 bytes sent over network).",
-    emptyLocal: "No turns found yet. Drop a Claude Code, Codex CLI, or Pulse JSONL file, or click Sample Demo.",
+    emptyLocal: "No turns found yet. Drop a Claude Code, Codex CLI, OpenCodex usage.jsonl, or Pulse JSONL file, or click Sample Demo.",
+    ocxSummaryTitle: "OpenCodex (ocx): Connect Gateway API or Paste ocx usage --json",
+    ocxSummaryBadge: "Opt-in · 0 network requests until clicked",
+    ocxBtnFetch: "Fetch Models & Usage",
+    ocxBtnPaste: "Analyze Pasted JSON",
+    ocxCardTitle: "OpenCodex Gateway & Token Telemetry",
+    ocxRequests: "Requests",
+    ocxTokens: "Total Tokens",
+    ocxCacheHit: "Prompt Cache Hit",
+    ocxTtftCost: "Avg TTFT / Est. Cost",
+    ocxModelsTitle: "Discovered /v1/models",
+    ocxCorsHint: "Request blocked or failed (browser CORS / Mixed Content on HTTP LAN gateways). Run `ocx usage --range 30d --json` and paste the JSON below instead.",
+    ocxConnectedOk: "Connected to OpenCodex gateway ({models} model(s)).",
+    ocxPasteOk: "Parsed OpenCodex data cleanly.",
+    ocxPasteErr: "Could not parse valid OpenCodex JSON or JSONL.",
     presets: { today: "Today", "7d": "7 Days", "30d": "30 Days", month: "This Month", all: "All Time" },
     allProviders: "All Providers",
     hideNames: "Hide project names",
@@ -81,19 +100,33 @@ const I18N = {
     navGitHub: "GitHub",
     privacyPill: "100% 브라우저 로컬 처리 · 서버 전송 0바이트 · 오프라인 동작",
     heroTitle: "Claude · Codex AI 작업 시간을 설치 없이 바로 분석하세요",
-    heroSub: "로컬 ~/.claude/projects 또는 ~/.codex/sessions 폴더(또는 Pulse 장부 .jsonl)를 드롭하세요. 모든 계산은 브라우저 안에서만 실행됩니다.",
-    dropTitle: ".jsonl 파일 또는 세션 폴더를 여기에 드래그하세요",
-    dropHint: "Claude Code (~/.claude/projects), Codex CLI·확장 (~/.codex/sessions), Pulse AI 장부를 자동 인식합니다.",
+    heroSub: "로컬 ~/.claude/projects, ~/.codex/sessions 폴더 또는 OpenCodex (~/.opencodex/usage.jsonl / ocx usage --json)를 드롭하세요. 모든 계산은 브라우저 안에서만 실행됩니다.",
+    dropTitle: ".jsonl / .json 파일 또는 세션 폴더를 여기에 드래그하세요",
+    dropHint: "Claude Code, Codex CLI·확장, OpenCodex (~/.opencodex/usage.jsonl · ocx usage --json), Pulse AI 장부를 자동 인식합니다.",
     btnPickFolder: "폴더 선택",
-    btnPickFiles: ".jsonl 파일 선택",
+    btnPickFiles: ".jsonl / .json 선택",
     btnSample: "샘플 데모",
     btnClear: "초기화",
-    finderTip: "macOS Finder 팁: Cmd + Shift + . 를 누르면 ~/.claude, ~/.codex 같은 숨김 폴더가 보입니다",
+    finderTip: "macOS Finder 팁: Cmd + Shift + . 를 누르면 ~/.claude, ~/.codex, ~/.opencodex 숨김 폴더가 보입니다",
     copyCmd: "명령어 복사",
     copied: "복사됨!",
-    sampleBanner: "현재 내장된 30일 샘플 데이터를 보고 있습니다. 위 영역에 로컬 ~/.claude/projects 또는 ~/.codex/sessions 폴더를 드롭하면 실제 기록을 바로 분석합니다.",
+    sampleBanner: "현재 내장된 30일 샘플 데이터를 보고 있습니다. 위 영역에 로컬 ~/.claude/projects, ~/.codex/sessions, ~/.opencodex 폴더를 드롭하면 실제 기록을 바로 분석합니다.",
     localBanner: "로컬 분석 모드 · 파일 {files}개 스캔 · 총 {turns}턴 로드됨 (외부 전송 0바이트).",
-    emptyLocal: "표시할 턴 기록이 없습니다. Claude/Codex JSONL 파일이나 폴더를 올리거나 샘플 데모를 눌러 보세요.",
+    emptyLocal: "표시할 턴 기록이 없습니다. Claude/Codex/OpenCodex 로그를 올리거나 샘플 데모를 눌러 보세요.",
+    ocxSummaryTitle: "OpenCodex (ocx): 게이트웨이 API 연결 또는 ocx usage --json 붙여넣기",
+    ocxSummaryBadge: "선택 기능 · 버튼 클릭 전 네트워크 요청 0건",
+    ocxBtnFetch: "모델·사용량 조회",
+    ocxBtnPaste: "붙여넣은 JSON 분석",
+    ocxCardTitle: "OpenCodex 게이트웨이 · 토큰 텔레메트리",
+    ocxRequests: "요청 수",
+    ocxTokens: "총 토큰",
+    ocxCacheHit: "프롬프트 캐시 히트",
+    ocxTtftCost: "평균 TTFT / 예상 비용",
+    ocxModelsTitle: "조회된 /v1/models",
+    ocxCorsHint: "게이트웨이 요청에 실패했습니다 (브라우저 CORS 또는 HTTPS→HTTP Mixed Content 제한). 아래에 `ocx usage --range 30d --json` 결과를 붙여넣어 분석하세요.",
+    ocxConnectedOk: "OpenCodex 게이트웨이 연결 완료 (모델 {models}개).",
+    ocxPasteOk: "OpenCodex 데이터를 성공적으로 분석했습니다.",
+    ocxPasteErr: "유효한 OpenCodex JSON 또는 JSONL 형식을 찾지 못했습니다.",
     presets: { today: "오늘", "7d": "최근 7일", "30d": "최근 30일", month: "이번 달", all: "전체" },
     allProviders: "전체 프로바이더",
     hideNames: "프로젝트 이름 숨기기",
@@ -142,19 +175,33 @@ const I18N = {
     navGitHub: "GitHub",
     privacyPill: "100%ブラウザ完結 · 送信0バイト · オフライン動作",
     heroTitle: "Claude・CodexのAI開発時間をブラウザだけで即座に分析",
-    heroSub: "ローカルの ~/.claude/projects や ~/.codex/sessions フォルダをドロップするだけ。データは外部へ一切送信されません。",
-    dropTitle: ".jsonl ファイルまたはフォルダをここにドロップ",
-    dropHint: "Claude Code、Codex CLI/拡張、Pulse AI 台帳を自動判別します。",
+    heroSub: "ローカルの ~/.claude/projects、~/.codex/sessions、または OpenCodex (~/.opencodex/usage.jsonl) をドロップするだけ。データは外部へ送信されません。",
+    dropTitle: ".jsonl / .json ファイルまたはフォルダをここにドロップ",
+    dropHint: "Claude Code、Codex CLI/拡張、OpenCodex (usage.jsonl / ocx usage --json)、Pulse AI 台帳を自動判別します。",
     btnPickFolder: "フォルダ選択",
-    btnPickFiles: ".jsonl ファイル選択",
+    btnPickFiles: ".jsonl / .json 選択",
     btnSample: "サンプルデモ",
     btnClear: "クリア",
-    finderTip: "macOS Finder: Cmd + Shift + . で ~/.claude や ~/.codex が表示されます",
+    finderTip: "macOS Finder: Cmd + Shift + . で ~/.claude・~/.codex・~/.opencodex が表示されます",
     copyCmd: "コピー",
     copied: "コピー完了!",
-    sampleBanner: "30日分のサンプルデータを表示中。上のエリアに ~/.claude/projects または ~/.codex/sessions をドロップすると実際の履歴を分析します。",
+    sampleBanner: "30日分のサンプルデータを表示中。上のエリアに ~/.claude/projects、~/.codex/sessions、~/.opencodex をドロップすると実際の履歴を分析します。",
     localBanner: "ローカルモード · {files}ファイルをスキャン · {turns}ターン読み込み完了（外部送信0バイト）。",
     emptyLocal: "ターン履歴がありません。JSONLファイルをドロップするか、サンプルデモをお試しください。",
+    ocxSummaryTitle: "OpenCodex (ocx): ゲートウェイAPI接続 / ocx usage --json 貼り付け",
+    ocxSummaryBadge: "任意機能 · クリックまで通信0回",
+    ocxBtnFetch: "モデル・使用量を取得",
+    ocxBtnPaste: "貼り付けたJSONを分析",
+    ocxCardTitle: "OpenCodex ゲートウェイ・トークンテレメトリ",
+    ocxRequests: "リクエスト数",
+    ocxTokens: "合計トークン",
+    ocxCacheHit: "キャッシュヒット率",
+    ocxTtftCost: "平均 TTFT / 推定コスト",
+    ocxModelsTitle: "取得済み /v1/models",
+    ocxCorsHint: "接続に失敗しました（CORSまたはMixed Content制限の可能性）。`ocx usage --range 30d --json` の出力を下に貼り付けて分析できます。",
+    ocxConnectedOk: "OpenCodex ゲートウェイに接続しました（{models}モデル）。",
+    ocxPasteOk: "OpenCodex データを解析しました。",
+    ocxPasteErr: "有効な OpenCodex JSON / JSONL が見つかりませんでした。",
     presets: { today: "今日", "7d": "7日間", "30d": "30日間", month: "今月", all: "全期間" },
     allProviders: "全プロバイダー",
     hideNames: "プロジェクト名を隠す",
@@ -203,19 +250,33 @@ const I18N = {
     navGitHub: "GitHub",
     privacyPill: "100% 浏览器本地处理 · 零上传 · 支持离线",
     heroTitle: "无需安装，秒级分析你的 Claude 与 Codex AI 开发耗时",
-    heroSub: "将本地 ~/.claude/projects 或 ~/.codex/sessions 文件夹拖入页面即可生成报表。所有解析完全在浏览器本地完成。",
-    dropTitle: "拖放 .jsonl 文件或会话目录到此处",
-    dropHint: "自动识别 Claude Code、Codex CLI/扩展与 Pulse AI 账本格式。",
+    heroSub: "将本地 ~/.claude/projects、~/.codex/sessions 或 OpenCodex (~/.opencodex/usage.jsonl) 拖入页面即可生成报表。所有解析完全在浏览器本地完成。",
+    dropTitle: "拖放 .jsonl / .json 文件或会话目录到此处",
+    dropHint: "自动识别 Claude Code、Codex CLI/扩展、OpenCodex (usage.jsonl / ocx usage --json) 与 Pulse AI 账本格式。",
     btnPickFolder: "选择文件夹",
-    btnPickFiles: "选择 .jsonl 文件",
+    btnPickFiles: "选择 .jsonl / .json",
     btnSample: "示例数据",
     btnClear: "清空",
-    finderTip: "macOS 访达提示：按 Cmd + Shift + . 显示 ~/.claude 与 ~/.codex 等隐藏目录",
+    finderTip: "macOS 访达提示：按 Cmd + Shift + . 显示 ~/.claude、~/.codex 与 ~/.opencodex 目录",
     copyCmd: "复制命令",
     copied: "已复制!",
-    sampleBanner: "当前正在查看内置 30 天示例数据。拖入本地 ~/.claude/projects 或 ~/.codex/sessions 文件夹即可分析你的真实记录。",
+    sampleBanner: "当前正在查看内置 30 天示例数据。拖入本地 ~/.claude/projects、~/.codex/sessions 或 ~/.opencodex 文件夹即可分析你的真实记录。",
     localBanner: "本地模式 · 已扫描 {files} 个文件 · 加载 {turns} 条轮次（零网络上传）。",
-    emptyLocal: "暂无数据。请拖入 Claude/Codex JSONL 文件，或点击“示例数据”。",
+    emptyLocal: "暂无数据。请拖入 Claude/Codex/OpenCodex 日志，或点击“示例数据”。",
+    ocxSummaryTitle: "OpenCodex (ocx): 连接网关 API 或粘贴 ocx usage --json",
+    ocxSummaryBadge: "可选功能 · 点击前零网络请求",
+    ocxBtnFetch: "获取模型与用量",
+    ocxBtnPaste: "分析粘贴的 JSON",
+    ocxCardTitle: "OpenCodex 网关与 Token 遥测",
+    ocxRequests: "请求数",
+    ocxTokens: "总 Token",
+    ocxCacheHit: "缓存命中率",
+    ocxTtftCost: "平均 TTFT / 预估费用",
+    ocxModelsTitle: "已发现 /v1/models",
+    ocxCorsHint: "网关请求受阻（可能是浏览器 CORS 或 HTTPS→HTTP 混合内容限制）。可直接在下方粘贴 `ocx usage --range 30d --json` 输出进行分析。",
+    ocxConnectedOk: "已连接 OpenCodex 网关（{models} 个模型）。",
+    ocxPasteOk: "OpenCodex 数据解析完成。",
+    ocxPasteErr: "未识别出有效的 OpenCodex JSON 或 JSONL 内容。",
     presets: { today: "今日", "7d": "近7天", "30d": "近30天", month: "本月", all: "全部" },
     allProviders: "全部提供商",
     hideNames: "隐藏项目名称",
@@ -311,8 +372,12 @@ const state = {
   locale: detectLocale(),
   mode: "sample", // "sample" | "local"
   records: [],
+  opencodexEntries: [],
+  opencodexReport: null,
+  opencodexModels: [],
+  opencodexStatus: null,
   filesScanned: 0,
-  formatCounts: { claude: 0, codex: 0, "pulse-ledger": 0, unknown: 0 },
+  formatCounts: { claude: 0, codex: 0, "pulse-ledger": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 },
   preset: "7d",
   family: "all",
   projectId: null,
@@ -323,8 +388,12 @@ const state = {
 function loadSample() {
   state.mode = "sample";
   state.records = generateSampleRecords();
+  state.opencodexEntries = [];
+  state.opencodexReport = null;
+  state.opencodexModels = [];
+  state.opencodexStatus = null;
   state.filesScanned = 0;
-  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, unknown: 0 };
+  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
   state.projectId = null;
   state.notice = null;
   render();
@@ -333,8 +402,12 @@ function loadSample() {
 function clearRecords() {
   state.mode = "local";
   state.records = [];
+  state.opencodexEntries = [];
+  state.opencodexReport = null;
+  state.opencodexModels = [];
+  state.opencodexStatus = null;
   state.filesScanned = 0;
-  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, unknown: 0 };
+  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
   state.projectId = null;
   state.notice = null;
   render();
@@ -350,13 +423,20 @@ async function ingestFiles(fileItems) {
   }
 
   const dedup = new Map();
+  const ocxDedup = new Map();
   if (state.mode === "local") {
     for (const r of state.records) dedup.set(r.id, r);
+    for (const e of state.opencodexEntries) ocxDedup.set(e.id, e);
   }
 
-  let addedTurns = 0;
+  let addedAnything = 0;
   let scanned = 0;
-  const counts = state.mode === "local" ? { ...state.formatCounts } : { claude: 0, codex: 0, "pulse-ledger": 0, unknown: 0 };
+  const counts =
+    state.mode === "local"
+      ? { ...state.formatCounts }
+      : { claude: 0, codex: 0, "pulse-ledger": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
+  let newOcxReport = state.mode === "local" ? state.opencodexReport : null;
+  let newOcxModels = state.mode === "local" ? [...state.opencodexModels] : [];
 
   for (const { file, path } of jsonlItems) {
     scanned += 1;
@@ -366,12 +446,28 @@ async function ingestFiles(fileItems) {
     for (const rec of res.records) {
       if (!dedup.has(rec.id)) {
         dedup.set(rec.id, rec);
-        addedTurns += 1;
+        addedAnything += 1;
       }
+    }
+    if (res.opencodexEntries) {
+      for (const e of res.opencodexEntries) {
+        if (!ocxDedup.has(e.id)) {
+          ocxDedup.set(e.id, e);
+          addedAnything += 1;
+        }
+      }
+    }
+    if (res.opencodexSummary) {
+      newOcxReport = res.opencodexSummary;
+      addedAnything += 1;
+    }
+    if (res.opencodexModels && res.opencodexModels.length > 0) {
+      newOcxModels = res.opencodexModels;
+      addedAnything += 1;
     }
   }
 
-  if (dedup.size === 0) {
+  if (dedup.size === 0 && ocxDedup.size === 0 && !newOcxReport && newOcxModels.length === 0) {
     state.notice = { kind: "warn", text: I18N[state.locale].parseError };
     render();
     return;
@@ -380,13 +476,15 @@ async function ingestFiles(fileItems) {
   const wasLocal = state.mode === "local";
   state.mode = "local";
   state.records = [...dedup.values()];
+  state.opencodexEntries = [...ocxDedup.values()];
+  state.opencodexReport = newOcxReport;
+  state.opencodexModels = newOcxModels;
   state.filesScanned = (wasLocal ? state.filesScanned : 0) + scanned;
   state.formatCounts = counts;
   state.projectId = null;
-  state.notice = addedTurns === 0 ? { kind: "info", text: I18N[state.locale].parseError } : null;
-  // Default to 30d if 7d is empty for older local logs
+  state.notice = addedAnything === 0 ? { kind: "info", text: I18N[state.locale].parseError } : null;
   const probe7d = aggregateTimeReport(state.records, { preset: "7d" });
-  if (probe7d.totals.turnCount === 0) state.preset = "30d";
+  if (state.records.length > 0 && probe7d.totals.turnCount === 0) state.preset = "30d";
   render();
 }
 
@@ -619,6 +717,15 @@ function updateStaticShellText() {
   setTxt("btn-sample", t.btnSample);
   setTxt("btn-clear", t.btnClear);
   setTxt("finder-tip", t.finderTip);
+  setTxt("ocx-summary-title", t.ocxSummaryTitle);
+  setTxt("ocx-summary-badge", t.ocxSummaryBadge);
+  setTxt("btn-ocx-fetch", t.ocxBtnFetch);
+  setTxt("btn-ocx-paste", t.ocxBtnPaste);
+  const ocxSt = document.getElementById("ocx-status");
+  if (ocxSt) {
+    ocxSt.textContent = state.opencodexStatus?.text ?? "";
+    ocxSt.className = state.opencodexStatus?.kind === "err" ? "ocx-status err" : "ocx-status";
+  }
   setTxt("conv-title", t.convTitle);
   setTxt("conv-sub", t.convSub);
   setTxt("conv-paseo", t.convPaseo);
@@ -744,6 +851,81 @@ function render() {
 
   const digest = formatStandupDigest(displayReport);
 
+  const ocxSummary =
+    state.opencodexReport ??
+    (state.mode === "local" && state.opencodexEntries.length > 0
+      ? summarizeOpenCodexEntries(state.opencodexEntries, { range: state.preset, family: state.family })
+      : null);
+
+  const ocxCardHtml =
+    (ocxSummary && ocxSummary.requests > 0) || state.opencodexModels.length > 0
+      ? `<div class="card" id="opencodex-telemetry-card">
+          <div class="card-head">
+            <h2>${esc(t.ocxCardTitle)}</h2>
+            ${ocxSummary ? `<span class="fam-badge">${esc(ocxSummary.source === "gateway-api" ? "Gateway API" : "Local ocx")}</span>` : ""}
+          </div>
+          ${
+            ocxSummary && ocxSummary.requests > 0
+              ? `<div class="kpi-grid">
+                  <div class="card kpi">
+                    <div class="muted">${esc(t.ocxRequests)}</div>
+                    <div class="kpi-val num" id="ocx-req-val">${ocxSummary.requests}</div>
+                    <div class="muted num">${ocxSummary.failedRequests} fail</div>
+                  </div>
+                  <div class="card kpi">
+                    <div class="muted">${esc(t.ocxTokens)}</div>
+                    <div class="kpi-val num" id="ocx-tok-val">${esc(formatTokensCompact(ocxSummary.totalTokens))}</div>
+                    <div class="muted num">${esc(formatTokensCompact(ocxSummary.inputTokens))} in · ${esc(formatTokensCompact(ocxSummary.outputTokens))} out</div>
+                  </div>
+                  <div class="card kpi">
+                    <div class="muted">${esc(t.ocxCacheHit)}</div>
+                    <div class="kpi-val num" id="ocx-cache-val">${ocxSummary.cacheHitRatePct !== null ? `${ocxSummary.cacheHitRatePct}%` : "-"}</div>
+                    <div class="muted num">${esc(formatTokensCompact(ocxSummary.cachedInputTokens))} cached</div>
+                  </div>
+                  <div class="card kpi">
+                    <div class="muted">${esc(t.ocxTtftCost)}</div>
+                    <div class="kpi-val num" id="ocx-ttft-val">${ocxSummary.avgTtftMs !== null ? `${ocxSummary.avgTtftMs}ms` : ocxSummary.estimatedCostUsd !== null ? `~$${ocxSummary.estimatedCostUsd.toFixed(2)}` : "-"}</div>
+                    <div class="muted num">${ocxSummary.avgDurationMs !== null ? `avg ${esc(formatDurationMs(ocxSummary.avgDurationMs))}` : ocxSummary.estimatedCostUsd !== null ? `~$${ocxSummary.estimatedCostUsd.toFixed(2)}` : ""}</div>
+                  </div>
+                </div>
+                <div class="model-list">
+                  ${ocxSummary.models
+                    .slice(0, 6)
+                    .map(
+                      (m) => `<div class="model-row">
+                        <div class="model-left">
+                          <span class="fam-badge">${esc(m.provider)}</span>
+                          <span class="model-name">${esc(m.model)}</span>
+                        </div>
+                        <div class="model-right num muted">
+                          <span>${esc(formatTokensCompact(m.totalTokens))} tok · ${m.requests} req</span>
+                          ${m.cacheHitRatePct !== null ? `<span>· ${m.cacheHitRatePct}% cache</span>` : ""}
+                          ${m.throughputTps !== null ? `<span>· ${m.throughputTps} tok/s</span>` : ""}
+                          ${m.estimatedCostUsd !== null ? `<span>· ~$${m.estimatedCostUsd.toFixed(2)}</span>` : ""}
+                        </div>
+                      </div>`,
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+          ${
+            state.opencodexModels.length > 0
+              ? `<div>
+                  <div class="muted" style="margin-bottom:6px">${esc(t.ocxModelsTitle)} (${state.opencodexModels.length})</div>
+                  <div class="ocx-chips">
+                    ${state.opencodexModels
+                      .slice(0, 16)
+                      .map((m) => `<span class="ocx-model-chip">${esc(m.id)}</span>`)
+                      .join("")}
+                    ${state.opencodexModels.length > 16 ? `<span class="ocx-model-chip">+${state.opencodexModels.length - 16}</span>` : ""}
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>`
+      : "";
+
   root.innerHTML = `
     ${statusBanner}
     <div class="filter-bar">
@@ -795,6 +977,8 @@ function render() {
       </div>
       ${chartHtml}
     </div>
+
+    ${ocxCardHtml}
 
     <div class="two-col">
       <div class="card">
@@ -892,6 +1076,91 @@ function wireEvents() {
       }
     });
   }
+
+  document.getElementById("btn-ocx-fetch")?.addEventListener("click", async () => {
+    const t = I18N[state.locale];
+    const rawUrl = document.getElementById("ocx-url")?.value ?? "";
+    const apiKey = (document.getElementById("ocx-key")?.value ?? "").trim();
+    const range = document.getElementById("ocx-range")?.value ?? "7d";
+    let normalized;
+    try {
+      normalized = normalizeOpenCodexUrl(rawUrl);
+    } catch (err) {
+      state.opencodexStatus = { kind: "err", text: err instanceof Error ? err.message : String(err) };
+      render();
+      return;
+    }
+    const headers = { Accept: "application/json" };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+      headers["x-opencodex-api-key"] = apiKey;
+    }
+    try {
+      const mRes = await fetch(`${normalized.v1}/models`, { headers });
+      if (!mRes.ok) throw new Error(`HTTP ${mRes.status}`);
+      const mData = await mRes.json().catch(() => ({}));
+      const models = parseOpenCodexModelsResponse(mData);
+
+      let usageSummary = null;
+      for (const ep of [`${normalized.v1}/usage?range=${encodeURIComponent(range)}`, `${normalized.root}/api/usage?range=${encodeURIComponent(range)}`]) {
+        try {
+          const uRes = await fetch(ep, { headers });
+          if (!uRes.ok) continue;
+          const uData = await uRes.json().catch(() => null);
+          const parsed = parseOpenCodexUsageReportJson(uData, "gateway-api");
+          if (parsed) {
+            usageSummary = parsed;
+            break;
+          }
+        } catch {
+          // Try next endpoint
+        }
+      }
+
+      state.opencodexModels = models;
+      if (usageSummary) state.opencodexReport = usageSummary;
+      state.opencodexStatus = { kind: "ok", text: fmt(t.ocxConnectedOk, { models: models.length }) };
+      render();
+    } catch {
+      state.opencodexStatus = { kind: "err", text: t.ocxCorsHint };
+      render();
+    }
+  });
+
+  document.getElementById("btn-ocx-paste")?.addEventListener("click", () => {
+    const t = I18N[state.locale];
+    const text = (document.getElementById("ocx-paste")?.value ?? "").trim();
+    if (!text) return;
+    const res = parseAnyJsonl(text, { fileKey: "pasted-opencodex" });
+    if (res.format === "opencodex-report" && res.opencodexSummary) {
+      state.opencodexReport = res.opencodexSummary;
+      state.opencodexStatus = { kind: "ok", text: t.ocxPasteOk };
+      render();
+      return;
+    }
+    if (res.format === "opencodex-models" && res.opencodexModels) {
+      state.opencodexModels = res.opencodexModels;
+      state.opencodexStatus = { kind: "ok", text: t.ocxPasteOk };
+      render();
+      return;
+    }
+    if (res.records.length > 0 || (res.opencodexEntries && res.opencodexEntries.length > 0)) {
+      const wasLocal = state.mode === "local";
+      const dedup = new Map(wasLocal ? state.records.map((r) => [r.id, r]) : []);
+      for (const r of res.records) dedup.set(r.id, r);
+      const ocxDedup = new Map(wasLocal ? state.opencodexEntries.map((e) => [e.id, e]) : []);
+      for (const e of res.opencodexEntries ?? []) ocxDedup.set(e.id, e);
+      state.mode = "local";
+      state.records = [...dedup.values()];
+      state.opencodexEntries = [...ocxDedup.values()];
+      state.filesScanned = (wasLocal ? state.filesScanned : 0) + 1;
+      state.opencodexStatus = { kind: "ok", text: t.ocxPasteOk };
+      render();
+      return;
+    }
+    state.opencodexStatus = { kind: "err", text: t.ocxPasteErr };
+    render();
+  });
 
   document.querySelectorAll("[data-copy-cmd]").forEach((btn) => {
     btn.addEventListener("click", async () => {

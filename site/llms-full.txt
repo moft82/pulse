@@ -41,6 +41,8 @@ Both targets share the same `shared/` schemas, vendor policy rules, time-trackin
 - **Model Efficiency Analytics**: Measures total active turn time, turn count, failed/canceled/interrupted counts, wasted failure duration, average turn duration, and success rate (`%`) per model and provider.
 - **Exports & Digests**: 1-click **Daily / 7-Day Markdown Standup Digest** copy for Slack or Notion, plus **Markdown**, **UTF-8 BOM CSV** (Excel-safe), and **JSON** exports.
 
+- **OpenCodex (`ocx`) Integration**: Supports multi-profile OpenCodex gateway switching, `/v1/models` discovery, and local (`~/.opencodex/usage.jsonl` / `ocx usage --json`) or remote (`/v1/usage`) token, cache hit rate, TTFT, and cost telemetry across Paseo, VS Code, and the browser-local Web Analyzer.
+
 ---
 
 ## 3. Provider Policy Guardrails

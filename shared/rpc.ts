@@ -1,6 +1,16 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { AccountPrioritySchema, FamilySchema, LoginMethodSchema, LoginViewSchema, StateViewSchema } from "./model";
+import {
+  AccountPrioritySchema,
+  FamilySchema,
+  LoginMethodSchema,
+  LoginViewSchema,
+  OpenCodexModelItemSchema,
+  OpenCodexProfileSchema,
+  OpenCodexTelemetrySummarySchema,
+  StateViewSchema,
+} from "./model";
+import { OpenCodexRangeSchema } from "./opencodex";
 import {
   TimeExportFormatSchema,
   TimeExportGranularitySchema,
@@ -169,10 +179,49 @@ export const testOpenCodexGateway = defineRpc({
   input: z.object({
     url: z.string().trim().min(1).max(500),
     apiKey: z.string().trim().max(500).optional(),
+    profileId: z.string().optional(),
   }),
   output: z.object({
     ok: z.literal(true),
     modelCount: z.number().int().nonnegative(),
+    models: z.array(OpenCodexModelItemSchema).default([]),
+  }),
+});
+
+export const upsertOpenCodexProfile = defineRpc({
+  name: "paseo-pulse.opencodex.profile.upsert",
+  input: z.object({
+    id: z.string().optional(),
+    name: z.string().trim().min(1).max(60),
+    url: z.string().trim().min(1).max(500),
+    apiKey: z.string().trim().max(500).optional(),
+    activate: z.boolean().optional(),
+  }),
+  output: z.object({
+    profile: OpenCodexProfileSchema,
+  }),
+});
+
+export const removeOpenCodexProfile = defineRpc({
+  name: "paseo-pulse.opencodex.profile.remove",
+  input: z.object({ profileId: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const setActiveOpenCodexProfile = defineRpc({
+  name: "paseo-pulse.opencodex.profile.activate",
+  input: z.object({ profileId: z.string().nullable() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const refreshOpenCodexTelemetry = defineRpc({
+  name: "paseo-pulse.opencodex.telemetry.refresh",
+  input: z.object({
+    range: OpenCodexRangeSchema.default("7d"),
+  }),
+  output: z.object({
+    summary: OpenCodexTelemetrySummarySchema.nullable(),
+    models: z.array(OpenCodexModelItemSchema).default([]),
   }),
 });
 

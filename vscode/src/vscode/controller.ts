@@ -3,8 +3,10 @@ import * as vscode from "vscode";
 import { formatStandupDigest } from "../../../shared/digest";
 import { formatDurationMs, formatPercent, peakUsage } from "../../../shared/format";
 import { FAMILIES, FAMILY_LABEL, type Family, type Usage } from "../../../shared/model";
+import type { OpenCodexModelItem, OpenCodexTelemetrySummary } from "../../../shared/opencodex";
 import { policyOf } from "../../../shared/policy";
 import type { TimeExportFormat, TimeRangePreset, TimeReport } from "../../../shared/time-model";
+import { OpenCodexLogScanner, fetchOpenCodexUsage, testAndListOpenCodexModels } from "../core/opencodex-client";
 import { detectInstalledFamilies, envForAccount, fetchQuotaForAccount } from "../core/quota-client";
 import { CliSessionScanner } from "../core/session-scanner";
 import {
@@ -31,12 +33,20 @@ export interface DashboardSnapshot {
   activeReport: TimeReport;
   reportPreset: TimeRangePreset;
   reportFamily: Family | "all";
+  openCodex: {
+    configured: boolean;
+    url: string;
+    models: OpenCodexModelItem[];
+    status: { ok: boolean; checkedAt: string; message: string } | null;
+    telemetry: OpenCodexTelemetrySummary | null;
+  };
 }
 
 export class PulseController implements vscode.Disposable {
   private readonly store = new PulseStateStore();
   private readonly scanner = new CliSessionScanner();
   private readonly ledger = new LocalTurnLedger();
+  private readonly ocxScanner = new OpenCodexLogScanner();
   private readonly usage = new Map<string, Usage>();
   private readonly alertedAccounts = new Set<string>();
   private readonly disposables: vscode.Disposable[] = [];
@@ -48,6 +58,9 @@ export class PulseController implements vscode.Disposable {
   private installed: Family[] = [];
   private reportPreset: TimeRangePreset = "7d";
   private reportFamily: Family | "all" = "all";
+  private ocxModels: OpenCodexModelItem[] = [];
+  private ocxRemoteTelemetry: OpenCodexTelemetrySummary | null = null;
+  private ocxStatus: { ok: boolean; checkedAt: string; message: string } | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly context: vscode.ExtensionContext) {
@@ -77,6 +90,11 @@ export class PulseController implements vscode.Disposable {
           if (this.state) syncTerminalEnvironment(this.context, this.state, this.currentWorkspacePath(), this.operatingMode(), this.opencodexConfig());
           if (this.operatingMode() === "opencodex") this.accountStatusItem.hide();
           else this.accountStatusItem.show();
+          if (e.affectsConfiguration("pulse.opencodexUrl") || e.affectsConfiguration("pulse.opencodexApiKey")) {
+            this.ocxModels = [];
+            this.ocxRemoteTelemetry = null;
+            this.ocxStatus = null;
+          }
           void this.refreshStatusAndNotify();
         }
       }),
@@ -172,12 +190,54 @@ export class PulseController implements vscode.Disposable {
       this.scanner.scanAll(state.accounts, 35),
       this.ledger.loadAll(),
     ]);
-    return [...cliRecords, ...ledgerRecords];
+    const combined = [...cliRecords, ...ledgerRecords];
+    if (this.operatingMode() === "opencodex") {
+      const ocx = await this.ocxScanner.scan("all").catch(() => null);
+      if (ocx) {
+        for (const t of ocx.turns) {
+          const overlapsCli = cliRecords.some(
+            (c) => c.family === t.family && t.startedAtMs <= c.endedAtMs + 5_000 && t.endedAtMs >= c.startedAtMs - 5_000,
+          );
+          if (!overlapsCli) combined.push(t);
+        }
+      }
+    }
+    return combined;
+  }
+
+  async testOpenCodexGateway(): Promise<void> {
+    const { url, apiKey } = this.opencodexConfig();
+    const checkedAt = new Date().toISOString();
+    if (!url) {
+      this.ocxStatus = { ok: false, checkedAt, message: "Gateway URL not configured" };
+      this.emitChange();
+      void vscode.window.showWarningMessage("Pulse AI: Set pulse.opencodexUrl in Settings first.");
+      return;
+    }
+    try {
+      const [models, remoteUsage] = await Promise.all([
+        testAndListOpenCodexModels(url, apiKey),
+        fetchOpenCodexUsage(url, apiKey, "7d"),
+      ]);
+      this.ocxModels = models;
+      if (remoteUsage) this.ocxRemoteTelemetry = remoteUsage;
+      this.ocxStatus = { ok: true, checkedAt, message: `${models.length} model(s)` };
+      this.emitChange();
+      void vscode.window.showInformationMessage(`Pulse AI: OpenCodex connected (${models.length} model(s)).`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.ocxStatus = { ok: false, checkedAt, message };
+      this.emitChange();
+      void vscode.window.showErrorMessage(`Pulse AI: OpenCodex test failed — ${message}`);
+    }
   }
 
   async buildSnapshot(): Promise<DashboardSnapshot> {
     const state = this.state ?? (await this.store.read());
-    const records = await this.getAllRecords();
+    const [records, ocxLocal] = await Promise.all([
+      this.getAllRecords(),
+      this.ocxScanner.scan("7d").catch(() => null),
+    ]);
     const todayReport = aggregateTimeReport(records, { preset: "today" }, { projectGroups: state.projectGroups });
     const weekReport = aggregateTimeReport(records, { preset: "7d" }, { projectGroups: state.projectGroups });
     const activeReport = aggregateTimeReport(
@@ -185,6 +245,7 @@ export class PulseController implements vscode.Disposable {
       { preset: this.reportPreset, ...(this.reportFamily === "all" ? {} : { family: this.reportFamily }) },
       { projectGroups: state.projectGroups },
     );
+    const ocxUrl = this.opencodexConfig().url;
 
     return {
       locale: this.resolvedLocale(),
@@ -198,6 +259,13 @@ export class PulseController implements vscode.Disposable {
       activeReport,
       reportPreset: this.reportPreset,
       reportFamily: this.reportFamily,
+      openCodex: {
+        configured: this.operatingMode() === "opencodex" && Boolean(ocxUrl),
+        url: ocxUrl,
+        models: this.ocxModels,
+        status: this.ocxStatus,
+        telemetry: this.ocxRemoteTelemetry ?? ocxLocal?.summary ?? null,
+      },
     };
   }
 

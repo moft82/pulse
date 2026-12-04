@@ -103,6 +103,11 @@
         "command": "pulse.openTerminalWithAccount",
         "title": "Pulse: Open Terminal with Active Account",
         "icon": "$(terminal)"
+      },
+      {
+        "command": "pulse.testOpenCodexGateway",
+        "title": "Pulse: Test OpenCodex Gateway & List Models",
+        "icon": "$(plug)"
       }
     ],
     "configuration": {

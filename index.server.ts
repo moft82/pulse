@@ -11,14 +11,17 @@ import {
   getState,
   getTimeReport,
   redeemReset,
+  refreshOpenCodexTelemetry,
   refreshUsage,
   removeAccount,
+  removeOpenCodexProfile,
   removeProjectGroup,
   renameAccount,
   sendTimeReportWebhook,
   setAccountEnabled,
   setAccountFolders,
   setAccountPriority,
+  setActiveOpenCodexProfile,
   setAgentAccount,
   setAgentsAccount,
   setDefaultAccount,
@@ -27,6 +30,7 @@ import {
   submitLoginCode,
   testAlert,
   testOpenCodexGateway,
+  upsertOpenCodexProfile,
   upsertProjectGroup,
 } from "./shared/rpc";
 import { AgyAdapter } from "./server/adapters/agy";
@@ -172,7 +176,17 @@ export default function contribute(server: PluginServerContext) {
     await sendAlert(url, "Test alert", "Alerts from paseo-pulse arrive here.");
     return { ok: true as const };
   });
-  server.handle(testOpenCodexGateway, ({ url, apiKey }) => service.testOpenCodexGateway(url, apiKey));
+  server.handle(testOpenCodexGateway, ({ url, apiKey, profileId }) => service.testOpenCodexGateway(url, apiKey, profileId));
+  server.handle(upsertOpenCodexProfile, (input) => service.upsertOpenCodexProfile(input));
+  server.handle(removeOpenCodexProfile, async ({ profileId }) => {
+    await service.removeOpenCodexProfile(profileId);
+    return { ok: true as const };
+  });
+  server.handle(setActiveOpenCodexProfile, async ({ profileId }) => {
+    await service.setActiveOpenCodexProfile(profileId);
+    return { ok: true as const };
+  });
+  server.handle(refreshOpenCodexTelemetry, ({ range }) => service.refreshOpenCodexTelemetry(range));
 
   // Project time tracking & export RPCs
   server.handle(getTimeReport, (filter) => service.timeReport(filter));

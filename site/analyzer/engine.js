@@ -121,9 +121,22 @@ function parseIsoMs(value) {
   return Number.isFinite(ms) ? ms : null;
 }
 
-/** Inspects the leading lines of a JSONL file to identify Claude Code, Codex CLI, or Pulse Ledger. */
+/** Inspects the leading lines (or full JSON object) to identify Claude Code, Codex CLI, Pulse Ledger, or OpenCodex logs/reports. */
 export function detectJsonlFormat(raw) {
   if (typeof raw !== "string" || !raw.trim()) return "unknown";
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const full = JSON.parse(trimmed);
+      if (full && typeof full === "object") {
+        if (full.summary && typeof full.summary.requests === "number") return "opencodex-report";
+        if (Array.isArray(full.data) || Array.isArray(full.models)) return "opencodex-models";
+      }
+    } catch {
+      // Fall through to JSONL line scan
+    }
+  }
+
   const lines = raw.split("\n");
   let checked = 0;
   for (const line of lines) {
@@ -145,6 +158,13 @@ export function detectJsonlFormat(raw) {
       typeof obj.projectName === "string"
     ) {
       return "pulse-ledger";
+    }
+    if (
+      typeof obj.requestId === "string" &&
+      typeof obj.timestamp === "number" &&
+      typeof obj.durationMs === "number"
+    ) {
+      return "opencodex-jsonl";
     }
     if (
       obj.type === "session_meta" ||
@@ -407,16 +427,368 @@ export function parsePulseLedgerJsonl(raw) {
   return out;
 }
 
-/** Auto-detects JSONL log format and parses into TurnRecords. */
+export function formatTokensCompact(n) {
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+export function normalizeOpenCodexUrl(raw) {
+  const clean = String(raw ?? "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(clean)) {
+    throw new Error("Gateway URL must start with http:// or https://");
+  }
+  const root = clean.endsWith("/v1") ? clean.slice(0, -3) : clean;
+  return { root, v1: `${root}/v1` };
+}
+
+export function mapOpenCodexFamily(provider, client, model) {
+  const p = String(provider ?? "").toLowerCase();
+  const c = String(client ?? "").toLowerCase();
+  const m = String(model ?? "").toLowerCase();
+  if (p.includes("anthropic") || p.includes("claude") || c.includes("claude") || m.includes("claude")) return "claude";
+  if (p.includes("xai") || p.includes("grok") || c.includes("grok") || m.includes("grok")) return "grok";
+  if (p.includes("google") || p.includes("gemini") || p.includes("antigravity") || p === "agy" || m.includes("gemini")) return "agy";
+  return "codex";
+}
+
+export function parseOpenCodexModelsResponse(raw) {
+  if (!raw || typeof raw !== "object") return [];
+  const list = Array.isArray(raw.data) ? raw.data : Array.isArray(raw.models) ? raw.models : [];
+  const seen = new Map();
+  for (const item of list) {
+    if (typeof item === "string") {
+      const id = item.trim();
+      if (id && !seen.has(id)) seen.set(id, { id, provider: null });
+      continue;
+    }
+    if (!item || typeof item !== "object") continue;
+    const id = typeof item.id === "string" ? item.id.trim() : typeof item.model === "string" ? item.model.trim() : "";
+    if (!id) continue;
+    const prov =
+      typeof item.owned_by === "string"
+        ? item.owned_by.trim() || null
+        : typeof item.provider === "string"
+          ? item.provider.trim() || null
+          : null;
+    if (!seen.has(id)) seen.set(id, { id, provider: prov });
+  }
+  return [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function ocxNum(v) {
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
+function ocxStr(...vals) {
+  for (const v of vals) {
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return null;
+}
+
+export function summarizeOpenCodexEntries(entries, options = {}) {
+  const range = options.range ?? "7d";
+  const nowMs = options.nowMs ?? Date.now();
+  const timeZone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+  const today = localDateKey(nowMs, timeZone);
+  const fromDate =
+    range === "today"
+      ? today
+      : range === "7d"
+        ? localDateKey(nowMs - 6 * DAY_MS, timeZone)
+        : range === "30d"
+          ? localDateKey(nowMs - 29 * DAY_MS, timeZone)
+          : range === "month"
+            ? `${today.slice(0, 7)}-01`
+            : null;
+
+  let requests = 0;
+  let failedRequests = 0;
+  let totalTokens = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cachedInputTokens = 0;
+  let reasoningOutputTokens = 0;
+  let ttftSum = 0;
+  let ttftCount = 0;
+  let durSum = 0;
+  let durCount = 0;
+  const modelsMap = new Map();
+
+  for (const e of entries) {
+    if (options.family && options.family !== "all" && e.family !== options.family) continue;
+    if (fromDate) {
+      const d = localDateKey(e.timestamp, timeZone);
+      if (d < fromDate || d > today) continue;
+    }
+    requests += 1;
+    if (e.failed) failedRequests += 1;
+    totalTokens += e.totalTokens;
+    inputTokens += e.inputTokens;
+    outputTokens += e.outputTokens;
+    cachedInputTokens += e.cachedInputTokens;
+    reasoningOutputTokens += e.reasoningOutputTokens;
+    if (e.firstOutputMs !== null) {
+      ttftSum += e.firstOutputMs;
+      ttftCount += 1;
+    }
+    if (e.durationMs > 0) {
+      durSum += e.durationMs;
+      durCount += 1;
+    }
+    const key = `${e.provider}:${e.model}`;
+    let m = modelsMap.get(key);
+    if (!m) {
+      m = {
+        provider: e.provider,
+        model: e.model,
+        requests: 0,
+        failedRequests: 0,
+        totalTokens: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedInputTokens: 0,
+        ttftSum: 0,
+        ttftCount: 0,
+        durSum: 0,
+        durCount: 0,
+      };
+      modelsMap.set(key, m);
+    }
+    m.requests += 1;
+    if (e.failed) m.failedRequests += 1;
+    m.totalTokens += e.totalTokens;
+    m.inputTokens += e.inputTokens;
+    m.outputTokens += e.outputTokens;
+    m.cachedInputTokens += e.cachedInputTokens;
+    if (e.firstOutputMs !== null) {
+      m.ttftSum += e.firstOutputMs;
+      m.ttftCount += 1;
+    }
+    if (e.durationMs > 0) {
+      m.durSum += e.durationMs;
+      m.durCount += 1;
+    }
+  }
+
+  const models = [...modelsMap.values()]
+    .map((m) => ({
+      provider: m.provider,
+      model: m.model,
+      requests: m.requests,
+      failedRequests: m.failedRequests,
+      totalTokens: m.totalTokens,
+      inputTokens: m.inputTokens,
+      outputTokens: m.outputTokens,
+      cachedInputTokens: m.cachedInputTokens,
+      cacheHitRatePct: m.inputTokens > 0 ? Math.min(100, Math.round((m.cachedInputTokens / m.inputTokens) * 1000) / 10) : null,
+      avgTtftMs: m.ttftCount > 0 ? Math.round(m.ttftSum / m.ttftCount) : null,
+      avgDurationMs: m.durCount > 0 ? Math.round(m.durSum / m.durCount) : null,
+      throughputTps: null,
+      estimatedCostUsd: null,
+    }))
+    .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
+
+  return {
+    source: "local-jsonl",
+    range,
+    requests,
+    failedRequests,
+    totalTokens,
+    inputTokens,
+    outputTokens,
+    cachedInputTokens,
+    reasoningOutputTokens,
+    cacheHitRatePct: inputTokens > 0 ? Math.min(100, Math.round((cachedInputTokens / inputTokens) * 1000) / 10) : null,
+    avgTtftMs: ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null,
+    avgDurationMs: durCount > 0 ? Math.round(durSum / durCount) : null,
+    estimatedCostUsd: null,
+    models,
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+}
+
+export function parseOpenCodexUsageJsonl(raw, options = {}) {
+  const lines = String(raw ?? "").split("\n");
+  const turns = [];
+  const entries = [];
+  let rawEntries = 0;
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!obj || typeof obj !== "object") continue;
+    const ts = ocxNum(obj.timestamp);
+    const dur = ocxNum(obj.durationMs);
+    if (ts <= 0 || dur < 0) continue;
+    rawEntries += 1;
+
+    const providerStr = ocxStr(obj.provider) ?? "openai";
+    const clientStr = ocxStr(obj.client);
+    const modelStr = ocxStr(obj.servedModel, obj.resolvedModel, obj.model, obj.requestedModel) ?? "default";
+    const status = typeof obj.status === "number" ? obj.status : 200;
+    const isInterrupted = status === 499;
+    const isFailed = !isInterrupted && (status >= 400 || status === 0);
+    const outcome = isInterrupted ? "interrupted" : isFailed ? "failed" : "completed";
+    const family = mapOpenCodexFamily(providerStr, clientStr, modelStr);
+    const reqId = ocxStr(obj.requestId) ?? stableId(`${ts}:${dur}:${modelStr}`);
+    const convId = ocxStr(obj.conversationId) ?? reqId;
+    const startedAtMs = Math.max(0, Math.round(ts));
+    const clampedDur = Math.min(Math.round(dur), MAX_TURN_MS);
+    const endedAtMs = startedAtMs + clampedDur;
+
+    if (clampedDur >= MIN_TURN_MS) {
+      turns.push({
+        id: `ocx-${stableId(reqId)}`,
+        projectId: "proj-opencodex-gateway",
+        projectName: "opencodex-gateway",
+        projectRoot: "/opencodex-gateway",
+        workspaceId: null,
+        agentId: `opencodex:${convId}`,
+        provider: "opencodex",
+        family,
+        model: modelStr,
+        accountId: "opencodex",
+        accountLabel: "OpenCodex",
+        startedAtMs,
+        endedAtMs,
+        durationMs: clampedDur,
+        outcome,
+        background: false,
+      });
+    }
+
+    const u = obj.usage && typeof obj.usage === "object" ? obj.usage : {};
+    const inTok = ocxNum(u.inputTokens);
+    const outTok = ocxNum(u.outputTokens);
+    const cachedTok = Math.max(ocxNum(u.cachedInputTokens), ocxNum(u.cacheReadInputTokens));
+    const reasonTok = ocxNum(u.reasoningOutputTokens);
+    const totTok = Math.max(ocxNum(obj.totalTokens), ocxNum(u.totalTokens), inTok + outTok);
+    const firstOut = typeof obj.firstOutputMs === "number" && obj.firstOutputMs > 0 && obj.firstOutputMs <= clampedDur + 5_000
+      ? obj.firstOutputMs
+      : null;
+
+    entries.push({
+      id: reqId,
+      timestamp: startedAtMs,
+      durationMs: clampedDur,
+      firstOutputMs: firstOut,
+      failed: isFailed || isInterrupted,
+      provider: providerStr,
+      family,
+      model: modelStr,
+      totalTokens: totTok,
+      inputTokens: inTok,
+      outputTokens: outTok,
+      cachedInputTokens: cachedTok,
+      reasoningOutputTokens: reasonTok,
+    });
+  }
+
+  return {
+    turns,
+    entries,
+    rawEntries,
+    summary: summarizeOpenCodexEntries(entries, options),
+  };
+}
+
+export function parseOpenCodexUsageReportJson(raw, source = "local-jsonl") {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw.summary && typeof raw.summary === "object" ? raw.summary : null;
+  if (!s || typeof s.requests !== "number") return null;
+
+  const rangeRaw = typeof raw.range === "string" ? raw.range : "30d";
+  const range =
+    rangeRaw === "today" || rangeRaw === "1d"
+      ? "today"
+      : rangeRaw === "7d"
+        ? "7d"
+        : rangeRaw === "all"
+          ? "all"
+          : "30d";
+
+  const inTok = ocxNum(s.inputTokens);
+  const cachedTok = Math.max(ocxNum(s.cachedInputTokens), ocxNum(s.cacheReadInputTokens));
+  const outTok = ocxNum(s.outputTokens);
+  const totTok = Math.max(ocxNum(s.totalTokens), inTok + outTok);
+  const estCost = typeof s.estimatedCostUsd === "number" && Number.isFinite(s.estimatedCostUsd) ? s.estimatedCostUsd : null;
+
+  const rawModels = Array.isArray(raw.models) ? raw.models : [];
+  const models = [];
+  for (const m of rawModels) {
+    if (!m || typeof m !== "object") continue;
+    const modelName = typeof m.model === "string" ? m.model.trim() : "";
+    if (!modelName) continue;
+    const mIn = ocxNum(m.inputTokens);
+    const mCached = Math.max(ocxNum(m.cachedInputTokens), ocxNum(m.cacheReadInputTokens));
+    const mHit =
+      typeof m.cacheHitRate === "number" && Number.isFinite(m.cacheHitRate)
+        ? Math.min(100, Math.round(m.cacheHitRate * 1000) / 10)
+        : mIn > 0
+          ? Math.min(100, Math.round((mCached / mIn) * 1000) / 10)
+          : null;
+    models.push({
+      provider: typeof m.provider === "string" ? m.provider : "openai",
+      model: modelName,
+      requests: Math.max(0, Math.round(ocxNum(m.requests))),
+      failedRequests: 0,
+      totalTokens: Math.max(ocxNum(m.totalTokens), mIn + ocxNum(m.outputTokens)),
+      inputTokens: mIn,
+      outputTokens: ocxNum(m.outputTokens),
+      cachedInputTokens: mCached,
+      cacheHitRatePct: mHit,
+      avgTtftMs: null,
+      avgDurationMs: null,
+      throughputTps:
+        typeof m.throughputTokensPerSec === "number" && Number.isFinite(m.throughputTokensPerSec)
+          ? Math.round(m.throughputTokensPerSec * 10) / 10
+          : null,
+      estimatedCostUsd: typeof m.estimatedCostUsd === "number" && Number.isFinite(m.estimatedCostUsd) ? m.estimatedCostUsd : null,
+    });
+  }
+
+  models.sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
+
+  const generatedMs = typeof raw.generatedAt === "number" && Number.isFinite(raw.generatedAt) ? raw.generatedAt : Date.now();
+  return {
+    source,
+    range,
+    requests: Math.max(0, Math.round(ocxNum(s.requests))),
+    failedRequests: 0,
+    totalTokens: totTok,
+    inputTokens: inTok,
+    outputTokens: outTok,
+    cachedInputTokens: cachedTok,
+    reasoningOutputTokens: ocxNum(s.reasoningOutputTokens),
+    cacheHitRatePct: inTok > 0 ? Math.min(100, Math.round((cachedTok / inTok) * 1000) / 10) : null,
+    avgTtftMs: null,
+    avgDurationMs: null,
+    estimatedCostUsd: estCost,
+    models,
+    updatedAt: new Date(generatedMs).toISOString(),
+  };
+}
+
+/** Auto-detects JSONL/JSON log format and parses into TurnRecords + optional OpenCodex telemetry. */
 export function parseAnyJsonl(raw, meta = {}) {
   const format = detectJsonlFormat(raw);
   let skippedLines = 0;
-  for (const line of String(raw ?? "").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      JSON.parse(line);
-    } catch {
-      skippedLines += 1;
+  if (format !== "opencodex-report" && format !== "opencodex-models") {
+    for (const line of String(raw ?? "").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        JSON.parse(line);
+      } catch {
+        skippedLines += 1;
+      }
     }
   }
   if (format === "claude") {
@@ -427,6 +799,19 @@ export function parseAnyJsonl(raw, meta = {}) {
   }
   if (format === "pulse-ledger") {
     return { format, records: parsePulseLedgerJsonl(raw), skippedLines };
+  }
+  if (format === "opencodex-jsonl") {
+    const parsed = parseOpenCodexUsageJsonl(raw, { range: "all" });
+    return { format, records: parsed.turns, opencodexEntries: parsed.entries, skippedLines };
+  }
+  if (format === "opencodex-report") {
+    const obj = JSON.parse(String(raw));
+    const summary = parseOpenCodexUsageReportJson(obj, "local-jsonl");
+    return { format, records: [], opencodexSummary: summary, skippedLines: 0 };
+  }
+  if (format === "opencodex-models") {
+    const obj = JSON.parse(String(raw));
+    return { format, records: [], opencodexModels: parseOpenCodexModelsResponse(obj), skippedLines: 0 };
   }
   return { format: "unknown", records: [], skippedLines };
 }

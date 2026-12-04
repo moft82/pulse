@@ -55,6 +55,15 @@ export function mainGrokHome(): string {
   return configured ? resolve(configured) : join(homedir(), ".grok");
 }
 
+export function mainOpenCodexHome(): string {
+  const configured = process.env.OPENCODEX_HOME?.trim();
+  return configured ? resolve(configured) : join(homedir(), ".opencodex");
+}
+
+export function openCodexUsageLogPath(): string {
+  return join(mainOpenCodexHome(), "usage.jsonl");
+}
+
 export function normalizePath(input: string): string {
   const trimmed = input.trim();
   if (trimmed === "~") return homedir();

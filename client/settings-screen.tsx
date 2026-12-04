@@ -1,5 +1,6 @@
 import { useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
+  Modal,
   ScrollView,
   SettingsAction,
   SettingsCard,
@@ -7,15 +8,23 @@ import {
   SettingsSection,
   SettingsSelect,
   SettingsSwitch,
+  TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
 import { Text, View } from "react-native";
 import type { Family } from "../shared/model";
 import { preferences } from "../shared/preferences";
-import { testAlert, testOpenCodexGateway } from "../shared/rpc";
-import { describe, type AccountsStore } from "./store";
+import {
+  removeOpenCodexProfile,
+  setActiveOpenCodexProfile,
+  testAlert,
+  testOpenCodexGateway,
+  upsertOpenCodexProfile,
+} from "../shared/rpc";
+import { describe, useStore, type AccountsStore } from "./store";
 import { messages } from "./translations";
-import { useText } from "./ui";
+import { Badge, Button, ModalFooter, useText } from "./ui";
 
 const FALLBACK_PRESETS: ReadonlyArray<{ label: string; value: string; order: Family[] }> = [
   { label: "Claude → Codex → Antigravity → Grok", value: "claude,codex,agy,grok", order: ["claude", "codex", "agy", "grok"] },
@@ -33,6 +42,10 @@ export function PreferencesScreen({
   const toast = useToast();
   const { t } = useTranslation(messages);
   const settings = useSettings(preferences);
+  const { state } = useStore(store);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
 
   if (settings.status !== "ready") {
     return (
@@ -103,16 +116,158 @@ export function PreferencesScreen({
                       { url: values.opencodexUrl.trim(), apiKey: values.opencodexApiKey.trim() },
                       { skipStateRefresh: true },
                     )
-                    .then((res) =>
-                      toast.show(`OpenCodex connected (${res.modelCount} model(s))`, { variant: "success" }),
-                    )
+                    .then((res) => {
+                      const topNames = res.models.slice(0, 3).map((m) => m.id).join(", ");
+                      toast.show(
+                        topNames
+                          ? `OpenCodex connected (${res.modelCount}: ${topNames})`
+                          : `OpenCodex connected (${res.modelCount} model(s))`,
+                        { variant: "success" },
+                      );
+                    })
                     .catch((error: unknown) => toast.error(describe(error)))
                 }
+              />
+              <SettingsAction
+                label={t("opencodexSaveProfileAction")}
+                hint={t("opencodexSaveProfileHint")}
+                actionLabel={t("opencodexSaveProfileAction")}
+                disabled={!values.opencodexUrl.trim()}
+                onPress={() => {
+                  setProfileName("");
+                  setProfileModalOpen(true);
+                }}
               />
             </>
           ) : null}
         </SettingsCard>
       </SettingsSection>
+
+      {values.operatingMode === "opencodex" && (state?.opencodexProfiles.length ?? 0) > 0 ? (
+        <SettingsSection title={t("opencodexProfilesTitle")}>
+          <SettingsCard>
+            <View style={{ gap: 10 }}>
+              {state?.opencodexProfiles.map((prof) => {
+                const isActive = prof.id === state.activeOpencodexProfileId;
+                return (
+                  <View
+                    key={prof.id}
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
+                      paddingVertical: 4,
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 160, gap: 2 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <Text style={text.strong}>{prof.name}</Text>
+                        {isActive ? <Badge theme={theme} label={t("opencodexActiveBadge")} tone="ok" /> : null}
+                        {prof.hasApiKey ? <Badge theme={theme} label={t("opencodexKeySetBadge")} tone="accent" /> : null}
+                      </View>
+                      <Text style={text.small} numberOfLines={1}>
+                        {prof.url}
+                      </Text>
+                    </View>
+                    <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                      {!isActive ? (
+                        <Button
+                          theme={theme}
+                          size="small"
+                          tone="primary"
+                          label={t("opencodexUseAction")}
+                          onPress={() =>
+                            void store
+                              .rpc(setActiveOpenCodexProfile, { profileId: prof.id })
+                              .then(() => toast.show(`${prof.name} active`, { variant: "success" }))
+                              .catch((error: unknown) => toast.error(describe(error)))
+                          }
+                        />
+                      ) : null}
+                      <Button
+                        theme={theme}
+                        size="small"
+                        label={t("settingsOpencodexTestAction")}
+                        onPress={() =>
+                          void store
+                            .rpc(testOpenCodexGateway, { url: prof.url, profileId: prof.id }, { skipStateRefresh: true })
+                            .then((res) => toast.show(`${prof.name}: ${res.modelCount} model(s)`, { variant: "success" }))
+                            .catch((error: unknown) => toast.error(describe(error)))
+                        }
+                      />
+                      <Button
+                        theme={theme}
+                        size="small"
+                        tone="danger"
+                        label={t("opencodexDeleteAction")}
+                        onPress={() =>
+                          void store
+                            .rpc(removeOpenCodexProfile, { profileId: prof.id })
+                            .catch((error: unknown) => toast.error(describe(error)))
+                        }
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </SettingsCard>
+        </SettingsSection>
+      ) : null}
+
+      <Modal title={t("opencodexSaveProfileModalTitle")} open={profileModalOpen} onOpenChange={(open) => !open && setProfileModalOpen(false)}>
+        <Modal.Content>
+          <View style={{ gap: 12 }}>
+            <Text style={text.small}>{t("opencodexProfileNameLabel")}</Text>
+            <TextInput
+              value={profileName}
+              onChangeText={setProfileName}
+              placeholder="Office Router"
+              maxLength={60}
+              style={{
+                color: theme.colors.foreground,
+                backgroundColor: theme.colors.surface0,
+                borderColor: theme.colors.border,
+                borderWidth: 1,
+                borderRadius: 8,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+              }}
+            />
+            <Text style={text.small} numberOfLines={1}>
+              {values.opencodexUrl.trim()}
+            </Text>
+            <ModalFooter>
+              <Button theme={theme} label={t("cancel")} disabled={savingProfile} onPress={() => setProfileModalOpen(false)} />
+              <Button
+                theme={theme}
+                tone="primary"
+                busy={savingProfile}
+                disabled={!profileName.trim() || !values.opencodexUrl.trim()}
+                label={t("save")}
+                onPress={() => {
+                  setSavingProfile(true);
+                  void store
+                    .rpc(upsertOpenCodexProfile, {
+                      name: profileName.trim(),
+                      url: values.opencodexUrl.trim(),
+                      apiKey: values.opencodexApiKey.trim(),
+                      activate: true,
+                    })
+                    .then(() => {
+                      setProfileModalOpen(false);
+                      toast.show(`Saved ${profileName.trim()}`, { variant: "success" });
+                    })
+                    .catch((error: unknown) => toast.error(describe(error)))
+                    .finally(() => setSavingProfile(false));
+                }}
+              />
+            </ModalFooter>
+          </View>
+        </Modal.Content>
+      </Modal>
 
       {values.operatingMode === "direct" ? (
       <SettingsSection title={t("settingsSectionRouting")}>

@@ -13,7 +13,8 @@ type WebviewMessage =
   | { type: "openTerminal"; family: Family }
   | { type: "copyDigest"; preset: "today" | "7d" }
   | { type: "exportReport"; format: TimeExportFormat }
-  | { type: "setFilter"; preset: TimeRangePreset; family: Family | "all" };
+  | { type: "setFilter"; preset: TimeRangePreset; family: Family | "all" }
+  | { type: "testOpenCodex" };
 
 export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
   public static readonly viewId = "pulse.dashboard";
@@ -67,6 +68,9 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         break;
       case "setFilter":
         await this.controller.setReportFilter(msg.preset, msg.family);
+        break;
+      case "testOpenCodex":
+        await this.controller.testOpenCodexGateway();
         break;
     }
   }
@@ -205,6 +209,15 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         manualOnly: "Manual only",
         contextOnly: "Context only",
         export: "Export",
+        ocxCard: "OpenCodex Gateway & Telemetry",
+        ocxTest: "Test & Load Models",
+        ocxNoData: "No ~/.opencodex/usage.jsonl or gateway usage yet.",
+        ocxTokens: "Tokens",
+        ocxCache: "Cache hit",
+        ocxTtft: "TTFT",
+        ocxModels: "Models",
+        ocxLocal: "Local ocx",
+        ocxGateway: "Gateway",
       },
       ko: {
         overview: "오늘 현황",
@@ -227,6 +240,15 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         manualOnly: "수동 조회",
         contextOnly: "컨텍스트 분리",
         export: "내보내기",
+        ocxCard: "OpenCodex 게이트웨이 · 텔레메트리",
+        ocxTest: "연결 테스트 · 모델 조회",
+        ocxNoData: "~/.opencodex/usage.jsonl 또는 원격 사용 기록이 아직 없습니다.",
+        ocxTokens: "토큰",
+        ocxCache: "캐시 히트",
+        ocxTtft: "TTFT",
+        ocxModels: "모델",
+        ocxLocal: "로컬 ocx",
+        ocxGateway: "게이트웨이",
       },
       ja: {
         overview: "今日の概要",
@@ -249,6 +271,15 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         manualOnly: "手動更新",
         contextOnly: "分離専用",
         export: "出力",
+        ocxCard: "OpenCodex ゲートウェイ・テレメトリ",
+        ocxTest: "接続テスト・モデル取得",
+        ocxNoData: "~/.opencodex/usage.jsonl またはゲートウェイ履歴がまだありません。",
+        ocxTokens: "トークン",
+        ocxCache: "キャッシュ率",
+        ocxTtft: "TTFT",
+        ocxModels: "モデル",
+        ocxLocal: "ローカル ocx",
+        ocxGateway: "ゲートウェイ",
       },
       zh: {
         overview: "今日概览",
@@ -271,6 +302,15 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         manualOnly: "手动刷新",
         contextOnly: "仅隔离",
         export: "导出",
+        ocxCard: "OpenCodex 网关与遥测",
+        ocxTest: "测试连接并获取模型",
+        ocxNoData: "暂无 ~/.opencodex/usage.jsonl 或网关用量数据。",
+        ocxTokens: "Token",
+        ocxCache: "缓存命中",
+        ocxTtft: "TTFT",
+        ocxModels: "模型",
+        ocxLocal: "本地 ocx",
+        ocxGateway: "网关",
       },
     };
 
@@ -287,6 +327,13 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
       const m = Math.floor(s / 60);
       if (m < 60) return m + "m";
       return Math.floor(m / 60) + "h " + (m % 60) + "m";
+    }
+
+    function fmtTok(n) {
+      if (!n || n <= 0) return "0";
+      if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
+      if (n >= 1000) return (n / 1000).toFixed(1) + "K";
+      return String(Math.round(n));
     }
 
     function peakWindow(usage) {
@@ -323,6 +370,36 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         body += '<button class="btn primary" data-action="copyDigest" data-preset="today">' + t.copyToday + '</button>';
         body += '<button class="btn" data-action="copyDigest" data-preset="7d">' + t.copyWeek + '</button>';
         body += '</div></div></div>';
+
+        const ocx = snap.openCodex;
+        const ocxTel = ocx ? ocx.telemetry : null;
+        if (isOC || (ocxTel && ocxTel.requests > 0)) {
+          const stBadge = ocx && ocx.status
+            ? '<span class="badge ' + (ocx.status.ok ? 'ok' : 'danger') + '">' + esc(ocx.status.message) + '</span>'
+            : '<span class="badge accent">' + (ocxTel && ocxTel.source === "gateway-api" ? t.ocxGateway : t.ocxLocal) + '</span>';
+          body += '<div class="card"><div class="row"><span class="title">' + t.ocxCard + ' ' + stBadge + '</span>';
+          body += '<button class="btn" data-action="testOpenCodex">' + t.ocxTest + '</button></div>';
+          if (ocx && ocx.url) {
+            body += '<div class="muted">' + esc(ocx.url) + '</div>';
+          }
+          if (ocxTel && ocxTel.requests > 0) {
+            body += '<div class="row num"><span class="muted">' + t.ocxTokens + ': <strong>' + fmtTok(ocxTel.totalTokens) + '</strong> (' + ocxTel.requests + ' req)</span>';
+            if (ocxTel.cacheHitRatePct !== null) body += '<span class="muted">' + t.ocxCache + ': <strong>' + ocxTel.cacheHitRatePct + '%</strong></span>';
+            if (ocxTel.avgTtftMs !== null) body += '<span class="muted">' + t.ocxTtft + ': <strong>' + ocxTel.avgTtftMs + 'ms</strong></span>';
+            if (ocxTel.estimatedCostUsd !== null) body += '<span class="muted">~$' + ocxTel.estimatedCostUsd.toFixed(2) + '</span>';
+            body += '</div>';
+            for (const m of ocxTel.models.slice(0, 4)) {
+              body += '<div class="row"><span><span class="badge accent">' + esc(m.provider) + '</span> ' + esc(m.model) + '</span>';
+              body += '<span class="num muted">' + fmtTok(m.totalTokens) + ' · ' + m.requests + (m.cacheHitRatePct !== null ? ' · ' + m.cacheHitRatePct + '%' : '') + '</span></div>';
+            }
+          } else {
+            body += '<div class="muted">' + t.ocxNoData + '</div>';
+          }
+          if (ocx && ocx.models && ocx.models.length) {
+            body += '<div class="muted">' + t.ocxModels + ' (' + ocx.models.length + '): ' + ocx.models.slice(0, 8).map((m) => '<span class="badge">' + esc(m.id) + '</span>').join(' ') + '</div>';
+          }
+          body += '</div>';
+        }
 
         if (!isOC) {
           body += '<div class="card"><div class="row"><span class="title">' + t.providers + '</span><button class="btn" data-action="refreshAll">' + t.refresh + '</button></div>';
@@ -455,6 +532,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
       else if (act === "copyDigest") vscode.postMessage({ type: "copyDigest", preset: target.dataset.preset });
       else if (act === "exportReport") vscode.postMessage({ type: "exportReport", format: target.dataset.format });
       else if (act === "setPreset") vscode.postMessage({ type: "setFilter", preset: target.dataset.preset, family: snap ? snap.reportFamily : "all" });
+      else if (act === "testOpenCodex") vscode.postMessage({ type: "testOpenCodex" });
     });
 
     window.addEventListener("message", (event) => {

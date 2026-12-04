@@ -24,9 +24,13 @@ import {
   type Family,
   type LoginMethod,
   type LoginView,
+  type OpenCodexModelItem,
+  type OpenCodexProfile,
+  type OpenCodexTelemetrySummary,
   type StateView,
   type Usage,
 } from "../shared/model";
+import { normalizeOpenCodexUrl, type OpenCodexRange } from "../shared/opencodex";
 import { policyOf } from "../shared/policy";
 import { preferences, type Preferences } from "../shared/preferences";
 import type { RedeemResult, ReopenSummary } from "../shared/rpc";
@@ -43,6 +47,7 @@ import { removeHome } from "./homes";
 import { importLegacyStateInto, legacyDataDirs, loadLegacyUsageReadings, migratePriorTimeLedgers } from "./legacy-import";
 import { canSignInWithBrowser } from "./machine";
 import { equivalentMode } from "./modes";
+import { fetchOpenCodexModels, fetchOpenCodexUsage, readLocalOpenCodexTelemetry } from "./opencodex";
 import { homesDir, paseoHome } from "./paths";
 import { readJson } from "./json-file";
 import { Reopener } from "./reopen";
@@ -108,6 +113,8 @@ export class Service {
   private timer: ReturnType<typeof setInterval> | null = null;
   private usageSave: ReturnType<typeof setTimeout> | null = null;
   private conflictCache: { at: number; warning: string | null } | null = null;
+  private opencodexModels: OpenCodexModelItem[] = [];
+  private opencodexTelemetry: { at: number; summary: OpenCodexTelemetrySummary | null } | null = null;
   private stopped = false;
 
   constructor(
@@ -245,11 +252,12 @@ export class Service {
     if (!family) return undefined;
 
     // OpenCodex gateway mode: never inject CLAUDE_CONFIG_DIR / CODEX_HOME / GROK_HOME.
-    // If a remote OpenCodex gateway URL is configured, inject only the gateway URL & API key.
+    // If an active OpenCodex profile or preference gateway URL is configured, inject only gateway URL & API key.
     if (this.prefs.operatingMode === "opencodex") {
-      const gatewayUrl = this.prefs.opencodexUrl.trim();
-      if (!gatewayUrl) return undefined;
-      const patch = openCodexEnvPatch(family, gatewayUrl, this.prefs.opencodexApiKey.trim());
+      const state = await this.store.read();
+      const gw = this.resolveOpenCodexGateway(state);
+      if (!gw.url) return undefined;
+      const patch = openCodexEnvPatch(family, gw.url, gw.apiKey);
       if (Object.keys(patch).length === 0) return undefined;
       return { ...request, env: applyEnvPatch(request.env, patch) };
     }
@@ -811,6 +819,18 @@ export class Service {
     const conflictWarn = await this.legacyConflictWarning();
     if (conflictWarn) warnings.push(conflictWarn);
 
+    if (!this.opencodexTelemetry || now - this.opencodexTelemetry.at > 30_000) {
+      const local = await readLocalOpenCodexTelemetry("7d").catch(() => null);
+      this.opencodexTelemetry = { at: now, summary: local?.summary ?? null };
+    }
+    const gw = this.resolveOpenCodexGateway(state);
+    const opencodexProfiles: OpenCodexProfile[] = state.opencodexProfiles.map((p) => ({
+      id: p.id,
+      name: p.name,
+      url: p.url,
+      hasApiKey: Boolean(p.apiKey),
+    }));
+
     return {
       accounts,
       agents,
@@ -835,7 +855,11 @@ export class Service {
       fallbackOrder: this.prefs.fallbackOrder,
       projectGroups: state.projectGroups,
       operatingMode: this.prefs.operatingMode,
-      opencodexConfigured: this.prefs.operatingMode === "opencodex" && Boolean(this.prefs.opencodexUrl.trim()),
+      opencodexConfigured: this.prefs.operatingMode === "opencodex" && Boolean(gw.url),
+      opencodexProfiles,
+      activeOpencodexProfileId: gw.profileId,
+      opencodexModels: this.opencodexModels,
+      opencodexTelemetry: this.opencodexTelemetry?.summary ?? null,
       warnings: this.prefs.operatingMode === "opencodex" ? [] : warnings,
     };
   }
@@ -1567,25 +1591,116 @@ export class Service {
       .catch(() => undefined);
   }
 
-  async testOpenCodexGateway(url: string, apiKey?: string): Promise<{ ok: true; modelCount: number }> {
-    const normalized = normalizeGatewayUrl(url);
-    const key = (apiKey ?? this.prefs.opencodexApiKey).trim();
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (key) {
-      headers.Authorization = `Bearer ${key}`;
-      headers["x-opencodex-api-key"] = key;
+  private resolveOpenCodexGateway(state: StoredState): { profileId: string | null; url: string; apiKey: string } {
+    if (state.activeOpencodexProfileId) {
+      const found = state.opencodexProfiles.find((p) => p.id === state.activeOpencodexProfileId);
+      if (found) {
+        return { profileId: found.id, url: found.url.trim(), apiKey: found.apiKey.trim() };
+      }
     }
-    const res = await fetch(`${normalized.v1}/models`, {
-      method: "GET",
-      headers,
-      signal: AbortSignal.timeout(8_000),
+    return {
+      profileId: null,
+      url: this.prefs.opencodexUrl.trim(),
+      apiKey: this.prefs.opencodexApiKey.trim(),
+    };
+  }
+
+  async testOpenCodexGateway(
+    url: string,
+    apiKey?: string,
+    profileId?: string,
+  ): Promise<{ ok: true; modelCount: number; models: OpenCodexModelItem[] }> {
+    let key = apiKey?.trim();
+    if (!key && profileId) {
+      const state = await this.store.read();
+      key = state.opencodexProfiles.find((p) => p.id === profileId)?.apiKey.trim();
+    }
+    const models = await fetchOpenCodexModels(url, key ?? this.prefs.opencodexApiKey);
+    this.opencodexModels = models;
+    return { ok: true, modelCount: models.length, models };
+  }
+
+  async upsertOpenCodexProfile(input: {
+    id?: string;
+    name: string;
+    url: string;
+    apiKey?: string;
+    activate?: boolean;
+  }): Promise<{ profile: OpenCodexProfile }> {
+    const cleanName = input.name.trim();
+    if (!cleanName) throw new Error("Profile name is required.");
+    const normalized = normalizeOpenCodexUrl(input.url);
+    const { result: stored } = await this.store.update((draft) => {
+      const existing = input.id ? draft.opencodexProfiles.find((p) => p.id === input.id) : undefined;
+      if (existing) {
+        existing.name = cleanName;
+        existing.url = normalized.root;
+        if (input.apiKey !== undefined) existing.apiKey = input.apiKey.trim();
+        if (input.activate) draft.activeOpencodexProfileId = existing.id;
+        return existing;
+      }
+      const created = {
+        id: `ocx-${randomUUID().slice(0, 8)}`,
+        name: cleanName,
+        url: normalized.root,
+        apiKey: (input.apiKey ?? this.prefs.opencodexApiKey).trim(),
+      };
+      draft.opencodexProfiles.push(created);
+      if (input.activate !== false) draft.activeOpencodexProfileId = created.id;
+      return created;
     });
-    if (!res.ok) {
-      throw new Error(`OpenCodex gateway returned HTTP ${res.status}`);
+    this.opencodexModels = [];
+    return {
+      profile: {
+        id: stored.id,
+        name: stored.name,
+        url: stored.url,
+        hasApiKey: Boolean(stored.apiKey),
+      },
+    };
+  }
+
+  async removeOpenCodexProfile(profileId: string): Promise<void> {
+    await this.store.update((draft) => {
+      draft.opencodexProfiles = draft.opencodexProfiles.filter((p) => p.id !== profileId);
+      if (draft.activeOpencodexProfileId === profileId) {
+        draft.activeOpencodexProfileId = null;
+      }
+    });
+    this.opencodexModels = [];
+  }
+
+  async setActiveOpenCodexProfile(profileId: string | null): Promise<void> {
+    await this.store.update((draft) => {
+      if (profileId === null) {
+        draft.activeOpencodexProfileId = null;
+        return;
+      }
+      const found = draft.opencodexProfiles.find((p) => p.id === profileId);
+      if (!found) throw new Error("OpenCodex profile not found.");
+      draft.activeOpencodexProfileId = found.id;
+    });
+    this.opencodexModels = [];
+  }
+
+  async refreshOpenCodexTelemetry(
+    range: OpenCodexRange = "7d",
+  ): Promise<{ summary: OpenCodexTelemetrySummary | null; models: OpenCodexModelItem[] }> {
+    const state = await this.store.read();
+    const gw = this.resolveOpenCodexGateway(state);
+    let remoteSummary: OpenCodexTelemetrySummary | null = null;
+    if (gw.url) {
+      try {
+        this.opencodexModels = await fetchOpenCodexModels(gw.url, gw.apiKey);
+      } catch {
+        // Keep previously cached models or empty list when gateway is unreachable.
+      }
+      remoteSummary = await fetchOpenCodexUsage(gw.url, gw.apiKey, range);
     }
-    const data = (await res.json().catch(() => ({}))) as { data?: unknown[]; models?: unknown[] };
-    const list = Array.isArray(data.data) ? data.data : Array.isArray(data.models) ? data.models : [];
-    return { ok: true, modelCount: list.length };
+    const local = remoteSummary ? null : await readLocalOpenCodexTelemetry(range).catch(() => null);
+    const summary = remoteSummary ?? local?.summary ?? null;
+    this.opencodexTelemetry = { at: Date.now(), summary };
+    return { summary, models: this.opencodexModels };
   }
 
   private async legacyConflictWarning(): Promise<string | null> {
@@ -1620,20 +1735,10 @@ export class Service {
   }
 }
 
-function normalizeGatewayUrl(raw: string): { root: string; v1: string } {
-  const clean = raw.trim().replace(/\/+$/, "");
-  if (!/^https?:\/\//i.test(clean)) {
-    throw new Error("Gateway URL must start with http:// or https://");
-  }
-  const root = clean.endsWith("/v1") ? clean.slice(0, -3) : clean;
-  const v1 = `${root}/v1`;
-  return { root, v1 };
-}
-
 function openCodexEnvPatch(family: Family, url: string, apiKey: string): Record<string, string | null> {
   let normalized: { root: string; v1: string };
   try {
-    normalized = normalizeGatewayUrl(url);
+    normalized = normalizeOpenCodexUrl(url);
   } catch {
     return {};
   }
