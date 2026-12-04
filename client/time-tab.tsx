@@ -5,6 +5,8 @@ import { Pressable, Text, View } from "react-native";
 import { formatStandupDigest } from "../shared/digest";
 import { formatDurationMs } from "../shared/format";
 import { FAMILIES, FAMILY_LABEL, type Family } from "../shared/model";
+import { formatTokensCompact } from "../shared/opencodex";
+import { formatUsd } from "../shared/pricing";
 import { exportTimeReport, getTimeReport, sendTimeReportWebhook } from "../shared/rpc";
 import type { ProjectTimeBreakdown, TimeExportFormat, TimeExportGranularity, TimeRangePreset, TimeReport } from "../shared/time-model";
 import { describe, useStore, type AccountsStore } from "./store";
@@ -285,6 +287,18 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
                 </Text>
               </Card>
             </View>
+            {report.totals.totalTokens > 0 ? (
+              <View style={{ flex: 1, minWidth: 140 }}>
+                <Card theme={theme} padding={12}>
+                  <Text style={text.small}>{t("estApiCostLabel")}</Text>
+                  <Text style={[text.title, TABULAR_NUMS]}>{formatUsd(report.totals.estimatedCostUsd)}</Text>
+                  <Text style={[text.small, TABULAR_NUMS]}>
+                    {formatTokensCompact(report.totals.totalTokens)} {t("tokensTotalLabel")}
+                    {report.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(report.totals.cacheSavingsUsd)} ${t("cacheSavedShort")}` : ""}
+                  </Text>
+                </Card>
+              </View>
+            ) : null}
           </View>
 
           {/* Client / Task Groups summary */}

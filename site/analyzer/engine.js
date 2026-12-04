@@ -202,6 +202,8 @@ export function parseClaudeSessionJsonl(raw, meta = {}) {
   let lastAssistantMs = null;
   let turnModel = null;
   let turnFailed = false;
+  let stepUsage = new Map();
+  let assistantSeq = 0;
 
   const flush = () => {
     if (turnStartMs === null || lastAssistantMs === null) {
@@ -209,11 +211,22 @@ export function parseClaudeSessionJsonl(raw, meta = {}) {
       lastAssistantMs = null;
       turnModel = null;
       turnFailed = false;
+      stepUsage = new Map();
       return;
     }
     const durationMs = lastAssistantMs - turnStartMs;
     if (durationMs >= MIN_TURN_MS && durationMs <= MAX_TURN_MS) {
       const proj = normalizeBrowserProject(sessionCwd, fallbackPath);
+      const tokenAcc = emptyTurnTokenAcc();
+      for (const s of stepUsage.values()) {
+        tokenAcc.inputTokens += s.inputTokens;
+        tokenAcc.outputTokens += s.outputTokens;
+        tokenAcc.cacheReadTokens += s.cacheReadTokens;
+        tokenAcc.cacheWrite5mTokens += s.cacheWrite5mTokens;
+        tokenAcc.cacheWrite1hTokens += s.cacheWrite1hTokens;
+        tokenAcc.reasoningTokens += s.reasoningTokens;
+      }
+      const tokenFields = finalizeTurnTokenFields(tokenAcc, turnModel, "claude");
       out.push({
         id: `claude-${stableId(`${fileKey}:${turnStartMs}`)}`,
         projectId: proj.projectId,
@@ -231,12 +244,14 @@ export function parseClaudeSessionJsonl(raw, meta = {}) {
         durationMs,
         outcome: turnFailed ? "failed" : "completed",
         background: false,
+        ...(tokenFields ?? {}),
       });
     }
     turnStartMs = null;
     lastAssistantMs = null;
     turnModel = null;
     turnFailed = false;
+    stepUsage = new Map();
   };
 
   for (const line of lines) {
@@ -273,6 +288,9 @@ export function parseClaudeSessionJsonl(raw, meta = {}) {
         lastAssistantMs = ts;
         if (typeof msg?.model === "string" && msg.model.trim()) turnModel = msg.model.trim();
         if (entry.isApiErrorMessage === true) turnFailed = true;
+        assistantSeq += 1;
+        const step = extractClaudeStep(entry, msg, assistantSeq);
+        if (step) stepUsage.set(step.key, step.usage);
       }
     }
   }
@@ -296,6 +314,8 @@ export function parseCodexSessionJsonl(raw, meta = {}) {
   let turnStartMs = null;
   let lastActivityMs = null;
   let turnFailed = false;
+  let turnTokens = emptyTurnTokenAcc();
+  let prevTotal = null;
 
   const flush = (endMs) => {
     const ended = endMs ?? lastActivityMs;
@@ -303,11 +323,13 @@ export function parseCodexSessionJsonl(raw, meta = {}) {
       turnStartMs = null;
       lastActivityMs = null;
       turnFailed = false;
+      turnTokens = emptyTurnTokenAcc();
       return;
     }
     const durationMs = ended - turnStartMs;
     if (durationMs >= MIN_TURN_MS && durationMs <= MAX_TURN_MS) {
       const proj = normalizeBrowserProject(sessionCwd, fallbackPath);
+      const tokenFields = finalizeTurnTokenFields(turnTokens, currentModel, "codex");
       out.push({
         id: `codex-${stableId(`${fileKey}:${turnStartMs}`)}`,
         projectId: proj.projectId,
@@ -325,11 +347,13 @@ export function parseCodexSessionJsonl(raw, meta = {}) {
         durationMs,
         outcome: turnFailed ? "failed" : "completed",
         background: false,
+        ...(tokenFields ?? {}),
       });
     }
     turnStartMs = null;
     lastActivityMs = null;
     turnFailed = false;
+    turnTokens = emptyTurnTokenAcc();
   };
 
   for (const line of lines) {
@@ -368,6 +392,17 @@ export function parseCodexSessionJsonl(raw, meta = {}) {
       } else if (pType === "turn_aborted" || pType === "error") {
         turnFailed = true;
         flush(ts);
+      } else if (pType === "token_count" && payload.info && typeof payload.info === "object") {
+        const res = extractCodexDelta(payload.info, prevTotal);
+        prevTotal = res.nextTotal;
+        if (res.delta && turnStartMs !== null) {
+          turnTokens.inputTokens += res.delta.inputTokens;
+          turnTokens.outputTokens += res.delta.outputTokens;
+          turnTokens.cacheReadTokens += res.delta.cacheReadTokens;
+          turnTokens.cacheWrite5mTokens += res.delta.cacheWrite5mTokens;
+          turnTokens.reasoningTokens += res.delta.reasoningTokens;
+        }
+        if (turnStartMs !== null) lastActivityMs = ts;
       } else if (turnStartMs !== null) {
         lastActivityMs = ts;
       }
@@ -422,6 +457,13 @@ export function parsePulseLedgerJsonl(raw) {
       durationMs: Math.max(0, rec.durationMs),
       outcome,
       background: Boolean(rec.background),
+      ...(typeof rec.inputTokens === "number" ? { inputTokens: tokInt(rec.inputTokens) } : {}),
+      ...(typeof rec.outputTokens === "number" ? { outputTokens: tokInt(rec.outputTokens) } : {}),
+      ...(typeof rec.cacheReadTokens === "number" ? { cacheReadTokens: tokInt(rec.cacheReadTokens) } : {}),
+      ...(typeof rec.cacheWriteTokens === "number" ? { cacheWriteTokens: tokInt(rec.cacheWriteTokens) } : {}),
+      ...(typeof rec.totalTokens === "number" ? { totalTokens: tokInt(rec.totalTokens) } : {}),
+      ...(typeof rec.estimatedCostUsd === "number" && Number.isFinite(rec.estimatedCostUsd) ? { estimatedCostUsd: rec.estimatedCostUsd } : {}),
+      ...(typeof rec.cacheSavingsUsd === "number" && Number.isFinite(rec.cacheSavingsUsd) ? { cacheSavingsUsd: rec.cacheSavingsUsd } : {}),
     });
   }
   return out;
@@ -432,6 +474,198 @@ export function formatTokensCompact(n) {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return String(Math.round(n));
+}
+
+export function roundUsd(usd) {
+  if (!Number.isFinite(usd) || usd <= 0) return 0;
+  return Math.round(usd * 10_000) / 10_000;
+}
+
+export function formatUsd(usd) {
+  if (!Number.isFinite(usd) || usd <= 0) return "$0.00";
+  if (usd < 0.01) return "<$0.01";
+  if (usd < 1000) return `$${usd.toFixed(2)}`;
+  return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export const MODEL_PRICING_RULES = [
+  { id: "claude-opus-4-legacy", family: "claude", exact: ["claude-opus-4-0", "claude-opus-4-1", "claude-3-opus"], inputPer1M: 15, outputPer1M: 75, cacheReadPer1M: 1.5, cacheWrite5mPer1M: 18.75, cacheWrite1hPer1M: 30 },
+  { id: "claude-opus-latest", family: "claude", exact: ["claude-opus-4-5", "claude-opus-4-6", "claude-4-5-opus", "claude-4-6-opus"], fallback: ["claude-opus"], inputPer1M: 5, outputPer1M: 25, cacheReadPer1M: 0.5, cacheWrite5mPer1M: 6.25, cacheWrite1hPer1M: 10 },
+  { id: "claude-sonnet", family: "claude", exact: ["claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-4", "claude-3-7-sonnet", "claude-3-5-sonnet"], fallback: ["claude-sonnet"], inputPer1M: 3, outputPer1M: 15, cacheReadPer1M: 0.3, cacheWrite5mPer1M: 3.75, cacheWrite1hPer1M: 6 },
+  { id: "claude-haiku-3", family: "claude", exact: ["claude-3-5-haiku", "claude-3-haiku"], inputPer1M: 0.8, outputPer1M: 4, cacheReadPer1M: 0.08, cacheWrite5mPer1M: 1, cacheWrite1hPer1M: 1.6 },
+  { id: "claude-haiku-4", family: "claude", exact: ["claude-haiku-4-5", "claude-4-5-haiku", "claude-haiku-4"], fallback: ["claude-haiku"], inputPer1M: 1, outputPer1M: 5, cacheReadPer1M: 0.1, cacheWrite5mPer1M: 1.25, cacheWrite1hPer1M: 2 },
+  { id: "openai-gpt-5-nano", family: "codex", exact: ["gpt-5-nano", "gpt-5.1-nano"], inputPer1M: 0.05, outputPer1M: 0.4, cacheReadPer1M: 0.005, cacheWrite5mPer1M: 0.05, cacheWrite1hPer1M: 0.05 },
+  { id: "openai-gpt-5-mini", family: "codex", exact: ["gpt-5-mini", "gpt-5.1-mini", "codex-mini"], inputPer1M: 0.25, outputPer1M: 2, cacheReadPer1M: 0.025, cacheWrite5mPer1M: 0.25, cacheWrite1hPer1M: 0.25 },
+  { id: "openai-gpt-5-pro", family: "codex", exact: ["gpt-5-pro", "gpt-5.4-pro"], fallback: ["gpt-6"], inputPer1M: 2.5, outputPer1M: 15, cacheReadPer1M: 0.25, cacheWrite5mPer1M: 2.5, cacheWrite1hPer1M: 2.5 },
+  { id: "openai-gpt-5-codex", family: "codex", exact: ["gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.1-codex", "gpt-5-codex", "gpt-5"], fallback: ["codex"], inputPer1M: 1.25, outputPer1M: 10, cacheReadPer1M: 0.125, cacheWrite5mPer1M: 1.25, cacheWrite1hPer1M: 1.25 },
+  { id: "openai-gpt-4.1-mini", family: "codex", exact: ["gpt-4.1-mini"], inputPer1M: 0.4, outputPer1M: 1.6, cacheReadPer1M: 0.1, cacheWrite5mPer1M: 0.4, cacheWrite1hPer1M: 0.4 },
+  { id: "openai-gpt-4.1", family: "codex", exact: ["gpt-4.1"], inputPer1M: 2, outputPer1M: 8, cacheReadPer1M: 0.5, cacheWrite5mPer1M: 2, cacheWrite1hPer1M: 2 },
+  { id: "openai-o4-o3-mini", family: "codex", exact: ["o4-mini", "o3-mini"], inputPer1M: 1.1, outputPer1M: 4.4, cacheReadPer1M: 0.275, cacheWrite5mPer1M: 1.1, cacheWrite1hPer1M: 1.1 },
+  { id: "openai-o3", family: "codex", exact: ["o3"], inputPer1M: 2, outputPer1M: 8, cacheReadPer1M: 0.5, cacheWrite5mPer1M: 2, cacheWrite1hPer1M: 2 },
+  { id: "gemini-flash", family: "agy", exact: ["gemini-2.5-flash", "gemini-3-flash"], fallback: ["gemini-flash"], inputPer1M: 0.3, outputPer1M: 2.5, cacheReadPer1M: 0.075, cacheWrite5mPer1M: 0.3, cacheWrite1hPer1M: 0.3 },
+  { id: "gemini-pro", family: "agy", exact: ["gemini-3-pro", "gemini-2.5-pro"], fallback: ["gemini"], inputPer1M: 1.25, outputPer1M: 10, cacheReadPer1M: 0.3125, cacheWrite5mPer1M: 1.25, cacheWrite1hPer1M: 1.25 },
+  { id: "grok-code-fast", family: "grok", exact: ["grok-code-fast-1", "grok-code-fast"], inputPer1M: 0.2, outputPer1M: 1.5, cacheReadPer1M: 0.02, cacheWrite5mPer1M: 0.2, cacheWrite1hPer1M: 0.2 },
+  { id: "grok-3-mini", family: "grok", exact: ["grok-3-mini"], inputPer1M: 0.3, outputPer1M: 0.5, cacheReadPer1M: 0.075, cacheWrite5mPer1M: 0.3, cacheWrite1hPer1M: 0.3 },
+  { id: "grok-flagship", family: "grok", exact: ["grok-4", "grok-3"], fallback: ["grok"], inputPer1M: 3, outputPer1M: 15, cacheReadPer1M: 0.75, cacheWrite5mPer1M: 3, cacheWrite1hPer1M: 3 },
+];
+
+const FAMILY_DEFAULT_RATES = {
+  claude: { inputPer1M: 3, outputPer1M: 15, cacheReadPer1M: 0.3, cacheWrite5mPer1M: 3.75, cacheWrite1hPer1M: 6 },
+  codex: { inputPer1M: 1.25, outputPer1M: 10, cacheReadPer1M: 0.125, cacheWrite5mPer1M: 1.25, cacheWrite1hPer1M: 1.25 },
+  agy: { inputPer1M: 1.25, outputPer1M: 10, cacheReadPer1M: 0.3125, cacheWrite5mPer1M: 1.25, cacheWrite1hPer1M: 1.25 },
+  grok: { inputPer1M: 3, outputPer1M: 15, cacheReadPer1M: 0.75, cacheWrite5mPer1M: 3, cacheWrite1hPer1M: 3 },
+};
+
+function tokInt(v) {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
+}
+
+export function resolveModelPricing(model, family) {
+  const norm = String(model ?? "").trim().toLowerCase();
+  if (norm) {
+    for (const r of MODEL_PRICING_RULES) {
+      if (r.exact.some((p) => norm === p || norm.startsWith(p))) return { ruleId: r.id, family: r.family, exact: true, rate: r };
+    }
+    if (norm.includes("gemini") && norm.includes("flash")) {
+      const f = MODEL_PRICING_RULES.find((r) => r.id === "gemini-flash");
+      return { ruleId: f.id, family: f.family, exact: false, rate: f };
+    }
+    for (const r of MODEL_PRICING_RULES) {
+      if (r.fallback && r.fallback.some((p) => norm.startsWith(p) || norm.includes(p))) return { ruleId: r.id, family: r.family, exact: false, rate: r };
+    }
+  }
+  return { ruleId: `family:${family}`, family, exact: false, rate: FAMILY_DEFAULT_RATES[family] ?? FAMILY_DEFAULT_RATES.codex };
+}
+
+export function estimateTokenCostUsd(model, family, usage = {}) {
+  const inputTokens = tokInt(usage.inputTokens);
+  const outputTokens = tokInt(usage.outputTokens);
+  const cacheReadTokens = tokInt(usage.cacheReadTokens);
+  const hasTiers = usage.cacheWrite5mTokens !== undefined || usage.cacheWrite1hTokens !== undefined;
+  const cw5m = hasTiers ? tokInt(usage.cacheWrite5mTokens) : tokInt(usage.cacheWriteTokens);
+  const cw1h = hasTiers ? tokInt(usage.cacheWrite1hTokens) : 0;
+  const cacheWriteTokens = Math.max(tokInt(usage.cacheWriteTokens), cw5m + cw1h);
+  const effCw5m = hasTiers ? cw5m + Math.max(0, cacheWriteTokens - cw5m - cw1h) : cacheWriteTokens;
+  const totalTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
+
+  const matched = resolveModelPricing(model, family);
+  const r = matched.rate;
+  const billableRaw =
+    (inputTokens * r.inputPer1M +
+      outputTokens * r.outputPer1M +
+      cacheReadTokens * r.cacheReadPer1M +
+      effCw5m * r.cacheWrite5mPer1M +
+      cw1h * r.cacheWrite1hPer1M) /
+    1_000_000;
+  const uncachedRaw = ((inputTokens + cacheReadTokens + cacheWriteTokens) * r.inputPer1M + outputTokens * r.outputPer1M) / 1_000_000;
+
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheWrite5mTokens: effCw5m,
+    cacheWrite1hTokens: cw1h,
+    totalTokens,
+    billableCostUsd: roundUsd(billableRaw),
+    uncachedCostUsd: roundUsd(uncachedRaw),
+    cacheSavingsUsd: roundUsd(Math.max(0, uncachedRaw - billableRaw)),
+    priceMatchedExact: matched.exact,
+  };
+}
+
+function emptyTurnTokenAcc() {
+  return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0, reasoningTokens: 0 };
+}
+
+function extractClaudeStep(entry, msg, fallbackIdx) {
+  const u = msg?.usage && typeof msg.usage === "object" ? msg.usage : null;
+  if (!u) return null;
+  const msgId = typeof msg.id === "string" && msg.id.trim() ? msg.id.trim() : null;
+  const reqId = typeof entry.requestId === "string" && entry.requestId.trim() ? entry.requestId.trim() : null;
+  const key = msgId ?? reqId ?? `idx-${fallbackIdx}`;
+  const cwObj = u.cache_creation && typeof u.cache_creation === "object" ? u.cache_creation : null;
+  const cwTot = tokInt(u.cache_creation_input_tokens);
+  let cw5m = cwObj ? tokInt(cwObj.ephemeral_5m_input_tokens) : 0;
+  const cw1h = cwObj ? tokInt(cwObj.ephemeral_1h_input_tokens) : 0;
+  if (cw5m + cw1h === 0) cw5m = cwTot;
+  else if (cwTot > cw5m + cw1h) cw5m += cwTot - cw5m - cw1h;
+  return {
+    key,
+    usage: {
+      inputTokens: tokInt(u.input_tokens),
+      outputTokens: tokInt(u.output_tokens),
+      cacheReadTokens: tokInt(u.cache_read_input_tokens),
+      cacheWrite5mTokens: cw5m,
+      cacheWrite1hTokens: cw1h,
+      reasoningTokens: tokInt(u.output_tokens_details?.thinking_tokens),
+    },
+  };
+}
+
+function extractCodexDelta(info, prevTotal) {
+  const tu = info.total_token_usage && typeof info.total_token_usage === "object" ? info.total_token_usage : null;
+  const incReason = info.last_usage_includes_reasoning !== false;
+  if (tu) {
+    const cur = {
+      input: tokInt(tu.input_tokens),
+      cached: tokInt(tu.cached_input_tokens),
+      cacheWrite: tokInt(tu.cache_write_input_tokens),
+      output: tokInt(tu.output_tokens),
+      reasoning: tokInt(tu.reasoning_output_tokens),
+    };
+    const reset = !prevTotal || cur.input < prevTotal.input || cur.output < prevTotal.output || cur.cached < prevTotal.cached;
+    const rawIn = reset ? cur.input : Math.max(0, cur.input - prevTotal.input);
+    const cached = reset ? cur.cached : Math.max(0, cur.cached - prevTotal.cached);
+    const cacheWrite = reset ? cur.cacheWrite : Math.max(0, cur.cacheWrite - prevTotal.cacheWrite);
+    const outBase = reset ? cur.output : Math.max(0, cur.output - prevTotal.output);
+    const reason = reset ? cur.reasoning : Math.max(0, cur.reasoning - prevTotal.reasoning);
+    return {
+      nextTotal: cur,
+      delta: {
+        inputTokens: Math.max(0, rawIn - cached),
+        outputTokens: incReason ? outBase : outBase + reason,
+        cacheReadTokens: cached,
+        cacheWrite5mTokens: cacheWrite,
+        cacheWrite1hTokens: 0,
+        reasoningTokens: reason,
+      },
+    };
+  }
+  const lu = info.last_token_usage && typeof info.last_token_usage === "object" ? info.last_token_usage : null;
+  if (!lu) return { nextTotal: prevTotal, delta: null };
+  const rawIn = tokInt(lu.input_tokens);
+  const cached = tokInt(lu.cached_input_tokens);
+  const outBase = tokInt(lu.output_tokens);
+  const reason = tokInt(lu.reasoning_output_tokens);
+  return {
+    nextTotal: prevTotal,
+    delta: {
+      inputTokens: Math.max(0, rawIn - cached),
+      outputTokens: incReason ? outBase : outBase + reason,
+      cacheReadTokens: cached,
+      cacheWrite5mTokens: tokInt(lu.cache_write_input_tokens),
+      cacheWrite1hTokens: 0,
+      reasoningTokens: reason,
+    },
+  };
+}
+
+function finalizeTurnTokenFields(acc, model, family) {
+  const priced = estimateTokenCostUsd(model, family, acc);
+  if (priced.totalTokens <= 0) return null;
+  return {
+    inputTokens: priced.inputTokens,
+    outputTokens: priced.outputTokens,
+    cacheReadTokens: priced.cacheReadTokens,
+    cacheWriteTokens: priced.cacheWriteTokens,
+    cacheWrite5mTokens: priced.cacheWrite5mTokens,
+    cacheWrite1hTokens: priced.cacheWrite1hTokens,
+    reasoningTokens: acc.reasoningTokens ?? 0,
+    totalTokens: priced.totalTokens,
+    estimatedCostUsd: priced.billableCostUsd,
+    cacheSavingsUsd: priced.cacheSavingsUsd,
+  };
 }
 
 export function normalizeOpenCodexUrl(raw) {
@@ -515,6 +749,7 @@ export function summarizeOpenCodexEntries(entries, options = {}) {
   let ttftCount = 0;
   let durSum = 0;
   let durCount = 0;
+  let costSum = 0;
   const modelsMap = new Map();
 
   for (const e of entries) {
@@ -530,6 +765,7 @@ export function summarizeOpenCodexEntries(entries, options = {}) {
     outputTokens += e.outputTokens;
     cachedInputTokens += e.cachedInputTokens;
     reasoningOutputTokens += e.reasoningOutputTokens;
+    costSum += e.estimatedCostUsd ?? 0;
     if (e.firstOutputMs !== null) {
       ttftSum += e.firstOutputMs;
       ttftCount += 1;
@@ -550,6 +786,7 @@ export function summarizeOpenCodexEntries(entries, options = {}) {
         inputTokens: 0,
         outputTokens: 0,
         cachedInputTokens: 0,
+        costUsd: 0,
         ttftSum: 0,
         ttftCount: 0,
         durSum: 0,
@@ -563,6 +800,7 @@ export function summarizeOpenCodexEntries(entries, options = {}) {
     m.inputTokens += e.inputTokens;
     m.outputTokens += e.outputTokens;
     m.cachedInputTokens += e.cachedInputTokens;
+    m.costUsd += e.estimatedCostUsd ?? 0;
     if (e.firstOutputMs !== null) {
       m.ttftSum += e.firstOutputMs;
       m.ttftCount += 1;
@@ -587,7 +825,7 @@ export function summarizeOpenCodexEntries(entries, options = {}) {
       avgTtftMs: m.ttftCount > 0 ? Math.round(m.ttftSum / m.ttftCount) : null,
       avgDurationMs: m.durCount > 0 ? Math.round(m.durSum / m.durCount) : null,
       throughputTps: null,
-      estimatedCostUsd: null,
+      estimatedCostUsd: m.costUsd > 0 ? roundUsd(m.costUsd) : null,
     }))
     .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
 
@@ -604,7 +842,7 @@ export function summarizeOpenCodexEntries(entries, options = {}) {
     cacheHitRatePct: inputTokens > 0 ? Math.min(100, Math.round((cachedInputTokens / inputTokens) * 1000) / 10) : null,
     avgTtftMs: ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null,
     avgDurationMs: durCount > 0 ? Math.round(durSum / durCount) : null,
-    estimatedCostUsd: null,
+    estimatedCostUsd: costSum > 0 ? roundUsd(costSum) : null,
     models,
     updatedAt: new Date(nowMs).toISOString(),
   };
@@ -644,6 +882,28 @@ export function parseOpenCodexUsageJsonl(raw, options = {}) {
     const clampedDur = Math.min(Math.round(dur), MAX_TURN_MS);
     const endedAtMs = startedAtMs + clampedDur;
 
+    const u = obj.usage && typeof obj.usage === "object" ? obj.usage : {};
+    const inTok = ocxNum(u.inputTokens);
+    const outTok = ocxNum(u.outputTokens);
+    const cachedTok = Math.max(ocxNum(u.cachedInputTokens), ocxNum(u.cacheReadInputTokens));
+    const cacheWriteTok = Math.max(ocxNum(u.cacheWriteInputTokens), ocxNum(u.cacheCreationInputTokens));
+    const reasonTok = ocxNum(u.reasoningOutputTokens);
+    const totTok = Math.max(ocxNum(obj.totalTokens), ocxNum(u.totalTokens), inTok + outTok);
+    const inputIsUncached =
+      cachedTok === 0 ||
+      (ocxNum(obj.totalTokens) > 0 && ocxNum(obj.totalTokens) >= inTok + cachedTok + outTok - 2) ||
+      (family === "claude" && inTok < cachedTok);
+    const uncachedIn = inputIsUncached ? inTok : Math.max(0, inTok - cachedTok);
+    const cost = estimateTokenCostUsd(modelStr, family, {
+      inputTokens: uncachedIn,
+      outputTokens: outTok,
+      cacheReadTokens: cachedTok,
+      cacheWriteTokens: cacheWriteTok,
+    });
+    const firstOut = typeof obj.firstOutputMs === "number" && obj.firstOutputMs > 0 && obj.firstOutputMs <= clampedDur + 5_000
+      ? obj.firstOutputMs
+      : null;
+
     if (clampedDur >= MIN_TURN_MS) {
       turns.push({
         id: `ocx-${stableId(reqId)}`,
@@ -662,18 +922,20 @@ export function parseOpenCodexUsageJsonl(raw, options = {}) {
         durationMs: clampedDur,
         outcome,
         background: false,
+        ...(cost.totalTokens > 0
+          ? {
+              inputTokens: uncachedIn,
+              outputTokens: outTok,
+              cacheReadTokens: cachedTok,
+              cacheWriteTokens: cacheWriteTok,
+              reasoningTokens: reasonTok,
+              totalTokens: cost.totalTokens,
+              estimatedCostUsd: cost.billableCostUsd,
+              cacheSavingsUsd: cost.cacheSavingsUsd,
+            }
+          : {}),
       });
     }
-
-    const u = obj.usage && typeof obj.usage === "object" ? obj.usage : {};
-    const inTok = ocxNum(u.inputTokens);
-    const outTok = ocxNum(u.outputTokens);
-    const cachedTok = Math.max(ocxNum(u.cachedInputTokens), ocxNum(u.cacheReadInputTokens));
-    const reasonTok = ocxNum(u.reasoningOutputTokens);
-    const totTok = Math.max(ocxNum(obj.totalTokens), ocxNum(u.totalTokens), inTok + outTok);
-    const firstOut = typeof obj.firstOutputMs === "number" && obj.firstOutputMs > 0 && obj.firstOutputMs <= clampedDur + 5_000
-      ? obj.firstOutputMs
-      : null;
 
     entries.push({
       id: reqId,
@@ -689,6 +951,7 @@ export function parseOpenCodexUsageJsonl(raw, options = {}) {
       outputTokens: outTok,
       cachedInputTokens: cachedTok,
       reasoningOutputTokens: reasonTok,
+      estimatedCostUsd: cost.billableCostUsd,
     });
   }
 
@@ -944,6 +1207,13 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
   let totalActiveMs = 0;
   let totalWastedMs = 0;
   let totalFailed = 0;
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let totalCacheReadTokens = 0;
+  let totalCacheWriteTokens = 0;
+  let totalTokensSum = 0;
+  let totalEstimatedCostUsd = 0;
+  let totalCacheSavingsUsd = 0;
 
   const projectsMap = new Map();
   const globalDays = new Map();
@@ -951,7 +1221,34 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
   const globalModels = new Map();
 
   for (const rec of matched) {
+    const recIn = rec.inputTokens ?? 0;
+    const recOut = rec.outputTokens ?? 0;
+    const recCacheRead = rec.cacheReadTokens ?? 0;
+    const recCacheWrite = rec.cacheWriteTokens ?? ((rec.cacheWrite5mTokens ?? 0) + (rec.cacheWrite1hTokens ?? 0));
+    const recTot = rec.totalTokens ?? (recIn + recOut + recCacheRead + recCacheWrite);
+    let recCost = rec.estimatedCostUsd ?? 0;
+    let recSavings = rec.cacheSavingsUsd ?? 0;
+    if (recTot > 0 && rec.estimatedCostUsd === undefined) {
+      const priced = estimateTokenCostUsd(rec.model, rec.family, {
+        inputTokens: recIn,
+        outputTokens: recOut,
+        cacheReadTokens: recCacheRead,
+        cacheWriteTokens: recCacheWrite,
+        cacheWrite5mTokens: rec.cacheWrite5mTokens,
+        cacheWrite1hTokens: rec.cacheWrite1hTokens,
+      });
+      recCost = priced.billableCostUsd;
+      recSavings = priced.cacheSavingsUsd;
+    }
+
     totalActiveMs += rec.durationMs;
+    totalInputTokens += recIn;
+    totalOutputTokens += recOut;
+    totalCacheReadTokens += recCacheRead;
+    totalCacheWriteTokens += recCacheWrite;
+    totalTokensSum += recTot;
+    totalEstimatedCostUsd += recCost;
+    totalCacheSavingsUsd += recSavings;
     if (rec.outcome === "failed") {
       totalFailed += 1;
       totalWastedMs += rec.durationMs;
@@ -972,6 +1269,13 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
         turnCount: 0,
         failedTurnCount: 0,
         lastActiveMs: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        cacheSavingsUsd: 0,
         accounts: new Map(),
         models: new Map(),
         days: new Map(),
@@ -979,6 +1283,13 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
       projectsMap.set(rec.projectId, proj);
     }
     proj.activeTurnMs += rec.durationMs;
+    proj.inputTokens += recIn;
+    proj.outputTokens += recOut;
+    proj.cacheReadTokens += recCacheRead;
+    proj.cacheWriteTokens += recCacheWrite;
+    proj.totalTokens += recTot;
+    proj.estimatedCostUsd += recCost;
+    proj.cacheSavingsUsd += recSavings;
     if (rec.outcome === "failed") {
       proj.failedTurnCount += 1;
       proj.wastedTurnMs += rec.durationMs;
@@ -997,24 +1308,50 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
         activeTurnMs: 0,
         intervals: [],
         turnCount: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
       };
       proj.accounts.set(accKey, acc);
     }
     acc.activeTurnMs += rec.durationMs;
     acc.intervals.push([rec.startedAtMs, rec.endedAtMs]);
     acc.turnCount += 1;
+    acc.totalTokens += recTot;
+    acc.estimatedCostUsd += recCost;
 
     const modelName = rec.model?.trim() || "default";
     const modelKey = `${rec.family}:${modelName}`;
     for (const targetMap of [proj.models, globalModels]) {
       let m = targetMap.get(modelKey);
       if (!m) {
-        m = { model: modelName, family: rec.family, activeTurnMs: 0, intervals: [], turnCount: 0, failedTurnCount: 0, wastedTurnMs: 0 };
+        m = {
+          model: modelName,
+          family: rec.family,
+          activeTurnMs: 0,
+          intervals: [],
+          turnCount: 0,
+          failedTurnCount: 0,
+          wastedTurnMs: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          totalTokens: 0,
+          estimatedCostUsd: 0,
+          cacheSavingsUsd: 0,
+        };
         targetMap.set(modelKey, m);
       }
       m.activeTurnMs += rec.durationMs;
       m.intervals.push([rec.startedAtMs, rec.endedAtMs]);
       m.turnCount += 1;
+      m.inputTokens += recIn;
+      m.outputTokens += recOut;
+      m.cacheReadTokens += recCacheRead;
+      m.cacheWriteTokens += recCacheWrite;
+      m.totalTokens += recTot;
+      m.estimatedCostUsd += recCost;
+      m.cacheSavingsUsd += recSavings;
       if (rec.outcome === "failed") {
         m.failedTurnCount += 1;
         m.wastedTurnMs += rec.durationMs;
@@ -1023,34 +1360,42 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
 
     let fam = familiesMap.get(rec.family);
     if (!fam) {
-      fam = { activeTurnMs: 0, intervals: [], turnCount: 0 };
+      fam = { activeTurnMs: 0, intervals: [], turnCount: 0, totalTokens: 0, estimatedCostUsd: 0 };
       familiesMap.set(rec.family, fam);
     }
     fam.activeTurnMs += rec.durationMs;
     fam.intervals.push([rec.startedAtMs, rec.endedAtMs]);
     fam.turnCount += 1;
+    fam.totalTokens += recTot;
+    fam.estimatedCostUsd += recCost;
 
     const slices = splitIntervalByLocalDay(rec.startedAtMs, rec.endedAtMs, timeZone);
+    const totalSpan = Math.max(1, rec.endedAtMs - rec.startedAtMs);
     for (const slice of slices) {
       const sliceDuration = slice.endMs - slice.startMs;
+      const weight = sliceDuration / totalSpan;
 
       let pDay = proj.days.get(slice.date);
       if (!pDay) {
-        pDay = { activeTurnMs: 0, intervals: [], turnIds: new Set() };
+        pDay = { activeTurnMs: 0, intervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
         proj.days.set(slice.date, pDay);
       }
       pDay.activeTurnMs += sliceDuration;
       pDay.intervals.push([slice.startMs, slice.endMs]);
       pDay.turnIds.add(rec.id);
+      pDay.totalTokens += Math.round(recTot * weight);
+      pDay.estimatedCostUsd += recCost * weight;
 
       let gDay = globalDays.get(slice.date);
       if (!gDay) {
-        gDay = { activeTurnMs: 0, intervals: [], turnIds: new Set() };
+        gDay = { activeTurnMs: 0, intervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
         globalDays.set(slice.date, gDay);
       }
       gDay.activeTurnMs += sliceDuration;
       gDay.intervals.push([slice.startMs, slice.endMs]);
       gDay.turnIds.add(rec.id);
+      gDay.totalTokens += Math.round(recTot * weight);
+      gDay.estimatedCostUsd += recCost * weight;
     }
   }
 
@@ -1066,6 +1411,13 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
         wastedTurnMs: m.wastedTurnMs,
         avgTurnMs: m.turnCount > 0 ? Math.round(m.activeTurnMs / m.turnCount) : 0,
         successRatePct: m.turnCount > 0 ? Math.round(((m.turnCount - m.failedTurnCount) / m.turnCount) * 1000) / 10 : 100,
+        inputTokens: m.inputTokens,
+        outputTokens: m.outputTokens,
+        cacheReadTokens: m.cacheReadTokens,
+        cacheWriteTokens: m.cacheWriteTokens,
+        totalTokens: m.totalTokens,
+        estimatedCostUsd: roundUsd(m.estimatedCostUsd),
+        cacheSavingsUsd: roundUsd(m.cacheSavingsUsd),
       }))
       .sort((a, b) => b.activeTurnMs - a.activeTurnMs);
 
@@ -1083,6 +1435,13 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
       failedTurnCount: proj.failedTurnCount,
       avgTurnMs: proj.turnCount > 0 ? Math.round(proj.activeTurnMs / proj.turnCount) : 0,
       lastActiveAt: proj.lastActiveMs > 0 ? new Date(proj.lastActiveMs).toISOString() : null,
+      inputTokens: proj.inputTokens,
+      outputTokens: proj.outputTokens,
+      cacheReadTokens: proj.cacheReadTokens,
+      cacheWriteTokens: proj.cacheWriteTokens,
+      totalTokens: proj.totalTokens,
+      estimatedCostUsd: roundUsd(proj.estimatedCostUsd),
+      cacheSavingsUsd: roundUsd(proj.cacheSavingsUsd),
       byAccount: [...proj.accounts.values()]
         .map((acc) => ({
           accountId: acc.accountId,
@@ -1091,6 +1450,8 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
           activeTurnMs: acc.activeTurnMs,
           wallClockMs: mergeIntervalsMs(acc.intervals),
           turnCount: acc.turnCount,
+          totalTokens: acc.totalTokens,
+          estimatedCostUsd: roundUsd(acc.estimatedCostUsd),
         }))
         .sort((a, b) => b.activeTurnMs - a.activeTurnMs),
       byModel: toModelSlices(proj.models),
@@ -1100,6 +1461,8 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
           activeTurnMs: d.activeTurnMs,
           wallClockMs: mergeIntervalsMs(d.intervals),
           turnCount: d.turnIds.size,
+          totalTokens: d.totalTokens,
+          estimatedCostUsd: roundUsd(d.estimatedCostUsd),
         }))
         .sort((a, b) => a.date.localeCompare(b.date)),
     }))
@@ -1111,6 +1474,8 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
       activeTurnMs: d.activeTurnMs,
       wallClockMs: mergeIntervalsMs(d.intervals),
       turnCount: d.turnIds.size,
+      totalTokens: d.totalTokens,
+      estimatedCostUsd: roundUsd(d.estimatedCostUsd),
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
 
@@ -1120,6 +1485,8 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
       activeTurnMs: f.activeTurnMs,
       wallClockMs: mergeIntervalsMs(f.intervals),
       turnCount: f.turnCount,
+      totalTokens: f.totalTokens,
+      estimatedCostUsd: roundUsd(f.estimatedCostUsd),
     }))
     .sort((a, b) => b.activeTurnMs - a.activeTurnMs);
 
@@ -1141,6 +1508,13 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
       avgTurnMs: matched.length > 0 ? Math.round(totalActiveMs / matched.length) : 0,
       projectCount: projects.length,
       inFlightCount: options.inFlightCount ?? 0,
+      inputTokens: totalInputTokens,
+      outputTokens: totalOutputTokens,
+      cacheReadTokens: totalCacheReadTokens,
+      cacheWriteTokens: totalCacheWriteTokens,
+      totalTokens: totalTokensSum,
+      estimatedCostUsd: roundUsd(totalEstimatedCostUsd),
+      cacheSavingsUsd: roundUsd(totalCacheSavingsUsd),
     },
     groups: [],
     projects,
@@ -1201,18 +1575,26 @@ export function formatStandupDigest(report, opts = {}) {
     `- **Reliability**: ${successRate}% success${effective.totals.failedTurnCount > 0 ? ` (${effective.totals.failedTurnCount} failed · ${formatDurationMs(effective.totals.wastedTurnMs)} wasted)` : ""}`,
   ];
 
+  if (effective.totals.totalTokens > 0) {
+    lines.push(
+      `- **Tokens & Est. API Cost**: ${formatTokensCompact(effective.totals.totalTokens)} (~${formatUsd(effective.totals.estimatedCostUsd)} API-equiv${effective.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(effective.totals.cacheSavingsUsd)} saved by cache` : ""})`,
+    );
+  }
+
   if (effective.projects.length > 0) {
     lines.push("", "**By Project**");
     for (const p of effective.projects.slice(0, 8)) {
-      lines.push(`- **${p.projectName}**: ${formatDurationMs(p.wallClockMs)} wall / ${formatDurationMs(p.activeTurnMs)} AI (${p.turnCount} turns)`);
+      const costTag = p.totalTokens > 0 ? ` · ${formatTokensCompact(p.totalTokens)} (~${formatUsd(p.estimatedCostUsd)})` : "";
+      lines.push(`- **${p.projectName}**: ${formatDurationMs(p.wallClockMs)} wall / ${formatDurationMs(p.activeTurnMs)} AI (${p.turnCount} turns)${costTag}`);
     }
   }
 
   if (effective.byModel.length > 0) {
     lines.push("", "**By Model**");
     for (const m of effective.byModel.slice(0, 6)) {
+      const costTag = m.totalTokens > 0 ? ` · ${formatTokensCompact(m.totalTokens)} · ~${formatUsd(m.estimatedCostUsd)}` : "";
       lines.push(
-        `- ${FAMILY_LABEL[m.family] ?? m.family} · \`${m.model}\`: ${formatDurationMs(m.activeTurnMs)} (${m.turnCount} turns · avg ${formatDurationMs(m.avgTurnMs)} · ${m.successRatePct}% ok)`,
+        `- ${FAMILY_LABEL[m.family] ?? m.family} · \`${m.model}\`: ${formatDurationMs(m.activeTurnMs)} (${m.turnCount} turns · avg ${formatDurationMs(m.avgTurnMs)} · ${m.successRatePct}% ok)${costTag}`,
       );
     }
   }
@@ -1232,6 +1614,11 @@ export function formatTimeMarkdown(report, opts = {}) {
     `- **Total Wall-Clock Time (dedup)**: ${formatDurationMs(effective.totals.wallClockMs)} (${formatHms(effective.totals.wallClockMs)})`,
     `- **Total Active AI Turn Time**: ${formatDurationMs(effective.totals.activeTurnMs)} (${effective.totals.turnCount} turns, avg ${formatDurationMs(effective.totals.avgTurnMs)}/turn)`,
     `- **Failed Turns / Wasted Time**: ${effective.totals.failedTurnCount} (${failPct}%, ${formatDurationMs(effective.totals.wastedTurnMs)})`,
+    ...(effective.totals.totalTokens > 0
+      ? [
+          `- **Tokens & Est. API Cost**: ${formatTokensCompact(effective.totals.totalTokens)} (~${formatUsd(effective.totals.estimatedCostUsd)}${effective.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(effective.totals.cacheSavingsUsd)} saved by cache` : ""})`,
+        ]
+      : []),
     "",
     "## By Project",
     "",
@@ -1240,13 +1627,13 @@ export function formatTimeMarkdown(report, opts = {}) {
   if (effective.projects.length === 0) {
     lines.push("_No recorded turns in this period._", "");
   } else {
-    lines.push("| Project | Wall-Clock | Active AI | Turns | Fail % | Providers |");
-    lines.push("|---|---:|---:|---:|---:|---|");
+    lines.push("| Project | Wall-Clock | Active AI | Turns | Fail % | Tokens | Est. Cost | Providers |");
+    lines.push("|---|---:|---:|---:|---:|---:|---:|---|");
     for (const p of effective.projects) {
       const pFail = p.turnCount > 0 ? `${Math.round((p.failedTurnCount / p.turnCount) * 100)}%` : "0%";
       const accSummary = p.byAccount.map((a) => `${FAMILY_LABEL[a.family] ?? a.family}:${a.accountLabel}`).join(", ");
       lines.push(
-        `| ${mdCell(p.projectName)} | ${formatDurationMs(p.wallClockMs)} | ${formatDurationMs(p.activeTurnMs)} | ${p.turnCount} | ${pFail} | ${mdCell(accSummary)} |`,
+        `| ${mdCell(p.projectName)} | ${formatDurationMs(p.wallClockMs)} | ${formatDurationMs(p.activeTurnMs)} | ${p.turnCount} | ${pFail} | ${p.totalTokens > 0 ? formatTokensCompact(p.totalTokens) : "-"} | ${p.totalTokens > 0 ? formatUsd(p.estimatedCostUsd) : "-"} | ${mdCell(accSummary)} |`,
       );
     }
     lines.push("");
@@ -1254,11 +1641,11 @@ export function formatTimeMarkdown(report, opts = {}) {
 
   if (effective.byModel.length > 0) {
     lines.push("## By Model (Efficiency)", "");
-    lines.push("| Provider | Model | Active AI | Turns | Avg Turn | Success % |");
-    lines.push("|---|---|---:|---:|---:|---:|");
+    lines.push("| Provider | Model | Active AI | Turns | Avg Turn | Success % | Tokens | Est. Cost |");
+    lines.push("|---|---|---:|---:|---:|---:|---:|---:|");
     for (const m of effective.byModel) {
       lines.push(
-        `| ${FAMILY_LABEL[m.family] ?? m.family} | ${mdCell(m.model)} | ${formatDurationMs(m.activeTurnMs)} | ${m.turnCount} | ${formatDurationMs(m.avgTurnMs)} | ${m.successRatePct}% |`,
+        `| ${FAMILY_LABEL[m.family] ?? m.family} | ${mdCell(m.model)} | ${formatDurationMs(m.activeTurnMs)} | ${m.turnCount} | ${formatDurationMs(m.avgTurnMs)} | ${m.successRatePct}% | ${m.totalTokens > 0 ? formatTokensCompact(m.totalTokens) : "-"} | ${m.totalTokens > 0 ? formatUsd(m.estimatedCostUsd) : "-"} |`,
       );
     }
     lines.push("");
@@ -1297,6 +1684,12 @@ export function formatTimeCsv(report, records = [], granularity = "summary", opt
         "duration_sec",
         "duration_hms",
         "outcome",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "total_tokens",
+        "estimated_cost_usd",
       ]),
     );
     for (const r of effectiveRecords) {
@@ -1313,6 +1706,12 @@ export function formatTimeCsv(report, records = [], granularity = "summary", opt
           Math.round(r.durationMs / 1_000),
           formatHms(r.durationMs),
           r.outcome,
+          r.inputTokens ?? 0,
+          r.outputTokens ?? 0,
+          r.cacheReadTokens ?? 0,
+          r.cacheWriteTokens ?? 0,
+          r.totalTokens ?? 0,
+          r.estimatedCostUsd ?? 0,
         ]),
       );
     }
@@ -1332,6 +1731,8 @@ export function formatTimeCsv(report, records = [], granularity = "summary", opt
       "active_turn_hms",
       "wall_clock_sec",
       "wall_clock_hms",
+      "total_tokens",
+      "estimated_cost_usd",
     ]),
   );
   let rows = 0;
@@ -1350,6 +1751,8 @@ export function formatTimeCsv(report, records = [], granularity = "summary", opt
           formatHms(account.activeTurnMs),
           Math.round(account.wallClockMs / 1_000),
           formatHms(account.wallClockMs),
+          account.totalTokens,
+          account.estimatedCostUsd,
         ]),
       );
       rows += 1;
@@ -1413,6 +1816,44 @@ export function generateSampleRecords(nowMs = Date.now(), timeZone = Intl.DateTi
   const records = [];
   let seq = 0;
 
+  const makeSampleTurn = (id, project, m, agentSuffix, start, dur, outcome) => {
+    const inTok = Math.round(450 + rand() * 900);
+    const outTok = Math.round(350 + rand() * 850);
+    const cacheRead = Math.round(8_000 + rand() * 24_000);
+    const cacheWrite = rand() < 0.35 ? Math.round(1_500 + rand() * 4_500) : 0;
+    const priced = estimateTokenCostUsd(m.model, m.family, {
+      inputTokens: inTok,
+      outputTokens: outTok,
+      cacheReadTokens: cacheRead,
+      cacheWriteTokens: cacheWrite,
+    });
+    return {
+      id,
+      projectId: project.id,
+      projectName: project.name,
+      projectRoot: project.root,
+      workspaceId: null,
+      agentId: `agent-${project.id}-${agentSuffix}`,
+      provider: m.provider,
+      family: m.family,
+      model: m.model,
+      accountId: m.account[0],
+      accountLabel: m.account[1],
+      startedAtMs: start,
+      endedAtMs: start + dur,
+      durationMs: dur,
+      outcome,
+      background: false,
+      inputTokens: priced.inputTokens,
+      outputTokens: priced.outputTokens,
+      cacheReadTokens: priced.cacheReadTokens,
+      cacheWriteTokens: priced.cacheWriteTokens,
+      totalTokens: priced.totalTokens,
+      estimatedCostUsd: priced.billableCostUsd,
+      cacheSavingsUsd: priced.cacheSavingsUsd,
+    };
+  };
+
   for (let d = 29; d >= 0; d -= 1) {
     const dayKey = localDateKey(nowMs - d * DAY_MS, timeZone);
     const dayStart = approxLocalMidnightMs(dayKey, nowMs, timeZone);
@@ -1433,47 +1874,13 @@ export function generateSampleRecords(nowMs = Date.now(), timeZone = Intl.DateTi
         if (dur < 20_000) break;
         const start = cursor;
         const end = start + dur;
-        records.push({
-          id: `sample-${++seq}`,
-          projectId: project.id,
-          projectName: project.name,
-          projectRoot: project.root,
-          workspaceId: null,
-          agentId: `agent-${project.id}-0`,
-          provider: m.provider,
-          family: m.family,
-          model: m.model,
-          accountId: m.account[0],
-          accountLabel: m.account[1],
-          startedAtMs: start,
-          endedAtMs: end,
-          durationMs: dur,
-          outcome: rand() < m.fail ? "failed" : "completed",
-          background: false,
-        });
+        records.push(makeSampleTurn(`sample-${++seq}`, project, m, "0", start, dur, rand() < m.fail ? "failed" : "completed"));
         if (rand() < 0.22) {
           const m2 = weighted(models);
           const d2 = Math.round(m2.avgMin * (0.5 + rand() * 0.6) * MIN);
           const s2 = start + Math.round(dur * 0.3);
           if (s2 + d2 < todayEnd) {
-            records.push({
-              id: `sample-${++seq}`,
-              projectId: project.id,
-              projectName: project.name,
-              projectRoot: project.root,
-              workspaceId: null,
-              agentId: `agent-${project.id}-parallel`,
-              provider: m2.provider,
-              family: m2.family,
-              model: m2.model,
-              accountId: m2.account[0],
-              accountLabel: m2.account[1],
-              startedAtMs: s2,
-              endedAtMs: s2 + d2,
-              durationMs: d2,
-              outcome: "completed",
-              background: false,
-            });
+            records.push(makeSampleTurn(`sample-${++seq}`, project, m2, "parallel", s2, d2, "completed"));
           }
         }
         cursor = end + Math.round((1.5 + rand() * 3.5) * MIN);
@@ -1493,46 +1900,22 @@ export function generateSampleRecords(nowMs = Date.now(), timeZone = Intl.DateTi
         const start = cursor;
         const end = start + dur;
         const failed = rand() < m.fail;
-        records.push({
-          id: `sample-${++seq}`,
-          projectId: project.id,
-          projectName: project.name,
-          projectRoot: project.root,
-          workspaceId: null,
-          agentId: `agent-${project.id}-${s % 2}`,
-          provider: m.provider,
-          family: m.family,
-          model: m.model,
-          accountId: m.account[0],
-          accountLabel: m.account[1],
-          startedAtMs: start,
-          endedAtMs: end,
-          durationMs: dur,
-          outcome: failed ? pick(["failed", "interrupted"]) : "completed",
-          background: false,
-        });
+        records.push(
+          makeSampleTurn(
+            `sample-${++seq}`,
+            project,
+            m,
+            String(s % 2),
+            start,
+            dur,
+            failed ? pick(["failed", "interrupted"]) : "completed",
+          ),
+        );
         if (rand() < 0.16) {
           const m2 = weighted(models);
           const d2 = Math.round(m2.avgMin * (0.5 + rand()) * MIN);
           const s2 = start + Math.round(rand() * dur * 0.6);
-          records.push({
-            id: `sample-${++seq}`,
-            projectId: project.id,
-            projectName: project.name,
-            projectRoot: project.root,
-            workspaceId: null,
-            agentId: `agent-${project.id}-par`,
-            provider: m2.provider,
-            family: m2.family,
-            model: m2.model,
-            accountId: m2.account[0],
-            accountLabel: m2.account[1],
-            startedAtMs: s2,
-            endedAtMs: s2 + d2,
-            durationMs: d2,
-            outcome: rand() < m2.fail ? "failed" : "completed",
-            background: false,
-          });
+          records.push(makeSampleTurn(`sample-${++seq}`, project, m2, "par", s2, d2, rand() < m2.fail ? "failed" : "completed"));
         }
         cursor = end + Math.round((2 + rand() * 5) * MIN);
       }

@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Family, ProjectGroup } from "../../../shared/model";
+import { estimateTokenCostUsd, roundUsd } from "../../../shared/pricing";
 import {
   TurnRecordSchema,
   type AccountTimeSlice,
@@ -182,6 +183,13 @@ export function aggregateTimeReport(
   let totalActiveMs = 0;
   let totalWastedMs = 0;
   let totalFailed = 0;
+  let totalInputTokens = 0;
+  let totalOutputTokens = 0;
+  let totalCacheReadTokens = 0;
+  let totalCacheWriteTokens = 0;
+  let totalTokensSum = 0;
+  let totalEstimatedCostUsd = 0;
+  let totalCacheSavingsUsd = 0;
 
   interface ModelAcc {
     model: string;
@@ -191,6 +199,13 @@ export function aggregateTimeReport(
     turnCount: number;
     failedTurnCount: number;
     wastedTurnMs: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+    cacheSavingsUsd: number;
   }
 
   interface ProjectAcc {
@@ -205,9 +220,16 @@ export function aggregateTimeReport(
     turnCount: number;
     failedTurnCount: number;
     lastActiveMs: number;
-    accounts: Map<string, { accountId: string | null; accountLabel: string; family: Family; activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number }>;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+    cacheSavingsUsd: number;
+    accounts: Map<string, { accountId: string | null; accountLabel: string; family: Family; activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number; totalTokens: number; estimatedCostUsd: number }>;
     models: Map<string, ModelAcc>;
-    days: Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; turnIds: Set<string> }>;
+    days: Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; turnIds: Set<string>; totalTokens: number; estimatedCostUsd: number }>;
   }
 
   interface GroupAcc {
@@ -219,16 +241,45 @@ export function aggregateTimeReport(
     intervals: Array<[number, number]>;
     turnCount: number;
     failedTurnCount: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
   }
 
   const projectsMap = new Map<string, ProjectAcc>();
   const groupsMap = new Map<string, GroupAcc>();
-  const globalDays = new Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; turnIds: Set<string> }>();
-  const familiesMap = new Map<Family, { activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number }>();
+  const globalDays = new Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; turnIds: Set<string>; totalTokens: number; estimatedCostUsd: number }>();
+  const familiesMap = new Map<Family, { activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number; totalTokens: number; estimatedCostUsd: number }>();
   const globalModels = new Map<string, ModelAcc>();
 
   for (const rec of matched) {
+    const recIn = rec.inputTokens ?? 0;
+    const recOut = rec.outputTokens ?? 0;
+    const recCacheRead = rec.cacheReadTokens ?? 0;
+    const recCacheWrite = rec.cacheWriteTokens ?? ((rec.cacheWrite5mTokens ?? 0) + (rec.cacheWrite1hTokens ?? 0));
+    const recTot = rec.totalTokens ?? (recIn + recOut + recCacheRead + recCacheWrite);
+    let recCost = rec.estimatedCostUsd ?? 0;
+    let recSavings = rec.cacheSavingsUsd ?? 0;
+    if (recTot > 0 && rec.estimatedCostUsd === undefined) {
+      const priced = estimateTokenCostUsd(rec.model, rec.family, {
+        inputTokens: recIn,
+        outputTokens: recOut,
+        cacheReadTokens: recCacheRead,
+        cacheWriteTokens: recCacheWrite,
+        cacheWrite5mTokens: rec.cacheWrite5mTokens,
+        cacheWrite1hTokens: rec.cacheWrite1hTokens,
+      });
+      recCost = priced.billableCostUsd;
+      recSavings = priced.cacheSavingsUsd;
+    }
+
     totalActiveMs += rec.durationMs;
+    totalInputTokens += recIn;
+    totalOutputTokens += recOut;
+    totalCacheReadTokens += recCacheRead;
+    totalCacheWriteTokens += recCacheWrite;
+    totalTokensSum += recTot;
+    totalEstimatedCostUsd += recCost;
+    totalCacheSavingsUsd += recSavings;
     if (rec.outcome === "failed") {
       totalFailed += 1;
       totalWastedMs += rec.durationMs;
@@ -251,6 +302,13 @@ export function aggregateTimeReport(
         turnCount: 0,
         failedTurnCount: 0,
         lastActiveMs: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        cacheSavingsUsd: 0,
         accounts: new Map(),
         models: new Map(),
         days: new Map(),
@@ -258,6 +316,13 @@ export function aggregateTimeReport(
       projectsMap.set(rec.projectId, proj);
     }
     proj.activeTurnMs += rec.durationMs;
+    proj.inputTokens += recIn;
+    proj.outputTokens += recOut;
+    proj.cacheReadTokens += recCacheRead;
+    proj.cacheWriteTokens += recCacheWrite;
+    proj.totalTokens += recTot;
+    proj.estimatedCostUsd += recCost;
+    proj.cacheSavingsUsd += recSavings;
     if (rec.outcome === "failed") {
       proj.failedTurnCount += 1;
       proj.wastedTurnMs += rec.durationMs;
@@ -276,12 +341,16 @@ export function aggregateTimeReport(
         activeTurnMs: 0,
         intervals: [],
         turnCount: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
       };
       proj.accounts.set(accKey, acc);
     }
     acc.activeTurnMs += rec.durationMs;
     acc.intervals.push([rec.startedAtMs, rec.endedAtMs]);
     acc.turnCount += 1;
+    acc.totalTokens += recTot;
+    acc.estimatedCostUsd += recCost;
 
     if (groupsConfig.length > 0) {
       const gId = matchedGroup?.id ?? "__ungrouped__";
@@ -297,11 +366,15 @@ export function aggregateTimeReport(
           intervals: [],
           turnCount: 0,
           failedTurnCount: 0,
+          totalTokens: 0,
+          estimatedCostUsd: 0,
         };
         groupsMap.set(gId, gAcc);
       }
       gAcc.projectNames.add(rec.projectName);
       gAcc.activeTurnMs += rec.durationMs;
+      gAcc.totalTokens += recTot;
+      gAcc.estimatedCostUsd += recCost;
       if (rec.outcome === "failed") {
         gAcc.failedTurnCount += 1;
         gAcc.wastedTurnMs += rec.durationMs;
@@ -315,12 +388,34 @@ export function aggregateTimeReport(
     for (const targetMap of [proj.models, globalModels]) {
       let m = targetMap.get(modelKey);
       if (!m) {
-        m = { model: modelName, family: rec.family, activeTurnMs: 0, intervals: [], turnCount: 0, failedTurnCount: 0, wastedTurnMs: 0 };
+        m = {
+          model: modelName,
+          family: rec.family,
+          activeTurnMs: 0,
+          intervals: [],
+          turnCount: 0,
+          failedTurnCount: 0,
+          wastedTurnMs: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          totalTokens: 0,
+          estimatedCostUsd: 0,
+          cacheSavingsUsd: 0,
+        };
         targetMap.set(modelKey, m);
       }
       m.activeTurnMs += rec.durationMs;
       m.intervals.push([rec.startedAtMs, rec.endedAtMs]);
       m.turnCount += 1;
+      m.inputTokens += recIn;
+      m.outputTokens += recOut;
+      m.cacheReadTokens += recCacheRead;
+      m.cacheWriteTokens += recCacheWrite;
+      m.totalTokens += recTot;
+      m.estimatedCostUsd += recCost;
+      m.cacheSavingsUsd += recSavings;
       if (rec.outcome === "failed") {
         m.failedTurnCount += 1;
         m.wastedTurnMs += rec.durationMs;
@@ -329,34 +424,42 @@ export function aggregateTimeReport(
 
     let fam = familiesMap.get(rec.family);
     if (!fam) {
-      fam = { activeTurnMs: 0, intervals: [], turnCount: 0 };
+      fam = { activeTurnMs: 0, intervals: [], turnCount: 0, totalTokens: 0, estimatedCostUsd: 0 };
       familiesMap.set(rec.family, fam);
     }
     fam.activeTurnMs += rec.durationMs;
     fam.intervals.push([rec.startedAtMs, rec.endedAtMs]);
     fam.turnCount += 1;
+    fam.totalTokens += recTot;
+    fam.estimatedCostUsd += recCost;
 
     const slices = splitIntervalByLocalDay(rec.startedAtMs, rec.endedAtMs, timeZone);
+    const totalSliceSpan = Math.max(1, rec.endedAtMs - rec.startedAtMs);
     for (const slice of slices) {
       const sliceDuration = slice.endMs - slice.startMs;
+      const weight = sliceDuration / totalSliceSpan;
 
       let pDay = proj.days.get(slice.date);
       if (!pDay) {
-        pDay = { activeTurnMs: 0, intervals: [], turnIds: new Set() };
+        pDay = { activeTurnMs: 0, intervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
         proj.days.set(slice.date, pDay);
       }
       pDay.activeTurnMs += sliceDuration;
       pDay.intervals.push([slice.startMs, slice.endMs]);
       pDay.turnIds.add(rec.id);
+      pDay.totalTokens += Math.round(recTot * weight);
+      pDay.estimatedCostUsd += recCost * weight;
 
       let gDay = globalDays.get(slice.date);
       if (!gDay) {
-        gDay = { activeTurnMs: 0, intervals: [], turnIds: new Set() };
+        gDay = { activeTurnMs: 0, intervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
         globalDays.set(slice.date, gDay);
       }
       gDay.activeTurnMs += sliceDuration;
       gDay.intervals.push([slice.startMs, slice.endMs]);
       gDay.turnIds.add(rec.id);
+      gDay.totalTokens += Math.round(recTot * weight);
+      gDay.estimatedCostUsd += recCost * weight;
     }
   }
 
@@ -372,6 +475,13 @@ export function aggregateTimeReport(
         wastedTurnMs: m.wastedTurnMs,
         avgTurnMs: m.turnCount > 0 ? Math.round(m.activeTurnMs / m.turnCount) : 0,
         successRatePct: m.turnCount > 0 ? Math.round(((m.turnCount - m.failedTurnCount) / m.turnCount) * 1000) / 10 : 100,
+        inputTokens: m.inputTokens,
+        outputTokens: m.outputTokens,
+        cacheReadTokens: m.cacheReadTokens,
+        cacheWriteTokens: m.cacheWriteTokens,
+        totalTokens: m.totalTokens,
+        estimatedCostUsd: roundUsd(m.estimatedCostUsd),
+        cacheSavingsUsd: roundUsd(m.cacheSavingsUsd),
       }))
       .sort((a, b) => b.activeTurnMs - a.activeTurnMs);
 
@@ -385,6 +495,8 @@ export function aggregateTimeReport(
           activeTurnMs: acc.activeTurnMs,
           wallClockMs: mergeIntervalsMs(acc.intervals),
           turnCount: acc.turnCount,
+          totalTokens: acc.totalTokens,
+          estimatedCostUsd: roundUsd(acc.estimatedCostUsd),
         }))
         .sort((a, b) => b.activeTurnMs - a.activeTurnMs);
 
@@ -394,6 +506,8 @@ export function aggregateTimeReport(
           activeTurnMs: d.activeTurnMs,
           wallClockMs: mergeIntervalsMs(d.intervals),
           turnCount: d.turnIds.size,
+          totalTokens: d.totalTokens,
+          estimatedCostUsd: roundUsd(d.estimatedCostUsd),
         }))
         .sort((a, b) => a.date.localeCompare(b.date));
 
@@ -410,6 +524,13 @@ export function aggregateTimeReport(
         failedTurnCount: proj.failedTurnCount,
         avgTurnMs: proj.turnCount > 0 ? Math.round(proj.activeTurnMs / proj.turnCount) : 0,
         lastActiveAt: proj.lastActiveMs > 0 ? new Date(proj.lastActiveMs).toISOString() : null,
+        inputTokens: proj.inputTokens,
+        outputTokens: proj.outputTokens,
+        cacheReadTokens: proj.cacheReadTokens,
+        cacheWriteTokens: proj.cacheWriteTokens,
+        totalTokens: proj.totalTokens,
+        estimatedCostUsd: roundUsd(proj.estimatedCostUsd),
+        cacheSavingsUsd: roundUsd(proj.cacheSavingsUsd),
         byAccount,
         byModel: toModelSlices(proj.models),
         byDay,
@@ -428,6 +549,8 @@ export function aggregateTimeReport(
       wastedTurnMs: g.wastedTurnMs,
       turnCount: g.turnCount,
       failedTurnCount: g.failedTurnCount,
+      totalTokens: g.totalTokens,
+      estimatedCostUsd: roundUsd(g.estimatedCostUsd),
     }))
     .sort((a, b) => b.wallClockMs - a.wallClockMs || b.activeTurnMs - a.activeTurnMs);
 
@@ -437,6 +560,8 @@ export function aggregateTimeReport(
       activeTurnMs: d.activeTurnMs,
       wallClockMs: mergeIntervalsMs(d.intervals),
       turnCount: d.turnIds.size,
+      totalTokens: d.totalTokens,
+      estimatedCostUsd: roundUsd(d.estimatedCostUsd),
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
 
@@ -446,6 +571,8 @@ export function aggregateTimeReport(
       activeTurnMs: f.activeTurnMs,
       wallClockMs: mergeIntervalsMs(f.intervals),
       turnCount: f.turnCount,
+      totalTokens: f.totalTokens,
+      estimatedCostUsd: roundUsd(f.estimatedCostUsd),
     }))
     .sort((a, b) => b.activeTurnMs - a.activeTurnMs);
 
@@ -467,6 +594,13 @@ export function aggregateTimeReport(
       avgTurnMs: matched.length > 0 ? Math.round(totalActiveMs / matched.length) : 0,
       projectCount: projects.length,
       inFlightCount: options.inFlightCount ?? 0,
+      inputTokens: totalInputTokens,
+      outputTokens: totalOutputTokens,
+      cacheReadTokens: totalCacheReadTokens,
+      cacheWriteTokens: totalCacheWriteTokens,
+      totalTokens: totalTokensSum,
+      estimatedCostUsd: roundUsd(totalEstimatedCostUsd),
+      cacheSavingsUsd: roundUsd(totalCacheSavingsUsd),
     },
     groups,
     projects,

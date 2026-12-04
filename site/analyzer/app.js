@@ -8,6 +8,7 @@ import {
   formatTimeJson,
   formatTimeMarkdown,
   formatTokensCompact,
+  formatUsd,
   generateSampleRecords,
   normalizeOpenCodexUrl,
   parseAnyJsonl,
@@ -87,6 +88,15 @@ const I18N = {
     kpiSourceSample: "Sample Demo",
     kpiSourceLocal: "Local Browser",
     kpiScopeSub: "{days} active day(s)",
+    costCardTitle: "Token Usage & Est. API Cost",
+    costCardBadge: "API-Equivalent Pricing",
+    kpiApiCost: "Est. API Cost",
+    kpiApiCostSub: "{in} in · {out} out",
+    kpiTotalTokens: "Total Tokens",
+    kpiTotalTokensSub: "{read} read · {write} write",
+    kpiCacheHit: "Prompt Cache Hit",
+    kpiCacheSavings: "Saved by Cache",
+    kpiCacheSavingsSub: "vs uncached input rate",
     chartTitle: "Daily Wall-Clock vs Active AI",
     chartLegendWall: "Wall-Clock (dedup)",
     chartLegendActive: "Active AI (sum)",
@@ -183,6 +193,15 @@ const I18N = {
     kpiSourceSample: "샘플 데모",
     kpiSourceLocal: "로컬 파일",
     kpiScopeSub: "활동 {days}일",
+    costCardTitle: "토큰 사용량 & API 환산 예상 비용",
+    costCardBadge: "API 종량제 기준 추정",
+    kpiApiCost: "예상 API 비용",
+    kpiApiCostSub: "입력 {in} · 출력 {out}",
+    kpiTotalTokens: "총 토큰 사용량",
+    kpiTotalTokensSub: "캐시 읽기 {read} · 쓰기 {write}",
+    kpiCacheHit: "프롬프트 캐시 적중률",
+    kpiCacheSavings: "캐시 절감 비용",
+    kpiCacheSavingsSub: "비캐시 일반 입력 대비",
     chartTitle: "일별 체류시간 vs AI 가동시간",
     chartLegendWall: "체류시간 (중복 제거)",
     chartLegendActive: "AI 합계",
@@ -279,6 +298,15 @@ const I18N = {
     kpiSourceSample: "サンプルデモ",
     kpiSourceLocal: "ローカル読込",
     kpiScopeSub: "稼働 {days}日",
+    costCardTitle: "トークン使用量・API換算コスト",
+    costCardBadge: "API従量課金換算",
+    kpiApiCost: "推定APIコスト",
+    kpiApiCostSub: "入力 {in} · 出力 {out}",
+    kpiTotalTokens: "総トークン",
+    kpiTotalTokensSub: "読込 {read} · 書込 {write}",
+    kpiCacheHit: "キャッシュヒット率",
+    kpiCacheSavings: "キャッシュ節約額",
+    kpiCacheSavingsSub: "非キャッシュ単価比較",
     chartTitle: "日別 実滞在時間 vs AI稼働時間",
     chartLegendWall: "実滞在時間 (重複除外)",
     chartLegendActive: "AI稼働合計",
@@ -375,6 +403,15 @@ const I18N = {
     kpiSourceSample: "示例数据",
     kpiSourceLocal: "本地文件",
     kpiScopeSub: "活跃 {days} 天",
+    costCardTitle: "Token 用量与按 API 计费估算",
+    costCardBadge: "API 等价费率估算",
+    kpiApiCost: "预估 API 费用",
+    kpiApiCostSub: "输入 {in} · 输出 {out}",
+    kpiTotalTokens: "总 Token 数",
+    kpiTotalTokensSub: "缓存读 {read} · 写 {write}",
+    kpiCacheHit: "缓存命中率",
+    kpiCacheSavings: "缓存节省费用",
+    kpiCacheSavingsSub: "对比无缓存输入价",
     chartTitle: "每日实际耗时 vs AI 累计耗时",
     chartLegendWall: "实际耗时（去重）",
     chartLegendActive: "AI 累计耗时",
@@ -726,9 +763,13 @@ function generateShareCardPng(displayReport) {
     displayReport.range.from && displayReport.range.to
       ? `${displayReport.range.from} ~ ${displayReport.range.to}`
       : displayReport.range.preset;
+  const tokCostSuffix =
+    displayReport.totals.totalTokens > 0
+      ? ` · ${formatTokensCompact(displayReport.totals.totalTokens)} tok · ~${formatUsd(displayReport.totals.estimatedCostUsd)}`
+      : "";
   ctx.fillStyle = "#9ca3af";
   ctx.font = "500 17px Inter, -apple-system, BlinkMacSystemFont, sans-serif";
-  ctx.fillText(`AI Developer Telemetry Recap · ${rangeText}`, 120, 100);
+  ctx.fillText(`AI Developer Telemetry Recap · ${rangeText}${tokCostSuffix}`, 120, 100);
 
   // Badge on top right
   const badgeText = state.mode === "sample" ? "SAMPLE DEMO" : state.mode === "live" ? "LOCAL DASHBOARD" : "100% LOCAL";
@@ -1045,7 +1086,7 @@ function render() {
             return `<button type="button" class="proj-row ${activeCls}" data-project-id="${esc(p.projectId)}">
               <div class="proj-top">
                 <span class="proj-name">${esc(p.projectName)}</span>
-                <span class="num muted">${esc(formatDurationMs(p.wallClockMs))} wall · ${esc(formatDurationMs(p.activeTurnMs))} AI (${p.turnCount}${failPct > 0 ? `, ${failPct}% fail` : ""})</span>
+                <span class="num muted">${esc(formatDurationMs(p.wallClockMs))} wall · ${esc(formatDurationMs(p.activeTurnMs))} AI (${p.turnCount}${failPct > 0 ? `, ${failPct}% fail` : ""})${p.totalTokens > 0 ? ` · ${esc(formatTokensCompact(p.totalTokens))} · ~${esc(formatUsd(p.estimatedCostUsd))}` : ""}</span>
               </div>
               <div class="track"><div class="fill" style="width:${pct}%"></div></div>
             </button>`;
@@ -1065,12 +1106,48 @@ function render() {
                 <span class="model-name">${esc(m.model)}</span>
               </div>
               <div class="model-right num">
-                <span class="muted">${esc(formatDurationMs(m.activeTurnMs))} · ${esc(t.colAvg)} ${esc(formatDurationMs(m.avgTurnMs))} (${m.turnCount})</span>
+                <span class="muted">${esc(formatDurationMs(m.activeTurnMs))} · ${esc(t.colAvg)} ${esc(formatDurationMs(m.avgTurnMs))} (${m.turnCount})${m.totalTokens > 0 ? ` · ${esc(formatTokensCompact(m.totalTokens))} · ~${esc(formatUsd(m.estimatedCostUsd))}` : ""}</span>
                 <span class="rate-badge ${tone}">${m.successRatePct}%</span>
               </div>
             </div>`;
           })
           .join("");
+
+  const totPromptIn =
+    displayReport.totals.inputTokens + displayReport.totals.cacheReadTokens + displayReport.totals.cacheWriteTokens;
+  const globalCacheHitPct =
+    totPromptIn > 0 ? Math.min(100, Math.round((displayReport.totals.cacheReadTokens / totPromptIn) * 1000) / 10) : null;
+  const tokenCostCardHtml =
+    displayReport.totals.totalTokens > 0
+      ? `<div class="card" id="token-cost-card">
+          <div class="card-head">
+            <h2>${esc(t.costCardTitle)}</h2>
+            <span class="fam-badge">${esc(t.costCardBadge)}</span>
+          </div>
+          <div class="kpi-grid">
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiApiCost)}</div>
+              <div class="kpi-val num" id="kpi-cost">${esc(formatUsd(displayReport.totals.estimatedCostUsd))}</div>
+              <div class="muted num">${esc(fmt(t.kpiApiCostSub, { in: formatTokensCompact(displayReport.totals.inputTokens), out: formatTokensCompact(displayReport.totals.outputTokens) }))}</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiTotalTokens)}</div>
+              <div class="kpi-val num" id="kpi-tokens">${esc(formatTokensCompact(displayReport.totals.totalTokens))}</div>
+              <div class="muted num">${esc(fmt(t.kpiTotalTokensSub, { read: formatTokensCompact(displayReport.totals.cacheReadTokens), write: formatTokensCompact(displayReport.totals.cacheWriteTokens) }))}</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiCacheHit)}</div>
+              <div class="kpi-val num" id="kpi-cache-hit">${globalCacheHitPct !== null ? `${globalCacheHitPct}%` : "-"}</div>
+              <div class="muted num">${esc(formatTokensCompact(displayReport.totals.cacheReadTokens))} cached</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiCacheSavings)}</div>
+              <div class="kpi-val num" id="kpi-cache-savings">${esc(formatUsd(displayReport.totals.cacheSavingsUsd))}</div>
+              <div class="muted">${esc(t.kpiCacheSavingsSub)}</div>
+            </div>
+          </div>
+        </div>`
+      : "";
 
   const digest = formatStandupDigest(displayReport);
 
@@ -1211,6 +1288,8 @@ function render() {
         <div class="muted num">${esc(fmt(t.kpiScopeSub, { days: displayReport.byDay.length }))}</div>
       </div>
     </div>
+
+    ${tokenCostCardHtml}
 
     <div class="card">
       <div class="card-head">

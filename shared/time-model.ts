@@ -21,6 +21,16 @@ export const TurnRecordSchema = z.object({
   durationMs: z.number().int().nonnegative(),
   outcome: TurnOutcomeSchema,
   background: z.boolean().default(false),
+  inputTokens: z.number().int().nonnegative().optional(),
+  outputTokens: z.number().int().nonnegative().optional(),
+  cacheReadTokens: z.number().int().nonnegative().optional(),
+  cacheWriteTokens: z.number().int().nonnegative().optional(),
+  cacheWrite5mTokens: z.number().int().nonnegative().optional(),
+  cacheWrite1hTokens: z.number().int().nonnegative().optional(),
+  reasoningTokens: z.number().int().nonnegative().optional(),
+  totalTokens: z.number().int().nonnegative().optional(),
+  estimatedCostUsd: z.number().nonnegative().optional(),
+  cacheSavingsUsd: z.number().nonnegative().optional(),
 });
 export type TurnRecord = z.infer<typeof TurnRecordSchema>;
 
@@ -46,6 +56,8 @@ export const AccountTimeSliceSchema = z.object({
   activeTurnMs: z.number().nonnegative(),
   wallClockMs: z.number().nonnegative(),
   turnCount: z.number().int().nonnegative(),
+  totalTokens: z.number().nonnegative().default(0),
+  estimatedCostUsd: z.number().nonnegative().default(0),
 });
 export type AccountTimeSlice = z.infer<typeof AccountTimeSliceSchema>;
 
@@ -59,6 +71,13 @@ export const ModelTimeSliceSchema = z.object({
   wastedTurnMs: z.number().nonnegative().default(0),
   avgTurnMs: z.number().nonnegative().default(0),
   successRatePct: z.number().min(0).max(100).default(100),
+  inputTokens: z.number().nonnegative().default(0),
+  outputTokens: z.number().nonnegative().default(0),
+  cacheReadTokens: z.number().nonnegative().default(0),
+  cacheWriteTokens: z.number().nonnegative().default(0),
+  totalTokens: z.number().nonnegative().default(0),
+  estimatedCostUsd: z.number().nonnegative().default(0),
+  cacheSavingsUsd: z.number().nonnegative().default(0),
 });
 export type ModelTimeSlice = z.infer<typeof ModelTimeSliceSchema>;
 
@@ -67,6 +86,8 @@ export const DayTimeSliceSchema = z.object({
   activeTurnMs: z.number().nonnegative(),
   wallClockMs: z.number().nonnegative(),
   turnCount: z.number().int().nonnegative(),
+  totalTokens: z.number().nonnegative().default(0),
+  estimatedCostUsd: z.number().nonnegative().default(0),
 });
 export type DayTimeSlice = z.infer<typeof DayTimeSliceSchema>;
 
@@ -83,6 +104,13 @@ export const ProjectTimeBreakdownSchema = z.object({
   failedTurnCount: z.number().int().nonnegative(),
   avgTurnMs: z.number().nonnegative().default(0),
   lastActiveAt: z.string().nullable(),
+  inputTokens: z.number().nonnegative().default(0),
+  outputTokens: z.number().nonnegative().default(0),
+  cacheReadTokens: z.number().nonnegative().default(0),
+  cacheWriteTokens: z.number().nonnegative().default(0),
+  totalTokens: z.number().nonnegative().default(0),
+  estimatedCostUsd: z.number().nonnegative().default(0),
+  cacheSavingsUsd: z.number().nonnegative().default(0),
   byAccount: z.array(AccountTimeSliceSchema),
   byModel: z.array(ModelTimeSliceSchema).default([]),
   byDay: z.array(DayTimeSliceSchema),
@@ -99,6 +127,8 @@ export const GroupTimeBreakdownSchema = z.object({
   wastedTurnMs: z.number().nonnegative().default(0),
   turnCount: z.number().int().nonnegative(),
   failedTurnCount: z.number().int().nonnegative(),
+  totalTokens: z.number().nonnegative().default(0),
+  estimatedCostUsd: z.number().nonnegative().default(0),
 });
 export type GroupTimeBreakdown = z.infer<typeof GroupTimeBreakdownSchema>;
 
@@ -120,6 +150,13 @@ export const TimeReportSchema = z.object({
     avgTurnMs: z.number().nonnegative().default(0),
     projectCount: z.number().int().nonnegative(),
     inFlightCount: z.number().int().nonnegative(),
+    inputTokens: z.number().nonnegative().default(0),
+    outputTokens: z.number().nonnegative().default(0),
+    cacheReadTokens: z.number().nonnegative().default(0),
+    cacheWriteTokens: z.number().nonnegative().default(0),
+    totalTokens: z.number().nonnegative().default(0),
+    estimatedCostUsd: z.number().nonnegative().default(0),
+    cacheSavingsUsd: z.number().nonnegative().default(0),
   }),
   groups: z.array(GroupTimeBreakdownSchema).default([]),
   projects: z.array(ProjectTimeBreakdownSchema),
@@ -130,6 +167,8 @@ export const TimeReportSchema = z.object({
       activeTurnMs: z.number().nonnegative(),
       wallClockMs: z.number().nonnegative(),
       turnCount: z.number().int().nonnegative(),
+      totalTokens: z.number().nonnegative().default(0),
+      estimatedCostUsd: z.number().nonnegative().default(0),
     }),
   ),
   byModel: z.array(ModelTimeSliceSchema).default([]),

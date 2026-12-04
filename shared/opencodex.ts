@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Family } from "./policy";
+import { estimateTokenCostUsd, roundUsd } from "./pricing";
 import type { TurnOutcome, TurnRecord } from "./time-model";
 
 export const OpenCodexProfileSchema = z.object({
@@ -198,6 +199,7 @@ export function parseOpenCodexUsageJsonl(
   let outputTokens = 0;
   let cachedInputTokens = 0;
   let reasoningOutputTokens = 0;
+  let totalCostUsd = 0;
   let ttftSum = 0;
   let ttftCount = 0;
   let durSum = 0;
@@ -212,6 +214,7 @@ export function parseOpenCodexUsageJsonl(
     inputTokens: number;
     outputTokens: number;
     cachedInputTokens: number;
+    costUsd: number;
     ttftSum: number;
     ttftCount: number;
     durSum: number;
@@ -254,6 +257,28 @@ export function parseOpenCodexUsageJsonl(
     const clampedDur = Math.min(Math.round(dur), 2 * 60 * 60_000);
     const endedAtMs = startedAtMs + clampedDur;
 
+    const u = obj.usage && typeof obj.usage === "object" ? (obj.usage as Record<string, unknown>) : {};
+    const inTok = num(u.inputTokens);
+    const outTok = num(u.outputTokens);
+    const cachedTok = Math.max(num(u.cachedInputTokens), num(u.cacheReadInputTokens));
+    const cacheWriteTok = Math.max(num(u.cacheWriteInputTokens), num(u.cacheCreationInputTokens));
+    const reasonTok = num(u.reasoningOutputTokens);
+    const totTok = Math.max(num(obj.totalTokens), num(u.totalTokens), inTok + outTok);
+    const inputIsUncached =
+      cachedTok === 0 ||
+      (num(obj.totalTokens) > 0 && num(obj.totalTokens) >= inTok + cachedTok + outTok - 2) ||
+      (family === "claude" && inTok < cachedTok);
+    const uncachedIn = inputIsUncached ? inTok : Math.max(0, inTok - cachedTok);
+    const cost = estimateTokenCostUsd(modelStr, family, {
+      inputTokens: uncachedIn,
+      outputTokens: outTok,
+      cacheReadTokens: cachedTok,
+      cacheWriteTokens: cacheWriteTok,
+    });
+    const firstOut = typeof obj.firstOutputMs === "number" && obj.firstOutputMs > 0 && obj.firstOutputMs <= clampedDur + 5_000
+      ? obj.firstOutputMs
+      : null;
+
     if (clampedDur >= 500) {
       turns.push({
         id: `ocx-${stableHex(reqId)}`,
@@ -272,18 +297,20 @@ export function parseOpenCodexUsageJsonl(
         durationMs: clampedDur,
         outcome,
         background: false,
+        ...(cost.totalTokens > 0
+          ? {
+              inputTokens: uncachedIn,
+              outputTokens: outTok,
+              cacheReadTokens: cachedTok,
+              cacheWriteTokens: cacheWriteTok,
+              reasoningTokens: reasonTok,
+              totalTokens: cost.totalTokens,
+              estimatedCostUsd: cost.billableCostUsd,
+              cacheSavingsUsd: cost.cacheSavingsUsd,
+            }
+          : {}),
       });
     }
-
-    const u = obj.usage && typeof obj.usage === "object" ? (obj.usage as Record<string, unknown>) : {};
-    const inTok = num(u.inputTokens);
-    const outTok = num(u.outputTokens);
-    const cachedTok = Math.max(num(u.cachedInputTokens), num(u.cacheReadInputTokens));
-    const reasonTok = num(u.reasoningOutputTokens);
-    const totTok = Math.max(num(obj.totalTokens), num(u.totalTokens), inTok + outTok);
-    const firstOut = typeof obj.firstOutputMs === "number" && obj.firstOutputMs > 0 && obj.firstOutputMs <= clampedDur + 5_000
-      ? obj.firstOutputMs
-      : null;
 
     requests += 1;
     if (isFailed || isInterrupted) failedRequests += 1;
@@ -292,6 +319,7 @@ export function parseOpenCodexUsageJsonl(
     outputTokens += outTok;
     cachedInputTokens += cachedTok;
     reasoningOutputTokens += reasonTok;
+    totalCostUsd += cost.billableCostUsd;
     if (firstOut !== null) {
       ttftSum += firstOut;
       ttftCount += 1;
@@ -313,6 +341,7 @@ export function parseOpenCodexUsageJsonl(
         inputTokens: 0,
         outputTokens: 0,
         cachedInputTokens: 0,
+        costUsd: 0,
         ttftSum: 0,
         ttftCount: 0,
         durSum: 0,
@@ -326,6 +355,7 @@ export function parseOpenCodexUsageJsonl(
     m.inputTokens += inTok;
     m.outputTokens += outTok;
     m.cachedInputTokens += cachedTok;
+    m.costUsd += cost.billableCostUsd;
     if (firstOut !== null) {
       m.ttftSum += firstOut;
       m.ttftCount += 1;
@@ -350,7 +380,7 @@ export function parseOpenCodexUsageJsonl(
       avgTtftMs: m.ttftCount > 0 ? Math.round(m.ttftSum / m.ttftCount) : null,
       avgDurationMs: m.durCount > 0 ? Math.round(m.durSum / m.durCount) : null,
       throughputTps: null,
-      estimatedCostUsd: null,
+      estimatedCostUsd: m.costUsd > 0 ? roundUsd(m.costUsd) : null,
     }))
     .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
 
@@ -370,7 +400,7 @@ export function parseOpenCodexUsageJsonl(
       cacheHitRatePct: inputTokens > 0 ? Math.min(100, Math.round((cachedInputTokens / inputTokens) * 1000) / 10) : null,
       avgTtftMs: ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null,
       avgDurationMs: durCount > 0 ? Math.round(durSum / durCount) : null,
-      estimatedCostUsd: null,
+      estimatedCostUsd: totalCostUsd > 0 ? roundUsd(totalCostUsd) : null,
       models,
       updatedAt: new Date(nowMs).toISOString(),
     },

@@ -7,6 +7,7 @@ import { formatDurationMs, formatPercent, peakUsage, roomLeft, roomTone } from "
 import { FAMILY_LABEL, type Family, type StateView } from "../shared/model";
 import { formatTokensCompact } from "../shared/opencodex";
 import { policyOf } from "../shared/policy";
+import { formatUsd } from "../shared/pricing";
 import { getTimeReport, refreshOpenCodexTelemetry, setActiveOpenCodexProfile } from "../shared/rpc";
 import type { TimeReport } from "../shared/time-model";
 import { describe, visibleFamilies, type AccountsStore } from "./store";
@@ -107,6 +108,9 @@ export function OverviewTab({
             <Text style={[text.title, TABULAR_NUMS]}>{formatDurationMs(todayActive)}</Text>
             <Text style={[text.small, TABULAR_NUMS]}>
               {todayTurns} {t("turnsUnit")} · {state.activeTurnCount} {t("liveLabel")}
+              {(todayReport?.totals.totalTokens ?? 0) > 0
+                ? ` · ~${formatUsd(todayReport?.totals.estimatedCostUsd ?? 0)}`
+                : ""}
             </Text>
           </Card>
         </View>

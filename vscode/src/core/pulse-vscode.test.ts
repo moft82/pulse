@@ -9,7 +9,7 @@ import { OpenCodexLogScanner } from "./opencodex-client";
 import { parseClaudeSessionJsonl, parseCodexSessionJsonl } from "./session-scanner";
 import { PulseStateStore, resolveActiveAccount } from "./state";
 import { aggregateTimeReport, mergeIntervalsMs } from "./time-engine";
-import { formatTimeMarkdown } from "./time-export";
+import { formatTimeCsv, formatTimeMarkdown } from "./time-export";
 import { injectLocalBootstrap, sanitizeProjectRoot } from "../../../cli/src/local-server";
 
 const tempDirs: string[] = [];
@@ -157,5 +157,36 @@ describe("Pulse for VS Code core", () => {
     const html = injectLocalBootstrap("<html><head><title>Pulse</title></head><body></body></html>", "vscode");
     expect(html).toContain('<meta name="pulse-local-api" content="vscode" />');
     expect(sanitizeProjectRoot("/Users/alice/projects/pulse", "/Users/alice")).toBe("~/projects/pulse");
+  });
+
+  it("extracts tokens and estimates API-equivalent cost in Claude/Codex reports and CSV exports", async () => {
+    const raw = [
+      JSON.stringify({ type: "user", timestamp: "2026-12-02T10:00:00.000Z", cwd: "/work/app", sessionId: "s1", message: { role: "user", content: "Hi" } }),
+      JSON.stringify({
+        type: "assistant",
+        timestamp: "2026-12-02T10:00:30.000Z",
+        cwd: "/work/app",
+        sessionId: "s1",
+        message: {
+          id: "m1",
+          role: "assistant",
+          model: "claude-opus-4-5",
+          usage: { input_tokens: 1_000, output_tokens: 2_000, cache_read_input_tokens: 50_000, cache_creation_input_tokens: 0 },
+        },
+      }),
+    ].join("\n");
+
+    const turns = await parseClaudeSessionJsonl(raw, { fileKey: "tok.jsonl", accountId: "claude-main", accountLabel: "main" });
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.totalTokens).toBe(53_000);
+    // claude-opus-4-5: 1k*5/M ($0.005) + 2k*25/M ($0.05) + 50k*0.50/M ($0.025) = $0.08
+    expect(turns[0]!.estimatedCostUsd).toBeCloseTo(0.08, 4);
+
+    const report = aggregateTimeReport(turns, { preset: "all" }, { nowMs: Date.parse("2026-12-02T11:00:00.000Z"), timeZone: "UTC" });
+    expect(report.totals.totalTokens).toBe(53_000);
+    expect(report.totals.estimatedCostUsd).toBeCloseTo(0.08, 4);
+    expect(report.totals.cacheSavingsUsd).toBeCloseTo(0.225, 4);
+    expect(formatStandupDigest(report)).toContain("53.0K (~$0.08 API-equiv");
+    expect(formatTimeCsv(report, turns, "raw").content).toContain("estimated_cost_usd");
   });
 });

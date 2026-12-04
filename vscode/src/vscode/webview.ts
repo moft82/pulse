@@ -223,6 +223,10 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         ocxLocal: "Local ocx",
         ocxGateway: "Gateway",
         openWeb: "Full Web ↗",
+        apiCostCard: "Tokens & Est. API Cost",
+        todayCost: "Today Cost",
+        weekCost: "7d Est. Cost",
+        cacheSaved: "Cache saved",
       },
       ko: {
         overview: "오늘 현황",
@@ -255,6 +259,10 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         ocxLocal: "로컬 ocx",
         ocxGateway: "게이트웨이",
         openWeb: "전체 웹 대시보드 ↗",
+        apiCostCard: "토큰 · 예상 API 비용",
+        todayCost: "오늘 예상 비용",
+        weekCost: "7일 예상 비용",
+        cacheSaved: "캐시 절감",
       },
       ja: {
         overview: "今日の概要",
@@ -287,6 +295,10 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         ocxLocal: "ローカル ocx",
         ocxGateway: "ゲートウェイ",
         openWeb: "フルWeb ↗",
+        apiCostCard: "トークン・推定APIコスト",
+        todayCost: "今日の推定",
+        weekCost: "7日間推定",
+        cacheSaved: "キャッシュ節約",
       },
       zh: {
         overview: "今日概览",
@@ -319,6 +331,10 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         ocxLocal: "本地 ocx",
         ocxGateway: "网关",
         openWeb: "完整网页版 ↗",
+        apiCostCard: "Token 与预估 API 费用",
+        todayCost: "今日预估",
+        weekCost: "7日预估",
+        cacheSaved: "缓存节省",
       },
     };
 
@@ -342,6 +358,12 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
       if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
       if (n >= 1000) return (n / 1000).toFixed(1) + "K";
       return String(Math.round(n));
+    }
+
+    function fmtUsd(usd) {
+      if (!usd || usd <= 0) return "$0.00";
+      if (usd < 0.01) return "<$0.01";
+      return "$" + usd.toFixed(2);
     }
 
     function peakWindow(usage) {
@@ -379,6 +401,14 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         body += '<button class="btn primary" data-action="copyDigest" data-preset="today">' + t.copyToday + '</button>';
         body += '<button class="btn" data-action="copyDigest" data-preset="7d">' + t.copyWeek + '</button>';
         body += '</div></div></div>';
+
+        if ((r.totals.totalTokens || 0) > 0 || (w.totals.totalTokens || 0) > 0) {
+          body += '<div class="card"><div class="title">' + t.apiCostCard + '</div>';
+          body += '<div class="kpi-grid">';
+          body += '<div><div class="muted">' + t.todayCost + '</div><div class="kpi-val num">' + fmtUsd(r.totals.estimatedCostUsd) + '</div><div class="muted num">' + fmtTok(r.totals.totalTokens) + ' tok</div></div>';
+          body += '<div><div class="muted">' + t.weekCost + '</div><div class="kpi-val num">' + fmtUsd(w.totals.estimatedCostUsd) + '</div><div class="muted num">' + fmtTok(w.totals.totalTokens) + ' · ' + t.cacheSaved + ' ' + fmtUsd(w.totals.cacheSavingsUsd) + '</div></div>';
+          body += '</div></div>';
+        }
 
         const ocx = snap.openCodex;
         const ocxTel = ocx ? ocx.telemetry : null;
@@ -433,7 +463,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
           body += '<div class="muted">' + t.noTurns + '</div>';
         } else {
           for (const p of r.projects.slice(0, 5)) {
-            body += '<div><div class="row"><span class="strong">' + esc(p.projectName) + '</span><span class="muted num">' + fmtMs(p.wallClockMs) + ' · ' + p.turnCount + '</span></div>';
+            body += '<div><div class="row"><span class="strong">' + esc(p.projectName) + '</span><span class="muted num">' + fmtMs(p.wallClockMs) + ' · ' + p.turnCount + ((p.totalTokens || 0) > 0 ? ' · ' + fmtUsd(p.estimatedCostUsd) : '') + '</span></div>';
             body += '<div class="bar-track" style="margin-top:4px"><div class="bar-fill" style="width:' + Math.round((p.wallClockMs / maxP) * 100) + '%"></div></div></div>';
           }
         }
@@ -444,7 +474,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
           for (const m of w.byModel.slice(0, 5)) {
             const tone = m.successRatePct >= 95 ? "ok" : m.successRatePct >= 80 ? "warn" : "danger";
             body += '<div class="row"><span><span class="badge accent">' + LABELS[m.family] + '</span> ' + esc(m.model) + '</span>';
-            body += '<span class="num muted">' + fmtMs(m.avgTurnMs) + ' <span class="badge ' + tone + '">' + m.successRatePct + '%</span></span></div>';
+            body += '<span class="num muted">' + fmtMs(m.avgTurnMs) + ((m.totalTokens || 0) > 0 ? ' · ' + fmtUsd(m.estimatedCostUsd) : '') + ' <span class="badge ' + tone + '">' + m.successRatePct + '%</span></span></div>';
           }
           body += '</div>';
         }
@@ -461,12 +491,17 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         body += '<button class="btn" data-action="exportReport" data-format="json">JSON</button>';
         body += '</div></div></div>';
 
+        if ((rep.totals.totalTokens || 0) > 0) {
+          body += '<div class="card"><div class="row"><span class="title">' + t.apiCostCard + '</span><span class="badge accent num">~' + fmtUsd(rep.totals.estimatedCostUsd) + '</span></div>';
+          body += '<div class="row num muted"><span>' + fmtTok(rep.totals.totalTokens) + ' tok</span><span>' + t.cacheSaved + ': ' + fmtUsd(rep.totals.cacheSavingsUsd) + '</span></div></div>';
+        }
+
         if (rep.byModel.length) {
           body += '<div class="card"><div class="title">' + t.models + '</div>';
           for (const m of rep.byModel) {
             const tone = m.successRatePct >= 95 ? "ok" : m.successRatePct >= 80 ? "warn" : "danger";
             body += '<div class="row"><span><span class="badge accent">' + LABELS[m.family] + '</span> ' + esc(m.model) + '</span>';
-            body += '<span class="num muted">' + fmtMs(m.activeTurnMs) + ' · avg ' + fmtMs(m.avgTurnMs) + ' (' + m.turnCount + ') <span class="badge ' + tone + '">' + m.successRatePct + '%</span></span></div>';
+            body += '<span class="num muted">' + fmtMs(m.activeTurnMs) + ' · avg ' + fmtMs(m.avgTurnMs) + ' (' + m.turnCount + ')' + ((m.totalTokens || 0) > 0 ? ' · ' + fmtTok(m.totalTokens) + ' · ~' + fmtUsd(m.estimatedCostUsd) : '') + ' <span class="badge ' + tone + '">' + m.successRatePct + '%</span></span></div>';
           }
           body += '</div>';
         }
@@ -476,7 +511,7 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
           body += '<div class="muted">' + t.noTurns + '</div>';
         } else {
           for (const p of rep.projects) {
-            body += '<div><div class="row"><span class="strong">' + esc(p.projectName) + '</span><span class="muted num">' + fmtMs(p.wallClockMs) + ' / AI ' + fmtMs(p.activeTurnMs) + ' (' + p.turnCount + ')</span></div>';
+            body += '<div><div class="row"><span class="strong">' + esc(p.projectName) + '</span><span class="muted num">' + fmtMs(p.wallClockMs) + ' / AI ' + fmtMs(p.activeTurnMs) + ' (' + p.turnCount + ')' + ((p.totalTokens || 0) > 0 ? ' · ' + fmtTok(p.totalTokens) + ' · ~' + fmtUsd(p.estimatedCostUsd) : '') + '</span></div>';
             body += '<div class="bar-track" style="margin-top:4px"><div class="bar-fill" style="width:' + Math.round((p.wallClockMs / maxP) * 100) + '%"></div></div></div>';
           }
         }

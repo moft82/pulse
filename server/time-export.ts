@@ -2,6 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { formatDurationMs, formatHms } from "../shared/format";
 import { FAMILY_LABEL } from "../shared/model";
+import { formatTokensCompact } from "../shared/opencodex";
+import { formatUsd } from "../shared/pricing";
 import type { TimeExportFormat, TimeExportGranularity, TimeExportResult, TimeReport, TurnRecord } from "../shared/time-model";
 import { exportsDir } from "./paths";
 
@@ -41,6 +43,12 @@ export function formatTimeCsv(
         "outcome",
         "duration_sec",
         "duration_hms",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "total_tokens",
+        "estimated_cost_usd",
       ]),
     );
     for (const rec of records) {
@@ -57,6 +65,12 @@ export function formatTimeCsv(
           rec.outcome,
           Math.round(rec.durationMs / 1_000),
           formatHms(rec.durationMs),
+          rec.inputTokens ?? 0,
+          rec.outputTokens ?? 0,
+          rec.cacheReadTokens ?? 0,
+          rec.cacheWriteTokens ?? 0,
+          rec.totalTokens ?? 0,
+          rec.estimatedCostUsd ?? 0,
         ]),
       );
     }
@@ -77,6 +91,8 @@ export function formatTimeCsv(
       "active_turn_hms",
       "wall_clock_sec",
       "wall_clock_hms",
+      "total_tokens",
+      "estimated_cost_usd",
     ]),
   );
   let rows = 0;
@@ -96,6 +112,8 @@ export function formatTimeCsv(
           formatHms(account.activeTurnMs),
           Math.round(account.wallClockMs / 1_000),
           formatHms(account.wallClockMs),
+          account.totalTokens,
+          account.estimatedCostUsd,
         ]),
       );
       rows += 1;
@@ -126,6 +144,11 @@ export function formatTimeMarkdown(report: TimeReport): { content: string; rowCo
     `- **Total Wall-Clock Time (dedup)**: ${formatDurationMs(report.totals.wallClockMs)} (${formatHms(report.totals.wallClockMs)})`,
     `- **Total Active AI Turn Time**: ${formatDurationMs(report.totals.activeTurnMs)} (${report.totals.turnCount} turns, avg ${formatDurationMs(report.totals.avgTurnMs)}/turn)`,
     `- **Failed Turns / Wasted Time**: ${report.totals.failedTurnCount} (${failPct}%, ${formatDurationMs(report.totals.wastedTurnMs)})`,
+    ...(report.totals.totalTokens > 0
+      ? [
+          `- **Tokens & Est. API Cost**: ${formatTokensCompact(report.totals.totalTokens)} (~${formatUsd(report.totals.estimatedCostUsd)}${report.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(report.totals.cacheSavingsUsd)} saved by cache` : ""})`,
+        ]
+      : []),
     "",
   ];
 
@@ -145,13 +168,13 @@ export function formatTimeMarkdown(report: TimeReport): { content: string; rowCo
   if (report.projects.length === 0) {
     lines.push("_No recorded turns in this period._", "");
   } else {
-    lines.push("| Project | Group | Wall-Clock | Active AI | Turns | Fail % | Accounts |");
-    lines.push("|---|---|---:|---:|---:|---:|---|");
+    lines.push("| Project | Group | Wall-Clock | Active AI | Turns | Fail % | Tokens | Est. Cost | Accounts |");
+    lines.push("|---|---|---:|---:|---:|---:|---:|---:|---|");
     for (const p of report.projects) {
       const pFail = p.turnCount > 0 ? `${Math.round((p.failedTurnCount / p.turnCount) * 100)}%` : "0%";
       const accSummary = p.byAccount.map((a) => `${FAMILY_LABEL[a.family]}:${a.accountLabel}`).join(", ");
       lines.push(
-        `| ${mdCell(p.projectName)} | ${mdCell(p.groupName ?? "-")} | ${formatDurationMs(p.wallClockMs)} | ${formatDurationMs(p.activeTurnMs)} | ${p.turnCount} | ${pFail} | ${mdCell(accSummary)} |`,
+        `| ${mdCell(p.projectName)} | ${mdCell(p.groupName ?? "-")} | ${formatDurationMs(p.wallClockMs)} | ${formatDurationMs(p.activeTurnMs)} | ${p.turnCount} | ${pFail} | ${p.totalTokens > 0 ? formatTokensCompact(p.totalTokens) : "-"} | ${p.totalTokens > 0 ? formatUsd(p.estimatedCostUsd) : "-"} | ${mdCell(accSummary)} |`,
       );
     }
     lines.push("");
@@ -159,11 +182,11 @@ export function formatTimeMarkdown(report: TimeReport): { content: string; rowCo
 
   if (report.byModel.length > 0) {
     lines.push("## By Model (Efficiency)", "");
-    lines.push("| Provider | Model | Active AI | Turns | Avg Turn | Success % |");
-    lines.push("|---|---|---:|---:|---:|---:|");
+    lines.push("| Provider | Model | Active AI | Turns | Avg Turn | Success % | Tokens | Est. Cost |");
+    lines.push("|---|---|---:|---:|---:|---:|---:|---:|");
     for (const m of report.byModel) {
       lines.push(
-        `| ${FAMILY_LABEL[m.family]} | ${mdCell(m.model)} | ${formatDurationMs(m.activeTurnMs)} | ${m.turnCount} | ${formatDurationMs(m.avgTurnMs)} | ${m.successRatePct}% |`,
+        `| ${FAMILY_LABEL[m.family]} | ${mdCell(m.model)} | ${formatDurationMs(m.activeTurnMs)} | ${m.turnCount} | ${formatDurationMs(m.avgTurnMs)} | ${m.successRatePct}% | ${m.totalTokens > 0 ? formatTokensCompact(m.totalTokens) : "-"} | ${m.totalTokens > 0 ? formatUsd(m.estimatedCostUsd) : "-"} |`,
       );
     }
     lines.push("");

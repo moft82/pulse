@@ -15,6 +15,15 @@ import {
 } from "../../shared/opencodex";
 import { TurnRecordSchema, type TurnRecord } from "../../shared/time-model";
 import {
+  addTurnTokenUsage,
+  createTurnTokenAccumulator,
+  extractClaudeStepUsage,
+  extractCodexTokenDelta,
+  finalizeTurnTokens,
+  type CodexCumulativeTotals,
+  type TurnTokenAccumulator,
+} from "../../shared/token-extract";
+import {
   sanitizeProjectRoot,
   type LocalDashboardOrigin,
   type LocalDashboardSnapshot,
@@ -217,6 +226,8 @@ async function parseClaudeJsonl(
   let lastAssistantMs: number | null = null;
   let turnModel: string | null = null;
   let turnFailed = false;
+  let stepUsage = new Map<string, TurnTokenAccumulator>();
+  let assistantSeq = 0;
 
   const flush = async () => {
     if (turnStartMs === null || lastAssistantMs === null) {
@@ -224,11 +235,15 @@ async function parseClaudeJsonl(
       lastAssistantMs = null;
       turnModel = null;
       turnFailed = false;
+      stepUsage = new Map();
       return;
     }
     const durationMs = lastAssistantMs - turnStartMs;
     if (durationMs >= MIN_TURN_MS && durationMs <= MAX_TURN_MS) {
       const proj = await resolver.resolve(sessionCwd, meta.filePath);
+      const tokenAcc = createTurnTokenAccumulator();
+      for (const u of stepUsage.values()) addTurnTokenUsage(tokenAcc, u);
+      const tokenFields = finalizeTurnTokens(tokenAcc, turnModel, "claude");
       out.push({
         id: `claude-${stableId(`${meta.fileKey}:${turnStartMs}`)}`,
         projectId: proj.projectId,
@@ -246,12 +261,14 @@ async function parseClaudeJsonl(
         durationMs,
         outcome: turnFailed ? "failed" : "completed",
         background: false,
+        ...(tokenFields ?? {}),
       });
     }
     turnStartMs = null;
     lastAssistantMs = null;
     turnModel = null;
     turnFailed = false;
+    stepUsage = new Map();
   };
 
   for (const line of lines) {
@@ -285,6 +302,9 @@ async function parseClaudeJsonl(
         lastAssistantMs = ts;
         if (typeof msg?.model === "string" && msg.model.trim()) turnModel = msg.model.trim();
         if (entry.isApiErrorMessage === true) turnFailed = true;
+        assistantSeq += 1;
+        const step = extractClaudeStepUsage(entry, msg, assistantSeq);
+        if (step) stepUsage.set(step.key, step.usage);
       }
     }
   }
@@ -306,6 +326,8 @@ async function parseCodexJsonl(
   let turnStartMs: number | null = null;
   let lastActivityMs: number | null = null;
   let turnFailed = false;
+  let turnTokens = createTurnTokenAccumulator();
+  let prevTotal: CodexCumulativeTotals | null = null;
 
   const flush = async (endMs?: number) => {
     const ended = endMs ?? lastActivityMs;
@@ -313,11 +335,13 @@ async function parseCodexJsonl(
       turnStartMs = null;
       lastActivityMs = null;
       turnFailed = false;
+      turnTokens = createTurnTokenAccumulator();
       return;
     }
     const durationMs = ended - turnStartMs;
     if (durationMs >= MIN_TURN_MS && durationMs <= MAX_TURN_MS) {
       const proj = await resolver.resolve(sessionCwd, meta.filePath);
+      const tokenFields = finalizeTurnTokens(turnTokens, currentModel, "codex");
       out.push({
         id: `codex-${stableId(`${meta.fileKey}:${turnStartMs}`)}`,
         projectId: proj.projectId,
@@ -335,11 +359,13 @@ async function parseCodexJsonl(
         durationMs,
         outcome: turnFailed ? "failed" : "completed",
         background: false,
+        ...(tokenFields ?? {}),
       });
     }
     turnStartMs = null;
     lastActivityMs = null;
     turnFailed = false;
+    turnTokens = createTurnTokenAccumulator();
   };
 
   for (const line of lines) {
@@ -376,6 +402,13 @@ async function parseCodexJsonl(
       } else if (pType === "turn_aborted" || pType === "error") {
         turnFailed = true;
         await flush(ts);
+      } else if (pType === "token_count" && payload.info && typeof payload.info === "object") {
+        const res = extractCodexTokenDelta(payload.info as Record<string, unknown>, prevTotal);
+        prevTotal = res.nextTotal;
+        if (res.delta && turnStartMs !== null) {
+          addTurnTokenUsage(turnTokens, res.delta);
+        }
+        if (turnStartMs !== null) lastActivityMs = ts;
       } else if (turnStartMs !== null) {
         lastActivityMs = ts;
       }

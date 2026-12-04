@@ -349,4 +349,120 @@ describe("Pulse AI local web server & CLI scanner", () => {
     expect(snap.openCodex.summariesByRange["7d"]?.totalTokens).toBe(7_200);
     expect(snap.openCodex.summariesByRange["7d"]?.cacheHitRatePct).toBeCloseTo(66.7, 1);
   });
+
+  it("extracts deduplicated Claude tokens (1h vs 5m cache) and Codex delta tokens with API cost estimation", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pulse-tokens-test-"));
+    tempDirs.push(root);
+    const claudeDir = join(root, "claude", "proj");
+    const codexDir = join(root, "codex");
+    await Promise.all([mkdir(claudeDir, { recursive: true }), mkdir(codexDir, { recursive: true })]);
+
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+
+    // Two assistant chunks share message.id "msg_dup" -> must count once!
+    // claude-sonnet-4-5: in=$3/M, out=$15/M, cr=$0.30/M, cw5m=$3.75/M, cw1h=$6/M
+    await writeFile(
+      join(claudeDir, "s1.jsonl"),
+      [
+        JSON.stringify({ type: "user", timestamp: iso(now - 90_000), cwd: root, sessionId: "s1", message: { role: "user", content: "hi" } }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: iso(now - 60_000),
+          cwd: root,
+          sessionId: "s1",
+          message: {
+            id: "msg_dup",
+            role: "assistant",
+            model: "claude-sonnet-4-5",
+            usage: {
+              input_tokens: 1_000,
+              output_tokens: 1_000,
+              cache_read_input_tokens: 100_000,
+              cache_creation_input_tokens: 10_000,
+              cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 10_000 },
+            },
+          },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: iso(now - 50_000),
+          cwd: root,
+          sessionId: "s1",
+          message: {
+            id: "msg_dup",
+            role: "assistant",
+            model: "claude-sonnet-4-5",
+            usage: {
+              input_tokens: 1_000,
+              output_tokens: 1_000,
+              cache_read_input_tokens: 100_000,
+              cache_creation_input_tokens: 10_000,
+              cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 10_000 },
+            },
+          },
+        }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    // Codex total_token_usage progression across 2 turns (delta math + cached subtraction)
+    await writeFile(
+      join(codexDir, "rollout.jsonl"),
+      [
+        JSON.stringify({ type: "session_meta", timestamp: iso(now - 45_000), payload: { id: "cx1", cwd: root } }),
+        JSON.stringify({ type: "turn_context", timestamp: iso(now - 44_000), payload: { cwd: root, model: "gpt-5.4" } }),
+        JSON.stringify({ type: "event_msg", timestamp: iso(now - 40_000), payload: { type: "task_started" } }),
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: iso(now - 30_000),
+          payload: {
+            type: "token_count",
+            info: { total_token_usage: { input_tokens: 10_000, cached_input_tokens: 8_000, output_tokens: 1_000 } },
+          },
+        }),
+        JSON.stringify({ type: "event_msg", timestamp: iso(now - 28_000), payload: { type: "task_complete" } }),
+        JSON.stringify({ type: "event_msg", timestamp: iso(now - 20_000), payload: { type: "task_started" } }),
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: iso(now - 10_000),
+          payload: {
+            type: "token_count",
+            info: { total_token_usage: { input_tokens: 15_000, cached_input_tokens: 12_000, output_tokens: 2_000 } },
+          },
+        }),
+        JSON.stringify({ type: "event_msg", timestamp: iso(now - 8_000), payload: { type: "task_complete" } }),
+      ].join("\n"),
+      "utf8",
+    );
+
+    const scanner = new LocalTelemetryScanner({
+      claudeDirs: [claudeDir],
+      codexDirs: [codexDir],
+      ledgerDirs: [],
+      opencodexUsagePath: join(root, "none.jsonl"),
+      paseoRoot: join(root, "none-paseo"),
+      pulseVscodeHome: join(root, "none-vscode"),
+      disableGateway: true,
+    });
+
+    const snap = await scanner.scan();
+    const claudeRec = snap.records.find((r) => r.family === "claude")!;
+    expect(claudeRec.inputTokens).toBe(1_000);
+    expect(claudeRec.cacheReadTokens).toBe(100_000);
+    expect(claudeRec.cacheWrite1hTokens).toBe(10_000);
+    expect(claudeRec.totalTokens).toBe(112_000);
+    // 1k*3/1M ($0.003) + 1k*15/1M ($0.015) + 100k*0.30/1M ($0.030) + 10k*6/1M ($0.060) = $0.108
+    expect(claudeRec.estimatedCostUsd).toBeCloseTo(0.108, 4);
+    expect(claudeRec.cacheSavingsUsd).toBeGreaterThan(0.2);
+
+    const codexTurns = snap.records.filter((r) => r.family === "codex");
+    expect(codexTurns).toHaveLength(2);
+    expect(codexTurns[0]!.inputTokens).toBe(2_000);
+    expect(codexTurns[0]!.cacheReadTokens).toBe(8_000);
+    expect(codexTurns[0]!.outputTokens).toBe(1_000);
+    expect(codexTurns[1]!.inputTokens).toBe(1_000);
+    expect(codexTurns[1]!.cacheReadTokens).toBe(4_000);
+    expect(codexTurns[1]!.outputTokens).toBe(1_000);
+  });
 });

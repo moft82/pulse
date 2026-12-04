@@ -2,6 +2,15 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { TurnRecord } from "../../../shared/time-model";
+import {
+  addTurnTokenUsage,
+  createTurnTokenAccumulator,
+  extractClaudeStepUsage,
+  extractCodexTokenDelta,
+  finalizeTurnTokens,
+  type CodexCumulativeTotals,
+  type TurnTokenAccumulator,
+} from "../../../shared/token-extract";
 import { effectiveHomeForAccount } from "./quota-client";
 import { resolveProject } from "./project-normalizer";
 import type { PulseAccount } from "./state";
@@ -39,6 +48,8 @@ export async function parseClaudeSessionJsonl(
   let lastAssistantMs: number | null = null;
   let turnModel: string | null = null;
   let turnFailed = false;
+  let stepUsage = new Map<string, TurnTokenAccumulator>();
+  let assistantSeq = 0;
 
   const flush = async () => {
     if (turnStartMs === null || lastAssistantMs === null) {
@@ -46,11 +57,15 @@ export async function parseClaudeSessionJsonl(
       lastAssistantMs = null;
       turnModel = null;
       turnFailed = false;
+      stepUsage = new Map();
       return;
     }
     const durationMs = lastAssistantMs - turnStartMs;
     if (durationMs >= MIN_TURN_MS && durationMs <= MAX_TURN_MS) {
       const proj = await resolveProject(sessionCwd);
+      const tokenAcc = createTurnTokenAccumulator();
+      for (const u of stepUsage.values()) addTurnTokenUsage(tokenAcc, u);
+      const tokenFields = finalizeTurnTokens(tokenAcc, turnModel, "claude");
       out.push({
         id: `claude-${stableId(`${meta.fileKey}:${turnStartMs}`)}`,
         projectId: proj.projectId,
@@ -68,12 +83,14 @@ export async function parseClaudeSessionJsonl(
         durationMs,
         outcome: turnFailed ? "failed" : "completed",
         background: false,
+        ...(tokenFields ?? {}),
       });
     }
     turnStartMs = null;
     lastAssistantMs = null;
     turnModel = null;
     turnFailed = false;
+    stepUsage = new Map();
   };
 
   for (const line of lines) {
@@ -108,6 +125,9 @@ export async function parseClaudeSessionJsonl(
         lastAssistantMs = ts;
         if (typeof msg?.model === "string" && msg.model.trim()) turnModel = msg.model.trim();
         if (entry.isApiErrorMessage === true) turnFailed = true;
+        assistantSeq += 1;
+        const step = extractClaudeStepUsage(entry, msg, assistantSeq);
+        if (step) stepUsage.set(step.key, step.usage);
       }
     }
   }
@@ -129,6 +149,8 @@ export async function parseCodexSessionJsonl(
   let turnStartMs: number | null = null;
   let lastActivityMs: number | null = null;
   let turnFailed = false;
+  let turnTokens = createTurnTokenAccumulator();
+  let prevTotal: CodexCumulativeTotals | null = null;
 
   const flush = async (endMs?: number) => {
     const ended = endMs ?? lastActivityMs;
@@ -136,11 +158,13 @@ export async function parseCodexSessionJsonl(
       turnStartMs = null;
       lastActivityMs = null;
       turnFailed = false;
+      turnTokens = createTurnTokenAccumulator();
       return;
     }
     const durationMs = ended - turnStartMs;
     if (durationMs >= MIN_TURN_MS && durationMs <= MAX_TURN_MS) {
       const proj = await resolveProject(sessionCwd);
+      const tokenFields = finalizeTurnTokens(turnTokens, currentModel, "codex");
       out.push({
         id: `codex-${stableId(`${meta.fileKey}:${turnStartMs}`)}`,
         projectId: proj.projectId,
@@ -158,11 +182,13 @@ export async function parseCodexSessionJsonl(
         durationMs,
         outcome: turnFailed ? "failed" : "completed",
         background: false,
+        ...(tokenFields ?? {}),
       });
     }
     turnStartMs = null;
     lastActivityMs = null;
     turnFailed = false;
+    turnTokens = createTurnTokenAccumulator();
   };
 
   for (const line of lines) {
@@ -199,6 +225,13 @@ export async function parseCodexSessionJsonl(
       } else if (pType === "turn_aborted" || pType === "error") {
         turnFailed = true;
         await flush(ts);
+      } else if (pType === "token_count" && payload.info && typeof payload.info === "object") {
+        const res = extractCodexTokenDelta(payload.info as Record<string, unknown>, prevTotal);
+        prevTotal = res.nextTotal;
+        if (res.delta && turnStartMs !== null) {
+          addTurnTokenUsage(turnTokens, res.delta);
+        }
+        if (turnStartMs !== null) lastActivityMs = ts;
       } else if (turnStartMs !== null) {
         lastActivityMs = ts;
       }

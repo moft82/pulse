@@ -1,5 +1,7 @@
 import { formatDurationMs } from "./format";
 import { FAMILY_LABEL } from "./model";
+import { formatTokensCompact } from "./opencodex";
+import { formatUsd } from "./pricing";
 import type { TimeReport } from "./time-model";
 
 /**
@@ -24,10 +26,17 @@ export function formatStandupDigest(report: TimeReport): string {
     `- **Reliability**: ${successRate}% success${report.totals.failedTurnCount > 0 ? ` (${report.totals.failedTurnCount} failed · ${formatDurationMs(report.totals.wastedTurnMs)} wasted)` : ""}`,
   ];
 
+  if (report.totals.totalTokens > 0) {
+    lines.push(
+      `- **Tokens & Est. API Cost**: ${formatTokensCompact(report.totals.totalTokens)} (~${formatUsd(report.totals.estimatedCostUsd)} API-equiv${report.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(report.totals.cacheSavingsUsd)} saved by cache` : ""})`,
+    );
+  }
+
   if (report.groups.length > 0) {
     lines.push("", "**By Group**");
     for (const g of report.groups.slice(0, 6)) {
-      lines.push(`- ${g.groupName}: ${formatDurationMs(g.wallClockMs)} wall / ${formatDurationMs(g.activeTurnMs)} AI (${g.turnCount} turns)`);
+      const costTag = g.totalTokens > 0 ? ` · ${formatTokensCompact(g.totalTokens)} (~${formatUsd(g.estimatedCostUsd)})` : "";
+      lines.push(`- ${g.groupName}: ${formatDurationMs(g.wallClockMs)} wall / ${formatDurationMs(g.activeTurnMs)} AI (${g.turnCount} turns)${costTag}`);
     }
   }
 
@@ -35,15 +44,17 @@ export function formatStandupDigest(report: TimeReport): string {
     lines.push("", "**By Project**");
     for (const p of report.projects.slice(0, 8)) {
       const groupTag = p.groupName ? ` [${p.groupName}]` : "";
-      lines.push(`- **${p.projectName}**${groupTag}: ${formatDurationMs(p.wallClockMs)} wall / ${formatDurationMs(p.activeTurnMs)} AI (${p.turnCount} turns)`);
+      const costTag = p.totalTokens > 0 ? ` · ${formatTokensCompact(p.totalTokens)} (~${formatUsd(p.estimatedCostUsd)})` : "";
+      lines.push(`- **${p.projectName}**${groupTag}: ${formatDurationMs(p.wallClockMs)} wall / ${formatDurationMs(p.activeTurnMs)} AI (${p.turnCount} turns)${costTag}`);
     }
   }
 
   if (report.byModel.length > 0) {
     lines.push("", "**By Model**");
     for (const m of report.byModel.slice(0, 6)) {
+      const costTag = m.totalTokens > 0 ? ` · ${formatTokensCompact(m.totalTokens)} · ~${formatUsd(m.estimatedCostUsd)}` : "";
       lines.push(
-        `- ${FAMILY_LABEL[m.family]} · \`${m.model}\`: ${formatDurationMs(m.activeTurnMs)} (${m.turnCount} turns · avg ${formatDurationMs(m.avgTurnMs)} · ${m.successRatePct}% ok)`,
+        `- ${FAMILY_LABEL[m.family]} · \`${m.model}\`: ${formatDurationMs(m.activeTurnMs)} (${m.turnCount} turns · avg ${formatDurationMs(m.avgTurnMs)} · ${m.successRatePct}% ok)${costTag}`,
       );
     }
   }
