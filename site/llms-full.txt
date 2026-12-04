@@ -1,0 +1,91 @@
+# Pulse AI — Complete Technical Reference
+
+> Free, 100% local-first AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account routing for Claude, ChatGPT (Codex), Antigravity (`agy`), and Grok.
+
+- **Homepage**: https://moft82.github.io/pulse/
+- **Repository**: https://github.com/moft82/pulse (`v0.1.0`)
+- **Paseo Plugin Marketplace**: https://paseo.sh/plugins/moft82/pulse
+- **VS Code / IDE Releases**: https://github.com/moft82/pulse/releases
+- **Author**: moft82 (`dmg04023@gmail.com`)
+- **License**: Pulse AI Source-Available License © 2026 moft82 (free for personal and internal organizational use; portions of multi-account routing and home overlay architecture derived from `jgreys/paseo-accounts`, MIT License © Greys / Kapybara).
+
+---
+
+## 1. Two Distribution Targets, One Shared Core
+
+Both targets share the same `shared/` schemas, vendor policy rules, time-tracking metrics, and Standup Digest formatter:
+
+1. **Paseo Plugin (`paseo-pulse`, root `/`)**
+   - Requires Paseo `>=0.18.0` and official provider CLIs installed on the daemon host.
+   - Provides full daemon lifecycle hooks, automatic in-place failover, Codex continuation tab reuse, `/account`, `/time`, and `/fork` slash commands, draft composer account picker, and sidebar workspace time badges.
+   - Install via [Paseo Marketplace](https://paseo.sh/plugins/moft82/pulse) or `paseo plugin install https://github.com/moft82/pulse`.
+
+2. **VS Code / Cursor / Windsurf / Antigravity IDE Extension (`pulse-vscode`, `/vscode`)**
+   - 100% standalone (no external daemon required, VS Code `^1.93.0`).
+   - Parses local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex CLI (`~/.codex/sessions/**/*.jsonl`) session transcripts automatically with `mtime` + size caching.
+   - Tracks Antigravity (`agy`) and Grok terminal sessions via VS Code's Terminal Shell Execution API.
+   - Injects `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME` into integrated terminals via `environmentVariableCollection`.
+   - Detects existing isolated accounts under `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` without re-login.
+   - Install `pulse-vscode-0.1.0.vsix` from GitHub Releases: `code --install-extension pulse-vscode-0.1.0.vsix`.
+
+---
+
+## 2. Time Tracking & Metrics Definitions
+
+- **Git Worktree Unification**: Resolves repository roots with `git rev-parse --git-common-dir` so worktrees under the same repository aggregate into a single project ledger.
+- **Wall-Clock Time (Deduplicated)**: Merges overlapping turn intervals (`mergeIntervalsMs`) so running multiple AI agents concurrently counts elapsed calendar time only once.
+- **Active AI Turn Time (Cumulative)**: Sums individual AI turn durations across all parallel agents.
+- **Midnight Day Splitting**: Intervals spanning midnight are split by local day (`splitIntervalByLocalDay`) for accurate daily charts and reports.
+- **Client / Task Groups**: Combine multiple repositories (e.g., frontend + backend + infra) into a unified client/task breakdown.
+- **Model Efficiency Analytics**: Measures total active turn time, turn count, failed/canceled/interrupted counts, wasted failure duration, average turn duration, and success rate (`%`) per model and provider.
+- **Exports & Digests**: 1-click **Daily / 7-Day Markdown Standup Digest** copy for Slack or Notion, plus **Markdown**, **UTF-8 BOM CSV** (Excel-safe), and **JSON** exports.
+
+---
+
+## 3. Provider Policy Guardrails
+
+Pulse enforces vendor Terms of Service / Acceptable Use Policies in code (`shared/policy.ts`):
+
+| Provider | Policy Mode | Details |
+|---|---|---|
+| **Claude (`claude`)** | Isolated Homes + Routing | Uses `CLAUDE_CONFIG_DIR` sharing non-secret history/skills/MCP; 3-tier priority (*Use first / Normal / Only when others are out*), automatic balancing, failover, optional banked reset redemption (auto-redeem off by default). |
+| **ChatGPT / Codex (`codex`)** | Isolated Homes + Routing | Uses `CODEX_HOME`; 3-tier priority, automatic balancing, failover, and continuation tab reuse in Paseo. |
+| **Antigravity (`agy`)** | Single Official Login Only | Enforces a single official CLI login and manual-only quota checks (60-second cooldown) per Google Antigravity terms; multi-account rotation is disabled. |
+| **Grok (`grok`)** | Context Isolation Only | Supports folder-pinned `GROK_HOME` separation for work vs. personal contexts; automated rotation and same-family failover are disabled per xAI AUP. |
+
+---
+
+## 4. Privacy & Security Guarantees
+
+- **Local Storage Only**: All state, isolated credential homes, monthly ledgers (`time-ledger/*.jsonl`), and exports reside solely under `$PASEO_HOME/paseo-pulse/` (Paseo) or `~/.pulse-vscode/` (VS Code) with restrictive permissions (`0700` directories, `0600` files).
+- **Zero Prompt / Zero Code / Zero Token Exposure**: Prompts, AI responses, code diffs, file contents, OAuth access/refresh tokens, session cookies, and API keys are never returned via RPC, logged, written to ledgers, or exported.
+- **Official CLIs Only**: Sign-in delegates to installed official CLIs (`claude`, `codex`, `agy`, `grok`).
+- **Optional Outbound Features**: Webhook notifications (`alertUrl`) and OpenCodex gateway mode are disabled unless explicitly configured by the user.
+
+---
+
+## 5. Multilingual Support
+
+Full native UI localization in **English (`en`)**, **Korean (`ko`)**, **Japanese (`ja`)**, and **Simplified Chinese (`zh`)**.
+
+---
+
+## 6. Frequently Asked Questions
+
+**Q: How does Pulse AI track Claude Code and Codex time across multiple Git worktrees?**
+A: Pulse resolves each workspace's shared repository root via `git rev-parse --git-common-dir`, merging activity across feature worktrees into a single project ledger while supporting optional Client / Task groups across multiple repositories.
+
+**Q: What is the difference between Wall-Clock time and Active AI Turn time?**
+A: Wall-Clock merges overlapping turn intervals so running two or three agents in parallel only counts real elapsed calendar time once. Active AI sums individual turn durations across every agent so you see both human calendar hours and total AI compute time side by side.
+
+**Q: Can I use Pulse AI in VS Code, Cursor, Windsurf, or Antigravity IDE without Paseo?**
+A: Yes. `pulse-vscode` is 100% standalone with no daemon required. It parses local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex CLI (`~/.codex/sessions/**/*.jsonl`) logs automatically and captures Antigravity and Grok runs via VS Code Terminal Shell Execution.
+
+**Q: How does Pulse AI handle multi-account switching safely under each provider's terms?**
+A: Claude and Codex use isolated credential homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) with priority tiers and automatic failover; Antigravity (`agy`) enforces a single official CLI login with manual-only quota checks (60s cooldown); Grok (`grok`) restricts accounts to folder-pinned context isolation (`GROK_HOME`) with rotation disabled.
+
+**Q: Does Pulse AI upload prompts, source code, or OAuth tokens to any server?**
+A: No. All state, credential homes, ledgers, and exports remain local under `$PASEO_HOME/paseo-pulse/` or `~/.pulse-vscode/` with `0700`/`0600` permissions. Prompts, diffs, and tokens are never uploaded, logged, returned via RPC, or included in exports.
+
+**Q: How do I generate daily standup reports or client billing exports?**
+A: Open the Overview or Time & Usage tab to copy a formatted Daily or 7-Day Standup Digest in Markdown in one click, or export Markdown, Excel-safe UTF-8 BOM CSV, or JSON reports filtered by project, client group, provider, or date range.
