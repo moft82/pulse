@@ -1,7 +1,7 @@
 {
   "name": "@moft82/pulse-local",
   "version": "0.1.0",
-  "description": "Local localhost web dashboard (http://127.0.0.1:4190) for Pulse AI — auto-scans Claude Code, Codex CLI, OpenCodex (ocx), and Pulse ledgers with zero uploads.",
+  "description": "Local localhost web dashboard (http://127.0.0.1:4290) for Pulse AI — auto-scans Claude Code, Codex CLI, OpenCodex (ocx), and Pulse ledgers with zero uploads.",
   "license": "SEE LICENSE IN LICENSE",
   "author": {
     "name": "moft82",

@@ -170,7 +170,7 @@
         },
         "pulse.localWebPort": {
           "type": "number",
-          "default": 4190,
+          "default": 4290,
           "minimum": 1024,
           "maximum": 65535,
           "description": "Preferred loopback port (127.0.0.1) for the built-in full web dashboard."

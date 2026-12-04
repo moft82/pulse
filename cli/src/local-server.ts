@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { OpenCodexModelItem, OpenCodexRange, OpenCodexTelemetrySummary } from "../../shared/opencodex";
 import type { TurnRecord } from "../../shared/time-model";
 
-export const DEFAULT_LOCAL_PORT = 4190;
+export const DEFAULT_LOCAL_PORT = 4290;
 
 export type LocalDashboardOrigin = "cli" | "vscode";
 

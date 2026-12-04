@@ -1,6 +1,6 @@
 # Pulse AI Local Web Dashboard (`@moft82/pulse-local`)
 
-Standalone localhost web dashboard (`http://127.0.0.1:4190`) that automatically scans your local **Claude Code**, **Codex CLI**, **OpenCodex (`ocx`)**, **Paseo**, and **VS Code** session telemetry with **zero bytes uploaded**.
+Standalone localhost web dashboard (`http://127.0.0.1:4290`) that automatically scans your local **Claude Code**, **Codex CLI**, **OpenCodex (`ocx`)**, **Paseo**, and **VS Code** session telemetry with **zero bytes uploaded**.
 
 ## Quick Start
 
@@ -20,7 +20,7 @@ npx @moft82/pulse-local
 ## CLI Options
 
 ```text
--p, --port <port>         Local HTTP port (default: 4190, use 0 for ephemeral)
+-p, --port <port>         Local HTTP port (default: 4290, use 0 for ephemeral)
     --no-open             Do not open the browser automatically
     --lookback <days>     Days of local history to scan (default: 35)
     --opencodex-url <url> OpenCodex gateway URL (default: http://127.0.0.1:10100)

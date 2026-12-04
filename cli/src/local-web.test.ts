@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseCliArgs } from "./cli";
 import {
+  DEFAULT_LOCAL_PORT,
   injectLocalBootstrap,
   isAllowedLocalHost,
   isAllowedLocalOrigin,
@@ -37,15 +38,15 @@ function execGit(cwd: string, args: string[]): Promise<void> {
 
 describe("Pulse AI local web server & CLI scanner", () => {
   it("validates pure helpers and CLI argument parsing", () => {
-    expect(isAllowedLocalHost("127.0.0.1:4190", 4190)).toBe(true);
-    expect(isAllowedLocalHost("localhost:4190", 4190)).toBe(true);
-    expect(isAllowedLocalHost("[::1]:4190", 4190)).toBe(true);
-    expect(isAllowedLocalHost("evil.com:4190", 4190)).toBe(false);
-    expect(isAllowedLocalHost("127.0.0.1:9999", 4190)).toBe(false);
+    expect(isAllowedLocalHost("127.0.0.1:4290", 4290)).toBe(true);
+    expect(isAllowedLocalHost("localhost:4290", 4290)).toBe(true);
+    expect(isAllowedLocalHost("[::1]:4290", 4290)).toBe(true);
+    expect(isAllowedLocalHost("evil.com:4290", 4290)).toBe(false);
+    expect(isAllowedLocalHost("127.0.0.1:9999", 4290)).toBe(false);
 
-    expect(isAllowedLocalOrigin(undefined, 4190)).toBe(true);
-    expect(isAllowedLocalOrigin("http://127.0.0.1:4190", 4190)).toBe(true);
-    expect(isAllowedLocalOrigin("https://evil.example", 4190)).toBe(false);
+    expect(isAllowedLocalOrigin(undefined, 4290)).toBe(true);
+    expect(isAllowedLocalOrigin("http://127.0.0.1:4290", 4290)).toBe(true);
+    expect(isAllowedLocalOrigin("https://evil.example", 4290)).toBe(false);
 
     expect(sanitizeProjectRoot(`${homedir()}/Desktop/app`)).toBe("~/Desktop/app");
     expect(sanitizeProjectRoot("/opt/work/app", "/Users/alice")).toBe("/opt/work/app");
@@ -70,6 +71,17 @@ describe("Pulse AI local web server & CLI scanner", () => {
     expect(parsed.lookbackDays).toBe(14);
     expect(parsed.opencodexUrl).toBe("http://127.0.0.1:10100");
     expect(parsed.disableGateway).toBe(true);
+  });
+
+  it("uses a WHATWG/browser-safe default port that never triggers Fetch bad port", async () => {
+    const probe = await fetch(`http://127.0.0.1:${DEFAULT_LOCAL_PORT}/api/health`, {
+      signal: AbortSignal.timeout(500),
+    }).catch((err: unknown) => err);
+    const causeMsg =
+      probe && typeof probe === "object" && "cause" in probe && probe.cause instanceof Error
+        ? probe.cause.message
+        : "";
+    expect(causeMsg).not.toContain("bad port");
   });
 
   it("enforces host/origin/method hardening, blocks traversal, and falls back when port is busy", async () => {

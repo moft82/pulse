@@ -4,7 +4,7 @@
 
 - **Homepage**: https://moft82.github.io/pulse/
 - **Live Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload, parses `~/.claude/projects` & `~/.codex/sessions` locally in browser)
-- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npx @moft82/pulse-local` runs on `http://127.0.0.1:4190` (strictly loopback-only) and auto-scans Claude, Codex, OpenCodex, Paseo, and VS Code telemetry
+- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npx @moft82/pulse-local` runs on `http://127.0.0.1:4290` (strictly loopback-only) and auto-scans Claude, Codex, OpenCodex, Paseo, and VS Code telemetry
 - **Repository**: https://github.com/moft82/pulse (`v0.1.0`)
 - **Paseo Plugin Marketplace**: https://paseo.sh/plugins/moft82/pulse
 - **VS Code / IDE Releases**: https://github.com/moft82/pulse/releases
@@ -28,11 +28,11 @@ Both targets share the same `shared/` schemas, vendor policy rules, time-trackin
    - Tracks Antigravity (`agy`) and Grok terminal sessions via VS Code's Terminal Shell Execution API.
    - Injects `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME` into integrated terminals via `environmentVariableCollection`.
    - Detects existing isolated accounts under `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` without re-login.
-   - Built-in **Full Web ↗** button (`Pulse: Open Full Web Dashboard`) launches the loopback web dashboard (`http://127.0.0.1:4190`) straight from the sidebar.
+   - Built-in **Full Web ↗** button (`Pulse: Open Full Web Dashboard`) launches the loopback web dashboard (`http://127.0.0.1:4290`) straight from the sidebar.
    - Install `pulse-vscode-0.1.0.vsix` from GitHub Releases: `code --install-extension pulse-vscode-0.1.0.vsix`.
 
 3. **PC Local Web Dashboard CLI (`@moft82/pulse-local`, `/cli`)**
-   - Zero-runtime-dependency Node HTTP dashboard (`http://127.0.0.1:4190`) launchable via `npx @moft82/pulse-local`.
+   - Zero-runtime-dependency Node HTTP dashboard (`http://127.0.0.1:4290`) launchable via `npx @moft82/pulse-local`.
    - Automatically scans local `~/.claude/projects`, `~/.codex/sessions`, `~/.opencodex/usage.jsonl` (+ best-effort local OpenCodex gateway `/v1/models` & `/v1/usage`), `~/.paseo/paseo-pulse/time-ledger`, and `~/.pulse-vscode/time-ledger`.
    - Unifies Git worktrees via `git rev-parse --git-common-dir` and enforces DNS-rebinding (`Host`), cross-origin (`Origin` / `Sec-Fetch-Site`), and read-only (`GET`/`HEAD`) protections.
 
