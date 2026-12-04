@@ -26,6 +26,19 @@ export function formatStandupDigest(report: TimeReport): string {
     `- **Reliability**: ${successRate}% success${report.totals.failedTurnCount > 0 ? ` (${report.totals.failedTurnCount} failed · ${formatDurationMs(report.totals.wastedTurnMs)} wasted)` : ""}`,
   ];
 
+  if (report.totals.codingMs > 0) {
+    const langTag =
+      report.byLanguage.length > 0
+        ? ` · Top: ${report.byLanguage
+            .slice(0, 3)
+            .map((l) => `${l.language} ${formatDurationMs(l.codingMs)}`)
+            .join(", ")}`
+        : "";
+    lines.push(
+      `- **Editor Coding (Keyboard)**: ${formatDurationMs(report.totals.codingMs)} · **Combined Total (dedup)**: ${formatDurationMs(report.totals.totalWorkMs)}${langTag}`,
+    );
+  }
+
   if (report.totals.totalTokens > 0) {
     lines.push(
       `- **Tokens & Est. API Cost**: ${formatTokensCompact(report.totals.totalTokens)} (~${formatUsd(report.totals.estimatedCostUsd)} API-equiv${report.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(report.totals.cacheSavingsUsd)} saved by cache` : ""})`,
@@ -45,7 +58,8 @@ export function formatStandupDigest(report: TimeReport): string {
     for (const p of report.projects.slice(0, 8)) {
       const groupTag = p.groupName ? ` [${p.groupName}]` : "";
       const costTag = p.totalTokens > 0 ? ` · ${formatTokensCompact(p.totalTokens)} (~${formatUsd(p.estimatedCostUsd)})` : "";
-      lines.push(`- **${p.projectName}**${groupTag}: ${formatDurationMs(p.wallClockMs)} wall / ${formatDurationMs(p.activeTurnMs)} AI (${p.turnCount} turns)${costTag}`);
+      const codingTag = p.codingMs > 0 ? ` · ${formatDurationMs(p.codingMs)} coding` : "";
+      lines.push(`- **${p.projectName}**${groupTag}: ${formatDurationMs(p.wallClockMs)} wall / ${formatDurationMs(p.activeTurnMs)} AI (${p.turnCount} turns)${codingTag}${costTag}`);
     }
   }
 

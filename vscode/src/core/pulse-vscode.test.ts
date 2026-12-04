@@ -9,6 +9,7 @@ import { OpenCodexLogScanner } from "./opencodex-client";
 import { parseClaudeSessionJsonl, parseCodexSessionJsonl } from "./session-scanner";
 import { PulseStateStore, resolveActiveAccount } from "./state";
 import { aggregateTimeReport, mergeIntervalsMs } from "./time-engine";
+import { EditorActivitySessionizer, normalizeEditorAppName } from "./editor-activity";
 import { formatTimeCsv, formatTimeMarkdown } from "./time-export";
 import { injectLocalBootstrap, sanitizeProjectRoot } from "../../../cli/src/local-server";
 
@@ -188,5 +189,103 @@ describe("Pulse for VS Code core", () => {
     expect(report.totals.cacheSavingsUsd).toBeCloseTo(0.225, 4);
     expect(formatStandupDigest(report)).toContain("53.0K (~$0.08 API-equiv");
     expect(formatTimeCsv(report, turns, "raw").content).toContain("estimated_cost_usd");
+  });
+
+  it("sessionizes privacy-safe editor heartbeats and deduplicates combined AI + keyboard time", () => {
+    expect(normalizeEditorAppName("Cursor")).toBe("cursor");
+    expect(normalizeEditorAppName("Windsurf - Next")).toBe("windsurf");
+    expect(normalizeEditorAppName("Antigravity")).toBe("antigravity");
+
+    const sessionizer = new EditorActivitySessionizer({ idleTimeoutMs: 60_000, minDurationMs: 1_000, maxChunkMs: 300_000 });
+    const t0 = Date.parse("2026-12-03T10:00:00.000Z");
+
+    expect(
+      sessionizer.recordEvent({
+        projectId: "p-ed",
+        projectName: "ed-app",
+        projectRoot: "/work/ed-app",
+        editor: "cursor",
+        language: "typescript",
+        nowMs: t0,
+      }),
+    ).toEqual([]);
+
+    expect(
+      sessionizer.recordEvent({
+        projectId: "p-ed",
+        projectName: "ed-app",
+        projectRoot: "/work/ed-app",
+        editor: "cursor",
+        language: "typescript",
+        nowMs: t0 + 30_000,
+      }),
+    ).toEqual([]);
+
+    const inFlight = sessionizer.peekInFlight(t0 + 40_000);
+    expect(inFlight?.durationMs).toBe(30_000);
+    expect(inFlight?.language).toBe("typescript");
+
+    // Switching language flushes previous TS session and starts CSS session cleanly
+    const switched = sessionizer.recordEvent({
+      projectId: "p-ed",
+      projectName: "ed-app",
+      projectRoot: "/work/ed-app",
+      editor: "cursor",
+      language: "css",
+      nowMs: t0 + 45_000,
+    });
+    expect(switched).toHaveLength(1);
+    expect(switched[0]?.language).toBe("typescript");
+    expect(switched[0]?.durationMs).toBe(30_000);
+    expect(switched[0]?.eventCount).toBe(2);
+    expect(Object.keys(switched[0] ?? {})).not.toContain("filePath");
+    expect(Object.keys(switched[0] ?? {})).not.toContain("text");
+
+    sessionizer.recordEvent({
+      projectId: "p-ed",
+      projectName: "ed-app",
+      projectRoot: "/work/ed-app",
+      editor: "cursor",
+      language: "css",
+      nowMs: t0 + 60_000,
+    });
+    const idleFlushed = sessionizer.flushIfIdle(t0 + 130_000);
+    expect(idleFlushed).toHaveLength(1);
+    expect(idleFlushed[0]?.language).toBe("css");
+    expect(idleFlushed[0]?.durationMs).toBe(15_000);
+
+    // Combine with an overlapping AI turn: [t0+20s, t0+50s] overlaps [t0, t0+30s] and [t0+45s, t0+60s]
+    // Union = [t0, t0+60s] => 60_000 ms combined vs 30_000 ms AI + 45_000 ms coding
+    const report = aggregateTimeReport(
+      [
+        {
+          id: "turn-ed-1",
+          projectId: "p-ed",
+          projectName: "ed-app",
+          projectRoot: "/work/ed-app",
+          workspaceId: null,
+          agentId: "a1",
+          provider: "claude",
+          family: "claude",
+          model: "claude-sonnet-4-5",
+          accountId: "c1",
+          accountLabel: "main",
+          startedAtMs: t0 + 20_000,
+          endedAtMs: t0 + 50_000,
+          durationMs: 30_000,
+          outcome: "completed",
+          background: false,
+        },
+      ],
+      { preset: "all" },
+      { nowMs: t0 + 180_000, timeZone: "UTC", editorRecords: [...switched, ...idleFlushed] },
+    );
+
+    expect(report.totals.wallClockMs).toBe(30_000);
+    expect(report.totals.codingMs).toBe(45_000);
+    expect(report.totals.totalWorkMs).toBe(60_000);
+    expect(report.totals.codingEventCount).toBe(4);
+    expect(report.byLanguage.map((l) => l.language)).toEqual(["typescript", "css"]);
+    expect(formatStandupDigest(report)).toContain("Editor Coding (Keyboard)");
   });
 });

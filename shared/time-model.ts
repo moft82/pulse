@@ -34,6 +34,27 @@ export const TurnRecordSchema = z.object({
 });
 export type TurnRecord = z.infer<typeof TurnRecordSchema>;
 
+export const EditorActivityRecordSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  projectName: z.string(),
+  projectRoot: z.string(),
+  editor: z.string().default("vscode"),
+  language: z.string().default("plaintext"),
+  startedAtMs: z.number().int().nonnegative(),
+  endedAtMs: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative(),
+  eventCount: z.number().int().nonnegative().default(1),
+});
+export type EditorActivityRecord = z.infer<typeof EditorActivityRecordSchema>;
+
+export const LanguageCodingSliceSchema = z.object({
+  language: z.string(),
+  codingMs: z.number().nonnegative(),
+  eventCount: z.number().int().nonnegative(),
+});
+export type LanguageCodingSlice = z.infer<typeof LanguageCodingSliceSchema>;
+
 export const TimeRangePresetSchema = z.enum(["today", "7d", "30d", "month", "all", "custom"]);
 export type TimeRangePreset = z.infer<typeof TimeRangePresetSchema>;
 
@@ -86,6 +107,8 @@ export const DayTimeSliceSchema = z.object({
   activeTurnMs: z.number().nonnegative(),
   wallClockMs: z.number().nonnegative(),
   turnCount: z.number().int().nonnegative(),
+  codingMs: z.number().nonnegative().default(0),
+  totalWorkMs: z.number().nonnegative().default(0),
   totalTokens: z.number().nonnegative().default(0),
   estimatedCostUsd: z.number().nonnegative().default(0),
 });
@@ -99,6 +122,8 @@ export const ProjectTimeBreakdownSchema = z.object({
   groupName: z.string().nullable().default(null),
   activeTurnMs: z.number().nonnegative(),
   wallClockMs: z.number().nonnegative(),
+  codingMs: z.number().nonnegative().default(0),
+  totalWorkMs: z.number().nonnegative().default(0),
   wastedTurnMs: z.number().nonnegative().default(0),
   turnCount: z.number().int().nonnegative(),
   failedTurnCount: z.number().int().nonnegative(),
@@ -144,6 +169,9 @@ export const TimeReportSchema = z.object({
   totals: z.object({
     activeTurnMs: z.number().nonnegative(),
     wallClockMs: z.number().nonnegative(),
+    codingMs: z.number().nonnegative().default(0),
+    totalWorkMs: z.number().nonnegative().default(0),
+    codingEventCount: z.number().int().nonnegative().default(0),
     wastedTurnMs: z.number().nonnegative().default(0),
     turnCount: z.number().int().nonnegative(),
     failedTurnCount: z.number().int().nonnegative(),
@@ -172,6 +200,7 @@ export const TimeReportSchema = z.object({
     }),
   ),
   byModel: z.array(ModelTimeSliceSchema).default([]),
+  byLanguage: z.array(LanguageCodingSliceSchema).default([]),
 });
 export type TimeReport = z.infer<typeof TimeReportSchema>;
 

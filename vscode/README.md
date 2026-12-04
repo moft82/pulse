@@ -18,7 +18,8 @@ Works **100% standalone** (no external daemon required) across **Claude Code**, 
 - **Automatic Per-Project Time Tracking (Zero Setup)**:
   - Parses local **Claude Code** (`~/.claude/projects/**/*.jsonl`) and **Codex CLI** (`~/.codex/sessions/**/*.jsonl`) session transcripts automatically with mtime+size caching.
   - Captures **Antigravity (`agy`)** and **Grok** terminal sessions via VS Code's Terminal Shell Execution API.
-  - Unifies Git worktrees under one project root and deduplicates overlapping parallel intervals (`Wall-Clock` vs `Active AI`).
+  - Tracks **Keyboard & Editor Coding Activity** via official editor events (`pulse.trackEditorActivity`, configurable `pulse.editorIdleTimeoutSeconds`) stored locally in `~/.pulse-vscode/editor-activity/*.jsonl` — logs only workspace, language ID, duration, and event count (zero keystrokes, code snippets, or filenames).
+  - Unifies Git worktrees under one project root and deduplicates overlapping parallel intervals (`Wall-Clock`, `Active AI`, `Editor Coding`, and `Combined Total Work`).
 - **Model Efficiency & Standup Digests**:
   - Compares per-model average turn time, turn count, and success rate (`%`).
   - One-click **Daily / 7-Day Standup Digest** copy for Slack or Notion, plus **Markdown, UTF-8 BOM CSV, and JSON** exports.

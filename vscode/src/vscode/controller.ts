@@ -13,6 +13,7 @@ import { FAMILIES, FAMILY_LABEL, type Family, type Usage } from "../../../shared
 import type { OpenCodexModelItem, OpenCodexTelemetrySummary } from "../../../shared/opencodex";
 import { policyOf } from "../../../shared/policy";
 import type { TimeExportFormat, TimeRangePreset, TimeReport } from "../../../shared/time-model";
+import { EditorActivityLedger } from "../core/editor-activity";
 import { OpenCodexLogScanner, fetchOpenCodexUsage, testAndListOpenCodexModels } from "../core/opencodex-client";
 import { detectInstalledFamilies, envForAccount, fetchQuotaForAccount } from "../core/quota-client";
 import { paseoCandidateDirs } from "../core/paths";
@@ -27,6 +28,7 @@ import {
 } from "../core/state";
 import { LocalTurnLedger, aggregateTimeReport } from "../core/time-engine";
 import { buildTimeExport } from "../core/time-export";
+import { EditorActivityTracker } from "./editor-tracker";
 import { registerTerminalTimeTracker, syncTerminalEnvironment } from "./terminal-tracker";
 import { LocalWebDashboardManager } from "./local-web";
 
@@ -55,9 +57,11 @@ export class PulseController implements vscode.Disposable {
   private readonly store = new PulseStateStore();
   private readonly scanner = new CliSessionScanner();
   private readonly ledger = new LocalTurnLedger();
+  private readonly editorLedger = new EditorActivityLedger();
   private readonly paseoLedger = new LocalTurnLedger(() => join(paseoCandidateDirs()[0]!, "time-ledger"));
   private readonly ocxScanner = new OpenCodexLogScanner();
   private readonly localWeb: LocalWebDashboardManager;
+  private readonly editorTracker: EditorActivityTracker;
   private readonly usage = new Map<string, Usage>();
   private readonly alertedAccounts = new Set<string>();
   private readonly disposables: vscode.Disposable[] = [];
@@ -87,6 +91,7 @@ export class PulseController implements vscode.Disposable {
       ? context.extension.packageJSON.version
       : "0.1.0";
     this.localWeb = new LocalWebDashboardManager(context.extensionPath, () => this.buildLocalWebSnapshot(), extVersion);
+    this.editorTracker = new EditorActivityTracker(this.editorLedger, () => void this.refreshStatusAndNotify());
 
     this.timeStatusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 90);
     this.timeStatusItem.command = "pulse.openDashboard";
@@ -98,6 +103,7 @@ export class PulseController implements vscode.Disposable {
 
     this.disposables.push(
       this.localWeb,
+      this.editorTracker,
       this.timeStatusItem,
       this.accountStatusItem,
       ...registerTerminalTimeTracker(this.ledger, () => this.state, () => void this.refreshStatusAndNotify()),
@@ -276,10 +282,11 @@ export class PulseController implements vscode.Disposable {
 
   async buildLocalWebSnapshot(): Promise<LocalDashboardSnapshot> {
     const state = this.state ?? (await this.store.read());
-    const [cliRecords, vscodeRecords, paseoRecords, ocxToday, ocx7d, ocx30d, ocxAll, gateway] = await Promise.all([
+    const [cliRecords, vscodeRecords, paseoRecords, editorRecords, ocxToday, ocx7d, ocx30d, ocxAll, gateway] = await Promise.all([
       this.scanner.scanAll(state.accounts, 35),
       this.ledger.loadAll(),
       this.paseoLedger.loadAll(),
+      this.getAllEditorRecords(),
       this.ocxScanner.scan("today").catch(() => null),
       this.ocxScanner.scan("7d").catch(() => null),
       this.ocxScanner.scan("30d").catch(() => null),
@@ -322,6 +329,9 @@ export class PulseController implements vscode.Disposable {
     const sanitizedRecords = [...dedup.values()]
       .sort((a, b) => a.startedAtMs - b.startedAtMs)
       .map((r) => ({ ...r, projectRoot: sanitizeProjectRoot(r.projectRoot) }));
+    const sanitizedEditor = editorRecords
+      .sort((a, b) => a.startedAtMs - b.startedAtMs)
+      .map((r) => ({ ...r, projectRoot: sanitizeProjectRoot(r.projectRoot) }));
 
     const ws = this.currentWorkspacePath();
     const extVersion = typeof this.context.extension?.packageJSON?.version === "string"
@@ -337,6 +347,7 @@ export class PulseController implements vscode.Disposable {
         claudeFiles: this.scanner.lastCounts.claudeFiles,
         codexFiles: this.scanner.lastCounts.codexFiles,
         ledgerFiles: this.ledger.lastFileCount + this.paseoLedger.lastFileCount,
+        editorFiles: this.editorLedger.lastFileCount,
         opencodexEntries: ocxAll?.rawEntries ?? 0,
         opencodexGatewayUrl: gateway.url,
         opencodexGatewayConnected: gateway.connected,
@@ -344,6 +355,7 @@ export class PulseController implements vscode.Disposable {
         vscodeLedgerDetected: this.ledger.lastFileCount > 0,
       },
       records: sanitizedRecords,
+      editorRecords: sanitizedEditor,
       openCodex: {
         summary: gateway.summary ?? ocx7d?.summary ?? null,
         summariesByRange: {
@@ -368,6 +380,12 @@ export class PulseController implements vscode.Disposable {
     this.reportPreset = preset;
     this.reportFamily = family;
     this.emitChange();
+  }
+
+  async getAllEditorRecords() {
+    const persisted = await this.editorLedger.loadAll();
+    const live = this.editorTracker.peekInFlight();
+    return live ? [...persisted, live] : persisted;
   }
 
   async getAllRecords() {
@@ -420,16 +438,17 @@ export class PulseController implements vscode.Disposable {
 
   async buildSnapshot(): Promise<DashboardSnapshot> {
     const state = this.state ?? (await this.store.read());
-    const [records, ocxLocal] = await Promise.all([
+    const [records, editorRecords, ocxLocal] = await Promise.all([
       this.getAllRecords(),
+      this.getAllEditorRecords(),
       this.ocxScanner.scan("7d").catch(() => null),
     ]);
-    const todayReport = aggregateTimeReport(records, { preset: "today" }, { projectGroups: state.projectGroups });
-    const weekReport = aggregateTimeReport(records, { preset: "7d" }, { projectGroups: state.projectGroups });
+    const todayReport = aggregateTimeReport(records, { preset: "today" }, { projectGroups: state.projectGroups, editorRecords });
+    const weekReport = aggregateTimeReport(records, { preset: "7d" }, { projectGroups: state.projectGroups, editorRecords });
     const activeReport = aggregateTimeReport(
       records,
       { preset: this.reportPreset, ...(this.reportFamily === "all" ? {} : { family: this.reportFamily }) },
-      { projectGroups: state.projectGroups },
+      { projectGroups: state.projectGroups, editorRecords },
     );
     const ocxUrl = this.opencodexConfig().url;
 
@@ -457,9 +476,13 @@ export class PulseController implements vscode.Disposable {
 
   async refreshStatusAndNotify(): Promise<void> {
     const state = this.state ?? (await this.store.read());
-    const records = await this.getAllRecords();
-    const todayReport = aggregateTimeReport(records, { preset: "today" }, { projectGroups: state.projectGroups });
-    this.timeStatusItem.text = `$(pulse) ${formatDurationMs(todayReport.totals.wallClockMs)}`;
+    const [records, editorRecords] = await Promise.all([this.getAllRecords(), this.getAllEditorRecords()]);
+    const todayReport = aggregateTimeReport(records, { preset: "today" }, { projectGroups: state.projectGroups, editorRecords });
+    this.timeStatusItem.text = `$(pulse) ${formatDurationMs(todayReport.totals.totalWorkMs)}`;
+    this.timeStatusItem.tooltip =
+      todayReport.totals.codingMs > 0
+        ? `Pulse AI — Today Total: ${formatDurationMs(todayReport.totals.totalWorkMs)} (Coding: ${formatDurationMs(todayReport.totals.codingMs)} · AI: ${formatDurationMs(todayReport.totals.wallClockMs)})`
+        : "Pulse AI — Today's project AI time (click to open dashboard)";
 
     const ws = this.currentWorkspacePath();
     const primary = resolveActiveAccount(state, "claude", ws) ?? resolveActiveAccount(state, "codex", ws);
@@ -588,8 +611,8 @@ export class PulseController implements vscode.Disposable {
 
   async copyDigest(preset: "today" | "7d"): Promise<void> {
     const state = this.state ?? (await this.store.read());
-    const records = await this.getAllRecords();
-    const report = aggregateTimeReport(records, { preset }, { projectGroups: state.projectGroups });
+    const [records, editorRecords] = await Promise.all([this.getAllRecords(), this.getAllEditorRecords()]);
+    const report = aggregateTimeReport(records, { preset }, { projectGroups: state.projectGroups, editorRecords });
     const digest = formatStandupDigest(report);
     await vscode.env.clipboard.writeText(digest);
     void vscode.window.showInformationMessage(
@@ -613,11 +636,11 @@ export class PulseController implements vscode.Disposable {
     if (!chosenFormat) return;
 
     const state = this.state ?? (await this.store.read());
-    const records = await this.getAllRecords();
+    const [records, editorRecords] = await Promise.all([this.getAllRecords(), this.getAllEditorRecords()]);
     const report = aggregateTimeReport(
       records,
       { preset: this.reportPreset, ...(this.reportFamily === "all" ? {} : { family: this.reportFamily }) },
-      { projectGroups: state.projectGroups },
+      { projectGroups: state.projectGroups, editorRecords },
     );
     const res = await buildTimeExport({
       report,

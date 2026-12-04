@@ -105,6 +105,7 @@ describe("Pulse AI local web server & CLI scanner", () => {
           claudeFiles: 0,
           codexFiles: 0,
           ledgerFiles: 0,
+          editorFiles: 0,
           opencodexEntries: 0,
           opencodexGatewayUrl: null,
           opencodexGatewayConnected: false,
@@ -112,6 +113,7 @@ describe("Pulse AI local web server & CLI scanner", () => {
           vscodeLedgerDetected: false,
         },
         records: [],
+        editorRecords: [],
         openCodex: {
           summary: null,
           summariesByRange: { today: null, "7d": null, "30d": null, all: null },
@@ -348,6 +350,53 @@ describe("Pulse AI local web server & CLI scanner", () => {
 
     expect(snap.openCodex.summariesByRange["7d"]?.totalTokens).toBe(7_200);
     expect(snap.openCodex.summariesByRange["7d"]?.cacheHitRatePct).toBeCloseTo(66.7, 1);
+  });
+
+  it("scans privacy-safe editor-activity JSONL heartbeats from ~/.pulse-vscode/editor-activity", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pulse-editor-scan-"));
+    tempDirs.push(root);
+    const vscodeHome = join(root, "pulse-vscode");
+    const edDir = join(vscodeHome, "editor-activity");
+    await mkdir(edDir, { recursive: true });
+
+    const nowMs = Date.now();
+    await writeFile(
+      join(edDir, "2026-12.jsonl"),
+      [
+        JSON.stringify({
+          id: "ed-scan-1",
+          projectId: "proj-pulse",
+          projectName: "pulse",
+          projectRoot: join(homedir(), "work", "pulse"),
+          editor: "cursor",
+          language: "typescript",
+          startedAtMs: nowMs - 180_000,
+          endedAtMs: nowMs - 60_000,
+          durationMs: 120_000,
+          eventCount: 42,
+        }),
+        "{broken jsonl line",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const scanner = new LocalTelemetryScanner({
+      claudeDirs: [join(root, "absent-claude")],
+      codexDirs: [join(root, "absent-codex")],
+      ledgerDirs: [join(root, "absent-ledger")],
+      pulseVscodeHome: vscodeHome,
+      opencodexUsagePath: join(root, "absent-ocx.jsonl"),
+      paseoRoot: join(root, "absent-paseo"),
+      disableGateway: true,
+    });
+
+    const snap = await scanner.scan();
+    expect(snap.sources.editorFiles).toBe(1);
+    expect(snap.editorRecords).toHaveLength(1);
+    expect(snap.editorRecords[0]?.language).toBe("typescript");
+    expect(snap.editorRecords[0]?.editor).toBe("cursor");
+    expect(snap.editorRecords[0]?.projectRoot).toBe("~/work/pulse");
+    expect(snap.editorRecords[0]?.durationMs).toBe(120_000);
   });
 
   it("extracts deduplicated Claude tokens (1h vs 5m cache) and Codex delta tokens with API cost estimation", async () => {

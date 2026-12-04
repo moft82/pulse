@@ -227,6 +227,9 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         todayCost: "Today Cost",
         weekCost: "7d Est. Cost",
         cacheSaved: "Cache saved",
+        codingCard: "Editor Coding (Keyboard)",
+        combinedTotal: "Combined Total",
+        topLangs: "Languages",
       },
       ko: {
         overview: "오늘 현황",
@@ -263,6 +266,9 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         todayCost: "오늘 예상 비용",
         weekCost: "7일 예상 비용",
         cacheSaved: "캐시 절감",
+        codingCard: "키보드·에디터 코딩",
+        combinedTotal: "통합 작업시간",
+        topLangs: "사용 언어",
       },
       ja: {
         overview: "今日の概要",
@@ -299,6 +305,9 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         todayCost: "今日の推定",
         weekCost: "7日間推定",
         cacheSaved: "キャッシュ節約",
+        codingCard: "キーボード・実装時間",
+        combinedTotal: "統合実働時間",
+        topLangs: "言語別",
       },
       zh: {
         overview: "今日概览",
@@ -335,6 +344,9 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         todayCost: "今日预估",
         weekCost: "7日预估",
         cacheSaved: "缓存节省",
+        codingCard: "键盘与编辑器编码",
+        combinedTotal: "合并总工时",
+        topLangs: "语言分布",
       },
     };
 
@@ -401,6 +413,18 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         body += '<button class="btn primary" data-action="copyDigest" data-preset="today">' + t.copyToday + '</button>';
         body += '<button class="btn" data-action="copyDigest" data-preset="7d">' + t.copyWeek + '</button>';
         body += '</div></div></div>';
+
+        if ((r.totals.codingMs || 0) > 0 || (w.totals.codingMs || 0) > 0) {
+          body += '<div class="card"><div class="title">' + t.codingCard + '</div>';
+          body += '<div class="kpi-grid">';
+          body += '<div><div class="muted">' + t.codingCard + '</div><div class="kpi-val num">' + fmtMs(r.totals.codingMs) + '</div><div class="muted num">7d ' + fmtMs(w.totals.codingMs) + '</div></div>';
+          body += '<div><div class="muted">' + t.combinedTotal + '</div><div class="kpi-val num">' + fmtMs(r.totals.totalWorkMs) + '</div><div class="muted num">7d ' + fmtMs(w.totals.totalWorkMs) + '</div></div>';
+          body += '</div>';
+          if (w.byLanguage && w.byLanguage.length) {
+            body += '<div class="muted">' + t.topLangs + ': ' + w.byLanguage.slice(0, 4).map((l) => '<span class="badge">' + esc(l.language) + ' ' + fmtMs(l.codingMs) + '</span>').join(' ') + '</div>';
+          }
+          body += '</div>';
+        }
 
         if ((r.totals.totalTokens || 0) > 0 || (w.totals.totalTokens || 0) > 0) {
           body += '<div class="card"><div class="title">' + t.apiCostCard + '</div>';
@@ -490,6 +514,15 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         body += '<button class="btn" data-action="exportReport" data-format="csv">CSV</button>';
         body += '<button class="btn" data-action="exportReport" data-format="json">JSON</button>';
         body += '</div></div></div>';
+
+        if ((rep.totals.codingMs || 0) > 0) {
+          body += '<div class="card"><div class="row"><span class="title">' + t.codingCard + '</span><span class="badge accent num">' + t.combinedTotal + ' ' + fmtMs(rep.totals.totalWorkMs) + '</span></div>';
+          body += '<div class="row num muted"><span>' + t.codingCard + ': ' + fmtMs(rep.totals.codingMs) + '</span><span>AI: ' + fmtMs(rep.totals.wallClockMs) + '</span></div>';
+          if (rep.byLanguage && rep.byLanguage.length) {
+            body += '<div class="muted">' + rep.byLanguage.slice(0, 5).map((l) => '<span class="badge">' + esc(l.language) + ' ' + fmtMs(l.codingMs) + '</span>').join(' ') + '</div>';
+          }
+          body += '</div>';
+        }
 
         if ((rep.totals.totalTokens || 0) > 0) {
           body += '<div class="card"><div class="row"><span class="title">' + t.apiCostCard + '</span><span class="badge accent num">~' + fmtUsd(rep.totals.estimatedCostUsd) + '</span></div>';

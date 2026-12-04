@@ -143,6 +143,11 @@ export function formatTimeMarkdown(report: TimeReport): { content: string; rowCo
     `- **Total Wall-Clock Time (dedup)**: ${formatDurationMs(report.totals.wallClockMs)} (${formatHms(report.totals.wallClockMs)})`,
     `- **Total Active AI Turn Time**: ${formatDurationMs(report.totals.activeTurnMs)} (${report.totals.turnCount} turns, avg ${formatDurationMs(report.totals.avgTurnMs)}/turn)`,
     `- **Failed Turns / Wasted Time**: ${report.totals.failedTurnCount} (${failPct}%, ${formatDurationMs(report.totals.wastedTurnMs)})`,
+    ...(report.totals.codingMs > 0
+      ? [
+          `- **Editor Coding (Keyboard)**: ${formatDurationMs(report.totals.codingMs)} · **Combined Total (dedup)**: ${formatDurationMs(report.totals.totalWorkMs)}`,
+        ]
+      : []),
     ...(report.totals.totalTokens > 0
       ? [
           `- **Tokens & Est. API Cost**: ${formatTokensCompact(report.totals.totalTokens)} (~${formatUsd(report.totals.estimatedCostUsd)}${report.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(report.totals.cacheSavingsUsd)} saved by cache` : ""})`,

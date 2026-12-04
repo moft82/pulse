@@ -13,7 +13,12 @@ import {
   type OpenCodexRange,
   type OpenCodexTelemetrySummary,
 } from "../../shared/opencodex";
-import { TurnRecordSchema, type TurnRecord } from "../../shared/time-model";
+import {
+  EditorActivityRecordSchema,
+  TurnRecordSchema,
+  type EditorActivityRecord,
+  type TurnRecord,
+} from "../../shared/time-model";
 import {
   addTurnTokenUsage,
   createTurnTokenAccumulator,
@@ -41,6 +46,7 @@ export interface LocalScannerOptions {
   claudeDirs?: readonly string[];
   codexDirs?: readonly string[];
   ledgerDirs?: readonly string[];
+  editorActivityDirs?: readonly string[];
   opencodexUsagePath?: string;
   paseoRoot?: string;
   pulseVscodeHome?: string;
@@ -62,6 +68,12 @@ interface FileCacheEntry {
   mtimeMs: number;
   size: number;
   records: TurnRecord[];
+}
+
+interface EditorFileCacheEntry {
+  mtimeMs: number;
+  size: number;
+  records: EditorActivityRecord[];
 }
 
 interface OpenCodexCacheEntry {
@@ -466,6 +478,7 @@ export class LocalTelemetryScanner {
   private readonly options: LocalScannerOptions;
   private readonly sessionCache = new Map<string, FileCacheEntry>();
   private readonly ledgerCache = new Map<string, FileCacheEntry>();
+  private readonly editorCache = new Map<string, EditorFileCacheEntry>();
   private readonly gitResolver = new GitProjectResolver();
   private ocxCache: OpenCodexCacheEntry | null = null;
   private gatewayCache: GatewayProbeState | null = null;
@@ -638,6 +651,62 @@ export class LocalTelemetryScanner {
     return { records: out, ledgerFiles, vscodeLedgerDetected };
   }
 
+  private async scanEditorActivityDirs(): Promise<{ records: EditorActivityRecord[]; editorFiles: number }> {
+    const dirs: string[] = [];
+    if (this.options.editorActivityDirs) {
+      for (const d of this.options.editorActivityDirs) dirs.push(resolve(d));
+    } else {
+      dirs.push(join(this.defaultPulseVscodeHome(), "editor-activity"));
+    }
+
+    const out: EditorActivityRecord[] = [];
+    let editorFiles = 0;
+
+    for (const dir of dirs) {
+      let names: string[];
+      try {
+        names = (await readdir(dir)).filter((n) => n.endsWith(".jsonl")).sort();
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        const file = join(dir, name);
+        let info;
+        try {
+          info = await stat(file);
+        } catch {
+          continue;
+        }
+        editorFiles += 1;
+        const cached = this.editorCache.get(file);
+        if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+          out.push(...cached.records);
+          continue;
+        }
+        const raw = await readFile(file, "utf8").catch(() => "");
+        const parsed: EditorActivityRecord[] = [];
+        for (const line of raw.split("\n")) {
+          if (!line.trim()) continue;
+          try {
+            const res = EditorActivityRecordSchema.safeParse(JSON.parse(line));
+            if (res.success) {
+              parsed.push({
+                ...res.data,
+                projectRoot: sanitizeProjectRoot(res.data.projectRoot),
+              });
+            }
+          } catch {
+            // Ignore malformed JSONL lines
+          }
+        }
+        this.editorCache.set(file, { mtimeMs: info.mtimeMs, size: info.size, records: parsed });
+        out.push(...parsed);
+      }
+    }
+
+    return { records: out, editorFiles };
+  }
+
   private async scanOpenCodexLocal(): Promise<OpenCodexCacheEntry | null> {
     const ocxHome = process.env.OPENCODEX_HOME?.trim() ? resolve(process.env.OPENCODEX_HOME.trim()) : join(homedir(), ".opencodex");
     const file = this.options.opencodexUsagePath ? resolve(this.options.opencodexUsagePath) : join(ocxHome, "usage.jsonl");
@@ -775,9 +844,10 @@ export class LocalTelemetryScanner {
     const lookbackDays = this.options.lookbackDays ?? DEFAULT_LOOKBACK_DAYS;
     const minMtimeMs = Date.now() - lookbackDays * 86_400_000;
 
-    const [homes, ledgerRes, ocxLocal, gateway] = await Promise.all([
+    const [homes, ledgerRes, editorRes, ocxLocal, gateway] = await Promise.all([
       this.discoverHomes(),
       this.scanLedgerDirs(),
+      this.scanEditorActivityDirs(),
       this.scanOpenCodexLocal(),
       this.probeGateway(),
     ]);
@@ -841,6 +911,11 @@ export class LocalTelemetryScanner {
     };
 
     const records = [...dedup.values()].sort((a, b) => a.startedAtMs - b.startedAtMs);
+    const editorDedup = new Map<string, EditorActivityRecord>();
+    for (const er of editorRes.records) {
+      if (!editorDedup.has(er.id)) editorDedup.set(er.id, er);
+    }
+    const editorRecords = [...editorDedup.values()].sort((a, b) => a.startedAtMs - b.startedAtMs);
 
     return {
       mode: "local-server",
@@ -851,6 +926,7 @@ export class LocalTelemetryScanner {
         claudeFiles,
         codexFiles,
         ledgerFiles: ledgerRes.ledgerFiles,
+        editorFiles: editorRes.editorFiles,
         opencodexEntries: ocxLocal?.rawEntries ?? 0,
         opencodexGatewayUrl: gateway.url,
         opencodexGatewayConnected: gateway.connected,
@@ -858,6 +934,7 @@ export class LocalTelemetryScanner {
         vscodeLedgerDetected: ledgerRes.vscodeLedgerDetected,
       },
       records,
+      editorRecords,
       openCodex: {
         summary: gateway.summary ?? emptyRanges["7d"],
         summariesByRange: emptyRanges,

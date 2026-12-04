@@ -22,6 +22,10 @@ export function ledgerDir(): string {
   return join(pulseHome(), "time-ledger");
 }
 
+export function editorActivityDir(): string {
+  return join(pulseHome(), "editor-activity");
+}
+
 export function exportsDir(): string {
   return join(pulseHome(), "exports");
 }

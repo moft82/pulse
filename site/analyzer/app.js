@@ -9,6 +9,7 @@ import {
   formatTimeMarkdown,
   formatTokensCompact,
   formatUsd,
+  generateSampleEditorRecords,
   generateSampleRecords,
   normalizeOpenCodexUrl,
   parseAnyJsonl,
@@ -42,6 +43,7 @@ const I18N = {
     liveSrcClaude: "Claude {n} files",
     liveSrcCodex: "Codex {n} files",
     liveSrcLedger: "Ledger {n} files",
+    liveSrcEditor: "Editor {n} files",
     liveSrcOcx: "ocx {n} req",
     liveBanner: "Live local mode · {turns} turns loaded automatically from your machine (0 bytes sent externally).",
     liveEmpty: "Connected to local Pulse server, but no Claude, Codex, OpenCodex, or Pulse session files were found yet. Run a CLI session or import files below.",
@@ -88,6 +90,16 @@ const I18N = {
     kpiSourceSample: "Sample Demo",
     kpiSourceLocal: "Local Browser",
     kpiScopeSub: "{days} active day(s)",
+    codingCardTitle: "Editor Keyboard & Combined Work Time",
+    codingCardBadge: "Zero-Keystroke Privacy Telemetry",
+    kpiCoding: "Editor Coding (Keyboard)",
+    kpiCodingSub: "{events} activity events",
+    kpiTotalWork: "Combined Work (dedup)",
+    kpiTotalWorkSub: "AI + Keyboard union",
+    kpiTopLang: "Top Language",
+    kpiTopLangSub: "{count} language(s) active",
+    kpiCodingShare: "Coding Share",
+    kpiCodingShareSub: "{overlap} parallel w/ AI",
     costCardTitle: "Token Usage & Est. API Cost",
     costCardBadge: "API-Equivalent Pricing",
     kpiApiCost: "Est. API Cost",
@@ -100,6 +112,7 @@ const I18N = {
     chartTitle: "Daily Wall-Clock vs Active AI",
     chartLegendWall: "Wall-Clock (dedup)",
     chartLegendActive: "Active AI (sum)",
+    chartLegendCoding: "Editor Coding",
     projectsTitle: "Projects",
     projectsHint: "Click a project to filter",
     modelsTitle: "Model Efficiency",
@@ -113,6 +126,7 @@ const I18N = {
     colProject: "Project",
     colWall: "Wall",
     colActive: "Active AI",
+    colCoding: "Coding",
     colTurns: "Turns",
     colSuccess: "Success",
     colAvg: "Avg",
@@ -147,6 +161,7 @@ const I18N = {
     liveSrcClaude: "Claude 파일 {n}개",
     liveSrcCodex: "Codex 파일 {n}개",
     liveSrcLedger: "장부 {n}개",
+    liveSrcEditor: "에디터 {n}개",
     liveSrcOcx: "ocx {n}건",
     liveBanner: "로컬 실시간 대시보드 · 이 PC에서 총 {turns}턴을 자동 스캔했습니다 (외부 전송 0바이트).",
     liveEmpty: "로컬 Pulse 서버에 연결되었지만 아직 Claude·Codex·OpenCodex 세션 파일이 없습니다. CLI를 실행하거나 아래에서 파일을 직접 올려 보세요.",
@@ -193,6 +208,16 @@ const I18N = {
     kpiSourceSample: "샘플 데모",
     kpiSourceLocal: "로컬 파일",
     kpiScopeSub: "활동 {days}일",
+    codingCardTitle: "에디터 키보드 코딩 · 통합 실작업시간",
+    codingCardBadge: "키 내용 저장 안 함 · 프라이버시 보호",
+    kpiCoding: "에디터 코딩 (키보드·입력)",
+    kpiCodingSub: "활성 입력 이벤트 {events}회",
+    kpiTotalWork: "AI + 코딩 통합시간 (중복제거)",
+    kpiTotalWorkSub: "AI 턴과 에디터 코딩 합집합",
+    kpiTopLang: "주력 언어",
+    kpiTopLangSub: "활성 언어 {count}개",
+    kpiCodingShare: "직접 코딩 비중",
+    kpiCodingShareSub: "AI와 동시 작업 {overlap}",
     costCardTitle: "토큰 사용량 & API 환산 예상 비용",
     costCardBadge: "API 종량제 기준 추정",
     kpiApiCost: "예상 API 비용",
@@ -205,6 +230,7 @@ const I18N = {
     chartTitle: "일별 체류시간 vs AI 가동시간",
     chartLegendWall: "체류시간 (중복 제거)",
     chartLegendActive: "AI 합계",
+    chartLegendCoding: "에디터 코딩",
     projectsTitle: "프로젝트별 투입 시간",
     projectsHint: "프로젝트를 클릭하면 필터링됩니다",
     modelsTitle: "모델별 효율 비교",
@@ -218,6 +244,7 @@ const I18N = {
     colProject: "프로젝트",
     colWall: "체류",
     colActive: "AI 합계",
+    colCoding: "코딩",
     colTurns: "턴",
     colSuccess: "성공률",
     colAvg: "평균",
@@ -252,6 +279,7 @@ const I18N = {
     liveSrcClaude: "Claude {n}件",
     liveSrcCodex: "Codex {n}件",
     liveSrcLedger: "台帳 {n}件",
+    liveSrcEditor: "エディタ {n}件",
     liveSrcOcx: "ocx {n}件",
     liveBanner: "ローカルリアルタイムモード · PCから{turns}ターンを自動読み込みしました（外部送信0バイト）。",
     liveEmpty: "ローカル Pulse サーバに接続しましたが、まだ Claude / Codex / OpenCodex ログが見つかりません。セッション実行後に更新してください。",
@@ -298,6 +326,16 @@ const I18N = {
     kpiSourceSample: "サンプルデモ",
     kpiSourceLocal: "ローカル読込",
     kpiScopeSub: "稼働 {days}日",
+    codingCardTitle: "エディタ入力 · 統合実作業時間",
+    codingCardBadge: "キー内容非保存 · プライバシー保護",
+    kpiCoding: "エディタ入力時間",
+    kpiCodingSub: "入力イベント {events}件",
+    kpiTotalWork: "AI+コード統合時間 (重複除外)",
+    kpiTotalWorkSub: "AIターンとコード入力の和集合",
+    kpiTopLang: "主要言語",
+    kpiTopLangSub: "使用言語 {count}件",
+    kpiCodingShare: "手動コード比率",
+    kpiCodingShareSub: "AI並列作業 {overlap}",
     costCardTitle: "トークン使用量・API換算コスト",
     costCardBadge: "API従量課金換算",
     kpiApiCost: "推定APIコスト",
@@ -310,6 +348,7 @@ const I18N = {
     chartTitle: "日別 実滞在時間 vs AI稼働時間",
     chartLegendWall: "実滞在時間 (重複除外)",
     chartLegendActive: "AI稼働合計",
+    chartLegendCoding: "エディタ入力",
     projectsTitle: "プロジェクト別内訳",
     projectsHint: "クリックで絞り込み",
     modelsTitle: "モデル効率比較",
@@ -323,6 +362,7 @@ const I18N = {
     colProject: "プロジェクト",
     colWall: "滞在",
     colActive: "AI合計",
+    colCoding: "コード",
     colTurns: "ターン",
     colSuccess: "成功率",
     colAvg: "平均",
@@ -357,6 +397,7 @@ const I18N = {
     liveSrcClaude: "Claude {n} 个文件",
     liveSrcCodex: "Codex {n} 个文件",
     liveSrcLedger: "账本 {n} 个",
+    liveSrcEditor: "编辑器 {n} 个",
     liveSrcOcx: "ocx {n} 次",
     liveBanner: "本地实时模式 · 已从本机自动加载 {turns} 条轮次（零外部网络上传）。",
     liveEmpty: "已连接本地 Pulse 服务，但暂未发现 Claude、Codex 或 OpenCodex 会话日志。",
@@ -403,6 +444,16 @@ const I18N = {
     kpiSourceSample: "示例数据",
     kpiSourceLocal: "本地文件",
     kpiScopeSub: "活跃 {days} 天",
+    codingCardTitle: "编辑器输入 · 综合工时",
+    codingCardBadge: "不记录按键内容 · 隐私安全",
+    kpiCoding: "编辑器编码时长",
+    kpiCodingSub: "活动事件 {events} 次",
+    kpiTotalWork: "AI + 编码总工时（去重）",
+    kpiTotalWorkSub: "AI 轮次与键盘编码并集",
+    kpiTopLang: "主力语言",
+    kpiTopLangSub: "使用语言 {count} 种",
+    kpiCodingShare: "手写编码占比",
+    kpiCodingShareSub: "与 AI 并行 {overlap}",
     costCardTitle: "Token 用量与按 API 计费估算",
     costCardBadge: "API 等价费率估算",
     kpiApiCost: "预估 API 费用",
@@ -415,6 +466,7 @@ const I18N = {
     chartTitle: "每日实际耗时 vs AI 累计耗时",
     chartLegendWall: "实际耗时（去重）",
     chartLegendActive: "AI 累计耗时",
+    chartLegendCoding: "编辑器编码",
     projectsTitle: "项目分布",
     projectsHint: "点击项目可筛选",
     modelsTitle: "模型效率对比",
@@ -428,6 +480,7 @@ const I18N = {
     colProject: "项目",
     colWall: "实际",
     colActive: "AI 累计",
+    colCoding: "编码",
     colTurns: "轮次",
     colSuccess: "成功率",
     colAvg: "平均",
@@ -512,13 +565,14 @@ const state = {
   liveGeneratedAt: null,
   liveFirstLoadDone: false,
   records: [],
+  editorRecords: [],
   opencodexEntries: [],
   opencodexReport: null,
   opencodexSummariesByRange: null,
   opencodexModels: [],
   opencodexStatus: null,
   filesScanned: 0,
-  formatCounts: { claude: 0, codex: 0, "pulse-ledger": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 },
+  formatCounts: { claude: 0, codex: 0, "pulse-ledger": 0, "editor-activity": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 },
   preset: "7d",
   family: "all",
   projectId: null,
@@ -544,6 +598,7 @@ async function refreshLiveSnapshot() {
     state.mode = "live";
     state.liveOrigin = data.origin === "vscode" || data.origin === "cli" ? data.origin : state.liveOrigin;
     state.records = Array.isArray(data.records) ? data.records : [];
+    state.editorRecords = Array.isArray(data.editorRecords) ? data.editorRecords : [];
     state.liveSources = data.sources ?? null;
     state.liveGeneratedAt = data.generatedAt ?? new Date().toISOString();
     state.liveError = null;
@@ -557,8 +612,12 @@ async function refreshLiveSnapshot() {
 
     if (!state.liveFirstLoadDone) {
       state.liveFirstLoadDone = true;
-      if (state.records.length > 0 && aggregateTimeReport(state.records, { preset: "7d" }).totals.turnCount === 0) {
-        state.preset = aggregateTimeReport(state.records, { preset: "30d" }).totals.turnCount > 0 ? "30d" : "all";
+      if (state.records.length > 0 || state.editorRecords.length > 0) {
+        const rep7d = aggregateTimeReport(state.records, { preset: "7d" }, { editorRecords: state.editorRecords });
+        if (rep7d.totals.turnCount === 0 && rep7d.totals.codingMs === 0) {
+          const rep30d = aggregateTimeReport(state.records, { preset: "30d" }, { editorRecords: state.editorRecords });
+          state.preset = rep30d.totals.turnCount > 0 || rep30d.totals.codingMs > 0 ? "30d" : "all";
+        }
       }
     }
   } catch (err) {
@@ -580,12 +639,13 @@ function startLivePolling() {
 function loadSample() {
   state.mode = "sample";
   state.records = generateSampleRecords();
+  state.editorRecords = generateSampleEditorRecords();
   state.opencodexEntries = [];
   state.opencodexReport = null;
   state.opencodexModels = [];
   state.opencodexStatus = null;
   state.filesScanned = 0;
-  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
+  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, "editor-activity": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
   state.projectId = null;
   state.notice = null;
   render();
@@ -594,12 +654,13 @@ function loadSample() {
 function clearRecords() {
   state.mode = "local";
   state.records = [];
+  state.editorRecords = [];
   state.opencodexEntries = [];
   state.opencodexReport = null;
   state.opencodexModels = [];
   state.opencodexStatus = null;
   state.filesScanned = 0;
-  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
+  state.formatCounts = { claude: 0, codex: 0, "pulse-ledger": 0, "editor-activity": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
   state.projectId = null;
   state.notice = null;
   render();
@@ -615,9 +676,11 @@ async function ingestFiles(fileItems) {
   }
 
   const dedup = new Map();
+  const edDedup = new Map();
   const ocxDedup = new Map();
   if (state.mode === "local") {
     for (const r of state.records) dedup.set(r.id, r);
+    for (const er of state.editorRecords) edDedup.set(er.id, er);
     for (const e of state.opencodexEntries) ocxDedup.set(e.id, e);
   }
 
@@ -626,7 +689,7 @@ async function ingestFiles(fileItems) {
   const counts =
     state.mode === "local"
       ? { ...state.formatCounts }
-      : { claude: 0, codex: 0, "pulse-ledger": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
+      : { claude: 0, codex: 0, "pulse-ledger": 0, "editor-activity": 0, "opencodex-jsonl": 0, "opencodex-report": 0, unknown: 0 };
   let newOcxReport = state.mode === "local" ? state.opencodexReport : null;
   let newOcxModels = state.mode === "local" ? [...state.opencodexModels] : [];
 
@@ -639,6 +702,14 @@ async function ingestFiles(fileItems) {
       if (!dedup.has(rec.id)) {
         dedup.set(rec.id, rec);
         addedAnything += 1;
+      }
+    }
+    if (res.editorRecords) {
+      for (const er of res.editorRecords) {
+        if (!edDedup.has(er.id)) {
+          edDedup.set(er.id, er);
+          addedAnything += 1;
+        }
       }
     }
     if (res.opencodexEntries) {
@@ -659,7 +730,7 @@ async function ingestFiles(fileItems) {
     }
   }
 
-  if (dedup.size === 0 && ocxDedup.size === 0 && !newOcxReport && newOcxModels.length === 0) {
+  if (dedup.size === 0 && edDedup.size === 0 && ocxDedup.size === 0 && !newOcxReport && newOcxModels.length === 0) {
     state.notice = { kind: "warn", text: I18N[state.locale].parseError };
     render();
     return;
@@ -668,6 +739,7 @@ async function ingestFiles(fileItems) {
   const wasLocal = state.mode === "local";
   state.mode = "local";
   state.records = [...dedup.values()];
+  state.editorRecords = [...edDedup.values()];
   state.opencodexEntries = [...ocxDedup.values()];
   state.opencodexReport = newOcxReport;
   state.opencodexModels = newOcxModels;
@@ -675,8 +747,10 @@ async function ingestFiles(fileItems) {
   state.formatCounts = counts;
   state.projectId = null;
   state.notice = addedAnything === 0 ? { kind: "info", text: I18N[state.locale].parseError } : null;
-  const probe7d = aggregateTimeReport(state.records, { preset: "7d" });
-  if (state.records.length > 0 && probe7d.totals.turnCount === 0) state.preset = "30d";
+  const probe7d = aggregateTimeReport(state.records, { preset: "7d" }, { editorRecords: state.editorRecords });
+  if ((state.records.length > 0 || state.editorRecords.length > 0) && probe7d.totals.turnCount === 0 && probe7d.totals.codingMs === 0) {
+    state.preset = "30d";
+  }
   render();
 }
 
@@ -686,7 +760,7 @@ function getEffectiveReport() {
     ...(state.family !== "all" ? { family: state.family } : {}),
     ...(state.projectId ? { projectId: state.projectId } : {}),
   };
-  const rawReport = aggregateTimeReport(state.records, filter);
+  const rawReport = aggregateTimeReport(state.records, filter, { editorRecords: state.editorRecords });
   const displayReport = state.anonymize ? anonymizeReport(rawReport).report : rawReport;
   return { rawReport, displayReport };
 }
@@ -968,6 +1042,7 @@ function updateStaticShellText() {
           `<span class="live-pill">${esc(fmt(t.liveSrcClaude, { n: s.claudeFiles ?? 0 }))}</span>`,
           `<span class="live-pill">${esc(fmt(t.liveSrcCodex, { n: s.codexFiles ?? 0 }))}</span>`,
           `<span class="live-pill">${esc(fmt(t.liveSrcLedger, { n: s.ledgerFiles ?? 0 }))}</span>`,
+          `<span class="live-pill ${(s.editorFiles ?? 0) > 0 ? "ok" : ""}">${esc(fmt(t.liveSrcEditor, { n: s.editorFiles ?? 0 }))}</span>`,
         ];
         if ((s.opencodexEntries ?? 0) > 0) {
           pills.push(`<span class="live-pill ok">${esc(fmt(t.liveSrcOcx, { n: s.opencodexEntries }))}</span>`);
@@ -1005,12 +1080,12 @@ function render() {
       : state.mode === "live" && state.liveError
         ? `<div class="banner warn">${esc(fmt(t.liveFetchError, { error: state.liveError }))}</div>`
         : state.mode === "live"
-          ? state.records.length === 0
+          ? state.records.length === 0 && state.editorRecords.length === 0
             ? `<div class="banner">${esc(t.liveEmpty)}</div>`
             : `<div class="banner ok">${esc(fmt(t.liveBanner, { turns: state.records.length }))}</div>`
           : state.mode === "sample"
             ? `<div class="banner info">${esc(t.sampleBanner)}</div>`
-            : state.records.length === 0
+            : state.records.length === 0 && state.editorRecords.length === 0
               ? `<div class="banner">${esc(t.emptyLocal)}</div>`
               : `<div class="banner ok">${esc(fmt(t.localBanner, { files: state.filesScanned, turns: state.records.length }))}</div>`;
 
@@ -1051,7 +1126,8 @@ function render() {
 
   // Daily Bar Chart
   const days = displayReport.byDay;
-  const maxDayMs = Math.max(1, ...days.map((d) => Math.max(d.wallClockMs, d.activeTurnMs)));
+  const hasCoding = (displayReport.totals.codingMs ?? 0) > 0;
+  const maxDayMs = Math.max(1, ...days.map((d) => Math.max(d.wallClockMs, d.activeTurnMs, d.codingMs ?? 0)));
   const chartHtml =
     days.length === 0
       ? `<div class="empty">${esc(t.noDataInRange)}</div>`
@@ -1060,12 +1136,14 @@ function render() {
             .map((d, i) => {
               const wallPct = Math.max(2, Math.round((d.wallClockMs / maxDayMs) * 100));
               const activePct = Math.max(2, Math.round((d.activeTurnMs / maxDayMs) * 100));
+              const codingPct = Math.max(2, Math.round(((d.codingMs ?? 0) / maxDayMs) * 100));
               const showLabel = days.length <= 10 || i === 0 || i === days.length - 1 || i % Math.ceil(days.length / 7) === 0;
-              const tooltip = `${d.date} · ${t.colWall} ${formatDurationMs(d.wallClockMs)} · ${t.colActive} ${formatDurationMs(d.activeTurnMs)} (${d.turnCount})`;
+              const tooltip = `${d.date} · ${t.colWall} ${formatDurationMs(d.wallClockMs)} · ${t.colActive} ${formatDurationMs(d.activeTurnMs)}${d.codingMs > 0 ? ` · ${t.colCoding} ${formatDurationMs(d.codingMs)}` : ""} (${d.turnCount})`;
               return `<div class="day-col" title="${esc(tooltip)}">
                 <div class="day-pair">
                   <div class="bar bar-wall" style="height:${wallPct}%"></div>
                   <div class="bar bar-active" style="height:${activePct}%"></div>
+                  ${hasCoding ? `<div class="bar bar-coding" style="height:${codingPct}%"></div>` : ""}
                 </div>
                 <span class="day-lbl">${showLabel ? esc(d.date.slice(5)) : ""}</span>
               </div>`;
@@ -1074,19 +1152,20 @@ function render() {
         </div>`;
 
   // Projects Breakdown
-  const maxProjMs = Math.max(1, ...displayReport.projects.map((p) => p.wallClockMs));
+  const maxProjMs = Math.max(1, ...displayReport.projects.map((p) => p.totalWorkMs ?? p.wallClockMs));
   const projectsHtml =
     displayReport.projects.length === 0
       ? `<div class="empty">${esc(t.noDataInRange)}</div>`
       : displayReport.projects
           .map((p) => {
-            const pct = Math.max(2, Math.round((p.wallClockMs / maxProjMs) * 100));
+            const pct = Math.max(2, Math.round(((p.totalWorkMs ?? p.wallClockMs) / maxProjMs) * 100));
             const failPct = p.turnCount > 0 ? Math.round((p.failedTurnCount / p.turnCount) * 100) : 0;
             const activeCls = state.projectId === p.projectId ? "selected" : "";
+            const codingPart = (p.codingMs ?? 0) > 0 ? ` · ${esc(formatDurationMs(p.codingMs))} coding` : "";
             return `<button type="button" class="proj-row ${activeCls}" data-project-id="${esc(p.projectId)}">
               <div class="proj-top">
                 <span class="proj-name">${esc(p.projectName)}</span>
-                <span class="num muted">${esc(formatDurationMs(p.wallClockMs))} wall · ${esc(formatDurationMs(p.activeTurnMs))} AI (${p.turnCount}${failPct > 0 ? `, ${failPct}% fail` : ""})${p.totalTokens > 0 ? ` · ${esc(formatTokensCompact(p.totalTokens))} · ~${esc(formatUsd(p.estimatedCostUsd))}` : ""}</span>
+                <span class="num muted">${esc(formatDurationMs(p.wallClockMs))} wall · ${esc(formatDurationMs(p.activeTurnMs))} AI (${p.turnCount}${failPct > 0 ? `, ${failPct}% fail` : ""})${codingPart}${p.totalTokens > 0 ? ` · ${esc(formatTokensCompact(p.totalTokens))} · ~${esc(formatUsd(p.estimatedCostUsd))}` : ""}</span>
               </div>
               <div class="track"><div class="fill" style="width:${pct}%"></div></div>
             </button>`;
@@ -1146,6 +1225,54 @@ function render() {
               <div class="muted">${esc(t.kpiCacheSavingsSub)}</div>
             </div>
           </div>
+        </div>`
+      : "";
+
+  const langs = displayReport.byLanguage ?? [];
+  const topLang = langs[0] ?? null;
+  const totalWork = displayReport.totals.totalWorkMs ?? displayReport.totals.wallClockMs;
+  const codingMs = displayReport.totals.codingMs ?? 0;
+  const codingSharePct = totalWork > 0 ? Math.min(100, Math.round((codingMs / totalWork) * 100)) : 0;
+  const overlapMs = Math.max(0, codingMs + displayReport.totals.wallClockMs - totalWork);
+  const codingCardHtml =
+    codingMs > 0
+      ? `<div class="card" id="coding-activity-card">
+          <div class="card-head">
+            <h2>${esc(t.codingCardTitle)}</h2>
+            <span class="fam-badge">${esc(t.codingCardBadge)}</span>
+          </div>
+          <div class="kpi-grid">
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiCoding)}</div>
+              <div class="kpi-val num" id="kpi-coding">${esc(formatDurationMs(codingMs))}</div>
+              <div class="muted num">${esc(fmt(t.kpiCodingSub, { events: displayReport.totals.codingEventCount ?? 0 }))}</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiTotalWork)}</div>
+              <div class="kpi-val num" id="kpi-total-work">${esc(formatDurationMs(totalWork))}</div>
+              <div class="muted">${esc(t.kpiTotalWorkSub)}</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiTopLang)}</div>
+              <div class="kpi-val" id="kpi-top-lang">${esc(topLang ? topLang.language : "-")}</div>
+              <div class="muted num">${esc(topLang ? `${formatDurationMs(topLang.codingMs)} · ${fmt(t.kpiTopLangSub, { count: langs.length })}` : "")}</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiCodingShare)}</div>
+              <div class="kpi-val num" id="kpi-coding-share">${codingSharePct}%</div>
+              <div class="muted num">${esc(fmt(t.kpiCodingShareSub, { overlap: formatDurationMs(overlapMs) }))}</div>
+            </div>
+          </div>
+          ${
+            langs.length > 0
+              ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px" id="coding-language-chips">
+                  ${langs
+                    .slice(0, 8)
+                    .map((l) => `<span class="fam-badge">${esc(l.language)} · ${esc(formatDurationMs(l.codingMs))}</span>`)
+                    .join("")}
+                </div>`
+              : ""
+          }
         </div>`
       : "";
 
@@ -1289,6 +1416,8 @@ function render() {
       </div>
     </div>
 
+    ${codingCardHtml}
+
     ${tokenCostCardHtml}
 
     <div class="card">
@@ -1297,6 +1426,7 @@ function render() {
         <div class="legend">
           <span><i class="swatch wall"></i>${esc(t.chartLegendWall)}</span>
           <span><i class="swatch active"></i>${esc(t.chartLegendActive)}</span>
+          ${hasCoding ? `<span><i class="swatch coding"></i>${esc(t.chartLegendCoding)}</span>` : ""}
         </div>
       </div>
       ${chartHtml}
@@ -1542,7 +1672,55 @@ function wireEvents() {
     });
 
     if (btn.id === "btn-copy-digest") {
-      const digest = formatStandupDigest(displayReport);
+      const langs = displayReport.byLanguage ?? [];
+  const topLang = langs[0] ?? null;
+  const totalWork = displayReport.totals.totalWorkMs ?? displayReport.totals.wallClockMs;
+  const codingMs = displayReport.totals.codingMs ?? 0;
+  const codingSharePct = totalWork > 0 ? Math.min(100, Math.round((codingMs / totalWork) * 100)) : 0;
+  const overlapMs = Math.max(0, codingMs + displayReport.totals.wallClockMs - totalWork);
+  const codingCardHtml =
+    codingMs > 0
+      ? `<div class="card" id="coding-activity-card">
+          <div class="card-head">
+            <h2>${esc(t.codingCardTitle)}</h2>
+            <span class="fam-badge">${esc(t.codingCardBadge)}</span>
+          </div>
+          <div class="kpi-grid">
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiCoding)}</div>
+              <div class="kpi-val num" id="kpi-coding">${esc(formatDurationMs(codingMs))}</div>
+              <div class="muted num">${esc(fmt(t.kpiCodingSub, { events: displayReport.totals.codingEventCount ?? 0 }))}</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiTotalWork)}</div>
+              <div class="kpi-val num" id="kpi-total-work">${esc(formatDurationMs(totalWork))}</div>
+              <div class="muted">${esc(t.kpiTotalWorkSub)}</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiTopLang)}</div>
+              <div class="kpi-val" id="kpi-top-lang">${esc(topLang ? topLang.language : "-")}</div>
+              <div class="muted num">${esc(topLang ? `${formatDurationMs(topLang.codingMs)} · ${fmt(t.kpiTopLangSub, { count: langs.length })}` : "")}</div>
+            </div>
+            <div class="card kpi">
+              <div class="muted">${esc(t.kpiCodingShare)}</div>
+              <div class="kpi-val num" id="kpi-coding-share">${codingSharePct}%</div>
+              <div class="muted num">${esc(fmt(t.kpiCodingShareSub, { overlap: formatDurationMs(overlapMs) }))}</div>
+            </div>
+          </div>
+          ${
+            langs.length > 0
+              ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:12px" id="coding-language-chips">
+                  ${langs
+                    .slice(0, 8)
+                    .map((l) => `<span class="fam-badge">${esc(l.language)} · ${esc(formatDurationMs(l.codingMs))}</span>`)
+                    .join("")}
+                </div>`
+              : ""
+          }
+        </div>`
+      : "";
+
+  const digest = formatStandupDigest(displayReport);
       try {
         await navigator.clipboard.writeText(digest);
         const orig = btn.textContent;

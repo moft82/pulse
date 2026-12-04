@@ -72,7 +72,7 @@ Both targets share the exact same [`shared/`](./shared) schemas, vendor policy g
 - **Overview Control Center**: Today's deduplicated project hours (`Wall-Clock`), `Active AI` turn time, 4-provider quota readiness, 7-day model reliability, and 1-click **Daily / 7-Day Standup Digest** copy.
 - **Per-Project Time Ledger**:
   - Unifies multiple Git worktrees under a single project root (`git rev-parse --git-common-dir`).
-  - Parallel-deduplicated `Wall-Clock` + cumulative `Active AI` turn time + midnight day splitting + multi-repo **Client / Task Groups**.
+  - Parallel-deduplicated `Wall-Clock` + cumulative `Active AI` turn time + **Privacy-Safe Keyboard & Editor Coding** (`pulse.trackEditorActivity`, WakaTime-style idle sessionizer recording only language/duration — zero keystrokes, code, or filenames) + combined deduplicated `totalWorkMs` + midnight day splitting + multi-repo **Client / Task Groups**.
   - Exports **Markdown**, **UTF-8 BOM CSV** (Excel-safe), and **JSON**.
 - **Model Efficiency Analytics**: Compares average turn duration, turn count, failed/wasted time, and success rate (`%`) across models and providers.
 - **Policy-Safe Multi-Account Routing**:

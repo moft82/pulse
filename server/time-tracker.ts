@@ -6,10 +6,13 @@ import type { PluginHandlerContext, PluginHookAgent } from "@getpaseo/plugin/ser
 import type { Family, ProjectGroup } from "../shared/model";
 import { estimateTokenCostUsd, roundUsd } from "../shared/pricing";
 import {
+  EditorActivityRecordSchema,
   TurnRecordSchema,
   type AccountTimeSlice,
   type DayTimeSlice,
+  type EditorActivityRecord,
   type GroupTimeBreakdown,
+  type LanguageCodingSlice,
   type ModelTimeSlice,
   type ProjectTimeBreakdown,
   type TimeFilter,
@@ -239,6 +242,47 @@ export interface AggregateOptions {
   defaultIncludeBackground?: boolean;
   /** Optional user-defined client/task groups combining multiple repositories. */
   projectGroups?: readonly ProjectGroup[];
+  /** Optional privacy-safe keyboard/editor coding heartbeat sessions. */
+  editorRecords?: readonly EditorActivityRecord[];
+}
+
+function clipEditorRecordToRange(record: EditorActivityRecord, range: ResolvedRange): EditorActivityRecord | null {
+  const start = range.fromMs !== null ? Math.max(record.startedAtMs, range.fromMs) : record.startedAtMs;
+  const end = range.toMs !== null ? Math.min(record.endedAtMs, range.toMs) : record.endedAtMs;
+  if (end <= start) return null;
+  const rawSpan = record.endedAtMs - record.startedAtMs;
+  const weight = rawSpan > 0 ? (end - start) / rawSpan : 1;
+  return {
+    ...record,
+    startedAtMs: start,
+    endedAtMs: end,
+    durationMs: end - start,
+    eventCount: Math.max(1, Math.round(record.eventCount * weight)),
+  };
+}
+
+function filterEditorRecords(
+  records: readonly EditorActivityRecord[],
+  filter: TimeFilter,
+  range: ResolvedRange,
+  projectGroups: readonly ProjectGroup[],
+): EditorActivityRecord[] {
+  if (filter.family || filter.accountId) return [];
+  const matched: EditorActivityRecord[] = [];
+  for (const record of records) {
+    if (filter.projectId && record.projectId !== filter.projectId) continue;
+    if (filter.groupId) {
+      const grp = matchProjectGroup(record.projectRoot, projectGroups);
+      if (filter.groupId === "__ungrouped__") {
+        if (grp !== null) continue;
+      } else if (grp?.id !== filter.groupId) {
+        continue;
+      }
+    }
+    const clipped = clipEditorRecordToRange(record, range);
+    if (clipped) matched.push(clipped);
+  }
+  return matched;
 }
 
 export function aggregateTimeReport(records: readonly TurnRecord[], filter: TimeFilter, options: AggregateOptions = {}): TimeReport {
@@ -246,13 +290,24 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
   const timeZone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
   const groupsConfig = options.projectGroups ?? [];
   const { range, matched } = filterTurnRecords(records, filter, nowMs, timeZone, options.defaultIncludeBackground ?? false, groupsConfig);
+  const matchedEditor = filterEditorRecords(options.editorRecords ?? [], filter, range, groupsConfig);
 
   // For `all`, derive periodDays from the observed span (at least 1 day).
   let periodDays = range.periodDays;
-  if (filter.preset === "all" && matched.length > 0) {
-    const minStart = Math.min(...matched.map((r) => r.startedAtMs));
-    const maxEnd = Math.max(...matched.map((r) => r.endedAtMs));
-    periodDays = Math.max(1, Math.ceil((maxEnd - minStart) / 86_400_000));
+  if (filter.preset === "all" && (matched.length > 0 || matchedEditor.length > 0)) {
+    let minStart = Infinity;
+    let maxEnd = -Infinity;
+    for (const r of matched) {
+      if (r.startedAtMs < minStart) minStart = r.startedAtMs;
+      if (r.endedAtMs > maxEnd) maxEnd = r.endedAtMs;
+    }
+    for (const r of matchedEditor) {
+      if (r.startedAtMs < minStart) minStart = r.startedAtMs;
+      if (r.endedAtMs > maxEnd) maxEnd = r.endedAtMs;
+    }
+    if (Number.isFinite(minStart) && Number.isFinite(maxEnd) && maxEnd > minStart) {
+      periodDays = Math.max(1, Math.ceil((maxEnd - minStart) / 86_400_000));
+    }
   }
 
   const allIntervals: Array<[number, number]> = [];
@@ -293,6 +348,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     activeTurnMs: number;
     wastedTurnMs: number;
     intervals: Array<[number, number]>;
+    codingIntervals: Array<[number, number]>;
+    codingEventCount: number;
     turnCount: number;
     failedTurnCount: number;
     lastActiveMs: number;
@@ -305,7 +362,7 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     cacheSavingsUsd: number;
     accounts: Map<string, { accountId: string | null; accountLabel: string; family: Family; activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number; totalTokens: number; estimatedCostUsd: number }>;
     models: Map<string, ModelAcc>;
-    days: Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; turnIds: Set<string>; totalTokens: number; estimatedCostUsd: number }>;
+    days: Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; codingIntervals: Array<[number, number]>; turnIds: Set<string>; totalTokens: number; estimatedCostUsd: number }>;
   }
 
   interface GroupAcc {
@@ -315,6 +372,7 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     activeTurnMs: number;
     wastedTurnMs: number;
     intervals: Array<[number, number]>;
+    codingIntervals: Array<[number, number]>;
     turnCount: number;
     failedTurnCount: number;
     totalTokens: number;
@@ -323,9 +381,12 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
 
   const projectsMap = new Map<string, ProjectAcc>();
   const groupsMap = new Map<string, GroupAcc>();
-  const globalDays = new Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; turnIds: Set<string>; totalTokens: number; estimatedCostUsd: number }>();
+  const globalDays = new Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; codingIntervals: Array<[number, number]>; turnIds: Set<string>; totalTokens: number; estimatedCostUsd: number }>();
   const familiesMap = new Map<Family, { activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number; totalTokens: number; estimatedCostUsd: number }>();
   const globalModels = new Map<string, ModelAcc>();
+  const languageMap = new Map<string, { intervals: Array<[number, number]>; eventCount: number }>();
+  const allCodingIntervals: Array<[number, number]> = [];
+  let totalCodingEventCount = 0;
 
   for (const rec of matched) {
     const recIn = rec.inputTokens ?? 0;
@@ -375,6 +436,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
         activeTurnMs: 0,
         wastedTurnMs: 0,
         intervals: [],
+        codingIntervals: [],
+        codingEventCount: 0,
         turnCount: 0,
         failedTurnCount: 0,
         lastActiveMs: 0,
@@ -440,6 +503,7 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
           activeTurnMs: 0,
           wastedTurnMs: 0,
           intervals: [],
+          codingIntervals: [],
           turnCount: 0,
           failedTurnCount: 0,
           totalTokens: 0,
@@ -517,7 +581,7 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
 
       let pDay = proj.days.get(slice.date);
       if (!pDay) {
-        pDay = { activeTurnMs: 0, intervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        pDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
         proj.days.set(slice.date, pDay);
       }
       pDay.activeTurnMs += sliceDuration;
@@ -528,7 +592,7 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
 
       let gDay = globalDays.get(slice.date);
       if (!gDay) {
-        gDay = { activeTurnMs: 0, intervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        gDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
         globalDays.set(slice.date, gDay);
       }
       gDay.activeTurnMs += sliceDuration;
@@ -536,6 +600,92 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
       gDay.turnIds.add(rec.id);
       gDay.totalTokens += Math.round(recTot * weight);
       gDay.estimatedCostUsd += recCost * weight;
+    }
+  }
+
+  for (const rec of matchedEditor) {
+    allCodingIntervals.push([rec.startedAtMs, rec.endedAtMs]);
+    totalCodingEventCount += rec.eventCount;
+
+    const matchedGroup = groupsConfig.length > 0 ? matchProjectGroup(rec.projectRoot, groupsConfig) : null;
+    if (matchedGroup) {
+      let grp = groupsMap.get(matchedGroup.id);
+      if (!grp) {
+        grp = {
+          groupId: matchedGroup.id,
+          groupName: matchedGroup.name,
+          projectNames: new Set(),
+          activeTurnMs: 0,
+          wastedTurnMs: 0,
+          intervals: [],
+          codingIntervals: [],
+          turnCount: 0,
+          failedTurnCount: 0,
+          totalTokens: 0,
+          estimatedCostUsd: 0,
+        };
+        groupsMap.set(matchedGroup.id, grp);
+      }
+      grp.projectNames.add(rec.projectName);
+      grp.codingIntervals.push([rec.startedAtMs, rec.endedAtMs]);
+    }
+
+    let proj = projectsMap.get(rec.projectId);
+    if (!proj) {
+      proj = {
+        projectId: rec.projectId,
+        projectName: rec.projectName,
+        projectRoot: rec.projectRoot,
+        groupId: matchedGroup?.id ?? null,
+        groupName: matchedGroup?.name ?? null,
+        activeTurnMs: 0,
+        wastedTurnMs: 0,
+        intervals: [],
+        codingIntervals: [],
+        codingEventCount: 0,
+        turnCount: 0,
+        failedTurnCount: 0,
+        lastActiveMs: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        cacheSavingsUsd: 0,
+        accounts: new Map(),
+        models: new Map(),
+        days: new Map(),
+      };
+      projectsMap.set(rec.projectId, proj);
+    }
+    proj.codingIntervals.push([rec.startedAtMs, rec.endedAtMs]);
+    proj.codingEventCount += rec.eventCount;
+    if (rec.endedAtMs > proj.lastActiveMs) proj.lastActiveMs = rec.endedAtMs;
+
+    const langKey = rec.language || "unknown";
+    let langEntry = languageMap.get(langKey);
+    if (!langEntry) {
+      langEntry = { intervals: [], eventCount: 0 };
+      languageMap.set(langKey, langEntry);
+    }
+    langEntry.intervals.push([rec.startedAtMs, rec.endedAtMs]);
+    langEntry.eventCount += rec.eventCount;
+
+    for (const slice of splitIntervalByLocalDay(rec.startedAtMs, rec.endedAtMs, timeZone)) {
+      let pDay = proj.days.get(slice.date);
+      if (!pDay) {
+        pDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        proj.days.set(slice.date, pDay);
+      }
+      pDay.codingIntervals.push([slice.startMs, slice.endMs]);
+
+      let gDay = globalDays.get(slice.date);
+      if (!gDay) {
+        gDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        globalDays.set(slice.date, gDay);
+      }
+      gDay.codingIntervals.push([slice.startMs, slice.endMs]);
     }
   }
 
@@ -581,6 +731,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
           date,
           activeTurnMs: d.activeTurnMs,
           wallClockMs: mergeIntervalsMs(d.intervals),
+          codingMs: mergeIntervalsMs(d.codingIntervals),
+          totalWorkMs: mergeIntervalsMs([...d.intervals, ...d.codingIntervals]),
           turnCount: d.turnIds.size,
           totalTokens: d.totalTokens,
           estimatedCostUsd: roundUsd(d.estimatedCostUsd),
@@ -595,6 +747,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
         groupName: proj.groupName,
         activeTurnMs: proj.activeTurnMs,
         wallClockMs: mergeIntervalsMs(proj.intervals),
+        codingMs: mergeIntervalsMs(proj.codingIntervals),
+        totalWorkMs: mergeIntervalsMs([...proj.intervals, ...proj.codingIntervals]),
         wastedTurnMs: proj.wastedTurnMs,
         turnCount: proj.turnCount,
         failedTurnCount: proj.failedTurnCount,
@@ -612,7 +766,7 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
         byDay,
       };
     })
-    .sort((a, b) => b.wallClockMs - a.wallClockMs || b.activeTurnMs - a.activeTurnMs);
+    .sort((a, b) => b.totalWorkMs - a.totalWorkMs || b.activeTurnMs - a.activeTurnMs || b.codingMs - a.codingMs);
 
   const groups: GroupTimeBreakdown[] = [...groupsMap.values()]
     .map((g) => ({
@@ -635,6 +789,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
       date,
       activeTurnMs: d.activeTurnMs,
       wallClockMs: mergeIntervalsMs(d.intervals),
+      codingMs: mergeIntervalsMs(d.codingIntervals),
+      totalWorkMs: mergeIntervalsMs([...d.intervals, ...d.codingIntervals]),
       turnCount: d.turnIds.size,
       totalTokens: d.totalTokens,
       estimatedCostUsd: roundUsd(d.estimatedCostUsd),
@@ -652,6 +808,14 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     }))
     .sort((a, b) => b.activeTurnMs - a.activeTurnMs);
 
+  const byLanguage: LanguageCodingSlice[] = [...languageMap.entries()]
+    .map(([language, l]) => ({
+      language,
+      codingMs: mergeIntervalsMs(l.intervals),
+      eventCount: l.eventCount,
+    }))
+    .sort((a, b) => b.codingMs - a.codingMs || a.language.localeCompare(b.language));
+
   return {
     generatedAt: new Date(nowMs).toISOString(),
     timeZone,
@@ -664,6 +828,9 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     totals: {
       activeTurnMs: totalActiveMs,
       wallClockMs: mergeIntervalsMs(allIntervals),
+      codingMs: mergeIntervalsMs(allCodingIntervals),
+      totalWorkMs: mergeIntervalsMs([...allIntervals, ...allCodingIntervals]),
+      codingEventCount: totalCodingEventCount,
       wastedTurnMs: totalWastedMs,
       turnCount: matched.length,
       failedTurnCount: totalFailed,
@@ -683,6 +850,7 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     byDay,
     byFamily,
     byModel: toModelSlices(globalModels),
+    byLanguage,
   };
 }
 

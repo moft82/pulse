@@ -154,6 +154,15 @@ export function detectJsonlFormat(raw) {
       typeof obj.startedAtMs === "number" &&
       typeof obj.endedAtMs === "number" &&
       typeof obj.durationMs === "number" &&
+      typeof obj.language === "string" &&
+      typeof obj.editor === "string"
+    ) {
+      return "editor-activity";
+    }
+    if (
+      typeof obj.startedAtMs === "number" &&
+      typeof obj.endedAtMs === "number" &&
+      typeof obj.durationMs === "number" &&
       typeof obj.family === "string" &&
       typeof obj.projectName === "string"
     ) {
@@ -464,6 +473,46 @@ export function parsePulseLedgerJsonl(raw) {
       ...(typeof rec.totalTokens === "number" ? { totalTokens: tokInt(rec.totalTokens) } : {}),
       ...(typeof rec.estimatedCostUsd === "number" && Number.isFinite(rec.estimatedCostUsd) ? { estimatedCostUsd: rec.estimatedCostUsd } : {}),
       ...(typeof rec.cacheSavingsUsd === "number" && Number.isFinite(rec.cacheSavingsUsd) ? { cacheSavingsUsd: rec.cacheSavingsUsd } : {}),
+    });
+  }
+  return out;
+}
+
+/** Parses Pulse privacy-safe keyboard/editor coding heartbeat records (~/.pulse-vscode/editor-activity). */
+export function parseEditorActivityJsonl(raw) {
+  const lines = String(raw ?? "").split("\n");
+  const out = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!rec || typeof rec !== "object") continue;
+    if (
+      typeof rec.startedAtMs !== "number" ||
+      typeof rec.endedAtMs !== "number" ||
+      typeof rec.durationMs !== "number" ||
+      typeof rec.language !== "string"
+    ) {
+      continue;
+    }
+    const proj = normalizeBrowserProject(rec.projectRoot || rec.projectName || "workspace");
+    const editor = typeof rec.editor === "string" && rec.editor.trim() ? rec.editor.trim() : "vscode";
+    const language = rec.language.trim() || "plaintext";
+    out.push({
+      id: typeof rec.id === "string" && rec.id ? rec.id : `ed-${stableId(`${editor}:${language}:${rec.startedAtMs}:${rec.projectName}`)}`,
+      projectId: typeof rec.projectId === "string" && rec.projectId ? rec.projectId : proj.projectId,
+      projectName: typeof rec.projectName === "string" && rec.projectName ? rec.projectName : proj.projectName,
+      projectRoot: typeof rec.projectRoot === "string" && rec.projectRoot ? rec.projectRoot : proj.projectRoot,
+      editor,
+      language,
+      startedAtMs: rec.startedAtMs,
+      endedAtMs: Math.max(rec.startedAtMs, rec.endedAtMs),
+      durationMs: Math.max(0, rec.durationMs),
+      eventCount: Math.max(1, Math.round(Number(rec.eventCount) || 1)),
     });
   }
   return out;
@@ -1063,6 +1112,9 @@ export function parseAnyJsonl(raw, meta = {}) {
   if (format === "pulse-ledger") {
     return { format, records: parsePulseLedgerJsonl(raw), skippedLines };
   }
+  if (format === "editor-activity") {
+    return { format, records: [], editorRecords: parseEditorActivityJsonl(raw), skippedLines };
+  }
   if (format === "opencodex-jsonl") {
     const parsed = parseOpenCodexUsageJsonl(raw, { range: "all" });
     return { format, records: parsed.turns, opencodexEntries: parsed.entries, skippedLines };
@@ -1191,19 +1243,66 @@ export function filterTurnRecords(records, filter, nowMs, timeZone) {
   return { range, matched };
 }
 
+function filterEditorRecords(editorRecords, filter, nowMs, timeZone) {
+  if (!Array.isArray(editorRecords) || editorRecords.length === 0) return [];
+  if (filter.family || filter.accountId) return [];
+  const range = resolveDateRange(filter, nowMs, timeZone);
+  const matched = [];
+  for (const rec of editorRecords) {
+    if (!rec || typeof rec.startedAtMs !== "number" || typeof rec.endedAtMs !== "number") continue;
+    if (filter.projectId && rec.projectId !== filter.projectId) continue;
+    if (rec.endedAtMs <= rec.startedAtMs) continue;
+    if (!range.fromDate && !range.toDate) {
+      matched.push(rec);
+      continue;
+    }
+    const slices = splitIntervalByLocalDay(rec.startedAtMs, rec.endedAtMs, timeZone).filter((s) => {
+      if (range.fromDate && s.date < range.fromDate) return false;
+      if (range.toDate && s.date > range.toDate) return false;
+      return true;
+    });
+    if (slices.length === 0) continue;
+    const start = slices[0].startMs;
+    const end = slices[slices.length - 1].endMs;
+    const rawSpan = Math.max(1, rec.endedAtMs - rec.startedAtMs);
+    const weight = (end - start) / rawSpan;
+    matched.push({
+      ...rec,
+      startedAtMs: start,
+      endedAtMs: end,
+      durationMs: end - start,
+      eventCount: Math.max(1, Math.round((rec.eventCount ?? 1) * weight)),
+    });
+  }
+  return matched;
+}
+
 export function aggregateTimeReport(records, filter = { preset: "7d" }, options = {}) {
   const nowMs = options.nowMs ?? Date.now();
   const timeZone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
   const { range, matched } = filterTurnRecords(records, filter, nowMs, timeZone);
+  const matchedEditor = filterEditorRecords(options.editorRecords ?? [], filter, nowMs, timeZone);
 
   let periodDays = range.periodDays;
-  if (filter.preset === "all" && matched.length > 0) {
-    const minStart = Math.min(...matched.map((r) => r.startedAtMs));
-    const maxEnd = Math.max(...matched.map((r) => r.endedAtMs));
-    periodDays = Math.max(1, Math.ceil((maxEnd - minStart) / DAY_MS));
+  if (filter.preset === "all" && (matched.length > 0 || matchedEditor.length > 0)) {
+    let minStart = Infinity;
+    let maxEnd = -Infinity;
+    for (const r of matched) {
+      if (r.startedAtMs < minStart) minStart = r.startedAtMs;
+      if (r.endedAtMs > maxEnd) maxEnd = r.endedAtMs;
+    }
+    for (const r of matchedEditor) {
+      if (r.startedAtMs < minStart) minStart = r.startedAtMs;
+      if (r.endedAtMs > maxEnd) maxEnd = r.endedAtMs;
+    }
+    if (Number.isFinite(minStart) && Number.isFinite(maxEnd) && maxEnd > minStart) {
+      periodDays = Math.max(1, Math.ceil((maxEnd - minStart) / DAY_MS));
+    }
   }
 
   const allIntervals = [];
+  const allCodingIntervals = [];
+  let totalCodingEventCount = 0;
   let totalActiveMs = 0;
   let totalWastedMs = 0;
   let totalFailed = 0;
@@ -1219,6 +1318,7 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
   const globalDays = new Map();
   const familiesMap = new Map();
   const globalModels = new Map();
+  const languageMap = new Map();
 
   for (const rec of matched) {
     const recIn = rec.inputTokens ?? 0;
@@ -1266,6 +1366,8 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
         activeTurnMs: 0,
         wastedTurnMs: 0,
         intervals: [],
+        codingIntervals: [],
+        codingEventCount: 0,
         turnCount: 0,
         failedTurnCount: 0,
         lastActiveMs: 0,
@@ -1377,7 +1479,7 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
 
       let pDay = proj.days.get(slice.date);
       if (!pDay) {
-        pDay = { activeTurnMs: 0, intervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        pDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
         proj.days.set(slice.date, pDay);
       }
       pDay.activeTurnMs += sliceDuration;
@@ -1388,7 +1490,7 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
 
       let gDay = globalDays.get(slice.date);
       if (!gDay) {
-        gDay = { activeTurnMs: 0, intervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        gDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
         globalDays.set(slice.date, gDay);
       }
       gDay.activeTurnMs += sliceDuration;
@@ -1396,6 +1498,69 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
       gDay.turnIds.add(rec.id);
       gDay.totalTokens += Math.round(recTot * weight);
       gDay.estimatedCostUsd += recCost * weight;
+    }
+  }
+
+  for (const rec of matchedEditor) {
+    allCodingIntervals.push([rec.startedAtMs, rec.endedAtMs]);
+    totalCodingEventCount += rec.eventCount ?? 1;
+
+    let proj = projectsMap.get(rec.projectId);
+    if (!proj) {
+      proj = {
+        projectId: rec.projectId,
+        projectName: rec.projectName,
+        projectRoot: rec.projectRoot,
+        groupId: null,
+        groupName: null,
+        activeTurnMs: 0,
+        wastedTurnMs: 0,
+        intervals: [],
+        codingIntervals: [],
+        codingEventCount: 0,
+        turnCount: 0,
+        failedTurnCount: 0,
+        lastActiveMs: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0,
+        cacheSavingsUsd: 0,
+        accounts: new Map(),
+        models: new Map(),
+        days: new Map(),
+      };
+      projectsMap.set(rec.projectId, proj);
+    }
+    proj.codingIntervals.push([rec.startedAtMs, rec.endedAtMs]);
+    proj.codingEventCount += rec.eventCount ?? 1;
+    if (rec.endedAtMs > proj.lastActiveMs) proj.lastActiveMs = rec.endedAtMs;
+
+    const langKey = rec.language || "unknown";
+    let langEntry = languageMap.get(langKey);
+    if (!langEntry) {
+      langEntry = { intervals: [], eventCount: 0 };
+      languageMap.set(langKey, langEntry);
+    }
+    langEntry.intervals.push([rec.startedAtMs, rec.endedAtMs]);
+    langEntry.eventCount += rec.eventCount ?? 1;
+
+    for (const slice of splitIntervalByLocalDay(rec.startedAtMs, rec.endedAtMs, timeZone)) {
+      let pDay = proj.days.get(slice.date);
+      if (!pDay) {
+        pDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        proj.days.set(slice.date, pDay);
+      }
+      pDay.codingIntervals.push([slice.startMs, slice.endMs]);
+
+      let gDay = globalDays.get(slice.date);
+      if (!gDay) {
+        gDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        globalDays.set(slice.date, gDay);
+      }
+      gDay.codingIntervals.push([slice.startMs, slice.endMs]);
     }
   }
 
@@ -1430,6 +1595,8 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
       groupName: proj.groupName,
       activeTurnMs: proj.activeTurnMs,
       wallClockMs: mergeIntervalsMs(proj.intervals),
+      codingMs: mergeIntervalsMs(proj.codingIntervals),
+      totalWorkMs: mergeIntervalsMs([...proj.intervals, ...proj.codingIntervals]),
       wastedTurnMs: proj.wastedTurnMs,
       turnCount: proj.turnCount,
       failedTurnCount: proj.failedTurnCount,
@@ -1460,19 +1627,23 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
           date,
           activeTurnMs: d.activeTurnMs,
           wallClockMs: mergeIntervalsMs(d.intervals),
+          codingMs: mergeIntervalsMs(d.codingIntervals),
+          totalWorkMs: mergeIntervalsMs([...d.intervals, ...d.codingIntervals]),
           turnCount: d.turnIds.size,
           totalTokens: d.totalTokens,
           estimatedCostUsd: roundUsd(d.estimatedCostUsd),
         }))
         .sort((a, b) => a.date.localeCompare(b.date)),
     }))
-    .sort((a, b) => b.wallClockMs - a.wallClockMs || b.activeTurnMs - a.activeTurnMs);
+    .sort((a, b) => b.totalWorkMs - a.totalWorkMs || b.activeTurnMs - a.activeTurnMs || b.codingMs - a.codingMs);
 
   const byDay = [...globalDays.entries()]
     .map(([date, d]) => ({
       date,
       activeTurnMs: d.activeTurnMs,
       wallClockMs: mergeIntervalsMs(d.intervals),
+      codingMs: mergeIntervalsMs(d.codingIntervals),
+      totalWorkMs: mergeIntervalsMs([...d.intervals, ...d.codingIntervals]),
       turnCount: d.turnIds.size,
       totalTokens: d.totalTokens,
       estimatedCostUsd: roundUsd(d.estimatedCostUsd),
@@ -1490,6 +1661,14 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
     }))
     .sort((a, b) => b.activeTurnMs - a.activeTurnMs);
 
+  const byLanguage = [...languageMap.entries()]
+    .map(([language, l]) => ({
+      language,
+      codingMs: mergeIntervalsMs(l.intervals),
+      eventCount: l.eventCount,
+    }))
+    .sort((a, b) => b.codingMs - a.codingMs || a.language.localeCompare(b.language));
+
   return {
     generatedAt: new Date(nowMs).toISOString(),
     timeZone,
@@ -1502,6 +1681,9 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
     totals: {
       activeTurnMs: totalActiveMs,
       wallClockMs: mergeIntervalsMs(allIntervals),
+      codingMs: mergeIntervalsMs(allCodingIntervals),
+      totalWorkMs: mergeIntervalsMs([...allIntervals, ...allCodingIntervals]),
+      codingEventCount: totalCodingEventCount,
       wastedTurnMs: totalWastedMs,
       turnCount: matched.length,
       failedTurnCount: totalFailed,
@@ -1521,6 +1703,7 @@ export function aggregateTimeReport(records, filter = { preset: "7d" }, options 
     byDay,
     byFamily,
     byModel: toModelSlices(globalModels),
+    byLanguage,
   };
 }
 
@@ -1572,6 +1755,18 @@ export function formatStandupDigest(report, opts = {}) {
   const lines = [
     `### Pulse AI — Work Digest (${rangeLabel})`,
     `- **Wall-Clock (dedup)**: ${formatDurationMs(effective.totals.wallClockMs)} · **Active AI**: ${formatDurationMs(effective.totals.activeTurnMs)} (${effective.totals.turnCount} turns, avg ${formatDurationMs(effective.totals.avgTurnMs)})`,
+    ...(effective.totals.codingMs > 0
+      ? [
+          `- **Editor Coding (Keyboard)**: ${formatDurationMs(effective.totals.codingMs)} · **Combined Total (dedup)**: ${formatDurationMs(effective.totals.totalWorkMs)}${
+            effective.byLanguage?.length
+              ? ` (${effective.byLanguage
+                  .slice(0, 3)
+                  .map((l) => `${l.language} ${formatDurationMs(l.codingMs)}`)
+                  .join(", ")})`
+              : ""
+          }`,
+        ]
+      : []),
     `- **Reliability**: ${successRate}% success${effective.totals.failedTurnCount > 0 ? ` (${effective.totals.failedTurnCount} failed · ${formatDurationMs(effective.totals.wastedTurnMs)} wasted)` : ""}`,
   ];
 
@@ -1584,8 +1779,9 @@ export function formatStandupDigest(report, opts = {}) {
   if (effective.projects.length > 0) {
     lines.push("", "**By Project**");
     for (const p of effective.projects.slice(0, 8)) {
+      const codingTag = p.codingMs > 0 ? ` · ${formatDurationMs(p.codingMs)} coding` : "";
       const costTag = p.totalTokens > 0 ? ` · ${formatTokensCompact(p.totalTokens)} (~${formatUsd(p.estimatedCostUsd)})` : "";
-      lines.push(`- **${p.projectName}**: ${formatDurationMs(p.wallClockMs)} wall / ${formatDurationMs(p.activeTurnMs)} AI (${p.turnCount} turns)${costTag}`);
+      lines.push(`- **${p.projectName}**: ${formatDurationMs(p.wallClockMs)} wall / ${formatDurationMs(p.activeTurnMs)} AI (${p.turnCount} turns)${codingTag}${costTag}`);
     }
   }
 
@@ -1613,6 +1809,11 @@ export function formatTimeMarkdown(report, opts = {}) {
     `- **Generated**: ${effective.generatedAt} (${effective.timeZone})`,
     `- **Total Wall-Clock Time (dedup)**: ${formatDurationMs(effective.totals.wallClockMs)} (${formatHms(effective.totals.wallClockMs)})`,
     `- **Total Active AI Turn Time**: ${formatDurationMs(effective.totals.activeTurnMs)} (${effective.totals.turnCount} turns, avg ${formatDurationMs(effective.totals.avgTurnMs)}/turn)`,
+    ...(effective.totals.codingMs > 0
+      ? [
+          `- **Editor Coding (Keyboard)**: ${formatDurationMs(effective.totals.codingMs)} · **Combined Total (dedup)**: ${formatDurationMs(effective.totals.totalWorkMs)}`,
+        ]
+      : []),
     `- **Failed Turns / Wasted Time**: ${effective.totals.failedTurnCount} (${failPct}%, ${formatDurationMs(effective.totals.wastedTurnMs)})`,
     ...(effective.totals.totalTokens > 0
       ? [
@@ -1923,4 +2124,79 @@ export function generateSampleRecords(nowMs = Date.now(), timeZone = Intl.DateTi
   }
 
   return records;
+}
+
+/** Deterministic 30-day realistic sample editor coding heartbeats across languages & projects. */
+export function generateSampleEditorRecords(nowMs = Date.now(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC") {
+  let seed = 20261205;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const projects = [
+    { id: "proj-storefront", name: "storefront-web", root: "/demo/acme/storefront-web", langs: ["typescriptreact", "typescript", "css"] },
+    { id: "proj-orders", name: "orders-api", root: "/demo/acme/orders-api", langs: ["typescript", "sql", "json"] },
+    { id: "proj-field", name: "field-app", root: "/demo/globex/field-app", langs: ["typescriptreact", "typescript"] },
+    { id: "proj-infra", name: "infra-terraform", root: "/demo/internal/infra-terraform", langs: ["terraform", "yaml"] },
+    { id: "proj-design", name: "design-system", root: "/demo/internal/design-system", langs: ["typescriptreact", "css", "markdown"] },
+  ];
+
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  const out = [];
+  let seq = 0;
+
+  for (let d = 29; d >= 0; d -= 1) {
+    const dayKey = localDateKey(nowMs - d * DAY_MS, timeZone);
+    const dayStart = approxLocalMidnightMs(dayKey, nowMs, timeZone);
+    const dow = new Date(dayStart + 12 * HOUR).getUTCDay();
+    const weekend = dow === 0 || dow === 6;
+
+    if (d === 0) {
+      const todayEnd = nowMs - 2 * MIN;
+      const span = Math.min(2.4 * HOUR, Math.max(35 * MIN, todayEnd - dayStart));
+      let cursor = Math.max(dayStart + 2 * MIN, todayEnd - span);
+      for (let i = 0; i < 6 && cursor < todayEnd - 3 * MIN; i += 1) {
+        const proj = projects[i % 3];
+        const lang = proj.langs[i % proj.langs.length];
+        const dur = Math.min(Math.round((2.5 + rand() * 4.5) * MIN), todayEnd - cursor);
+        if (dur < 20_000) break;
+        out.push({
+          id: `sample-ed-${++seq}`,
+          projectId: proj.id,
+          projectName: proj.name,
+          projectRoot: proj.root,
+          editor: i % 2 === 0 ? "vscode" : "cursor",
+          language: lang,
+          startedAtMs: cursor,
+          endedAtMs: cursor + dur,
+          durationMs: dur,
+          eventCount: Math.max(12, Math.round(dur / 2_400)),
+        });
+        cursor += dur + Math.round((3 + rand() * 7) * MIN);
+      }
+      continue;
+    }
+
+    const sessions = weekend ? (rand() < 0.4 ? 1 : 0) : 3 + Math.floor(rand() * 3);
+    for (let s = 0; s < sessions; s += 1) {
+      const proj = projects[Math.floor(rand() * projects.length)];
+      const lang = proj.langs[Math.floor(rand() * proj.langs.length)];
+      const start = dayStart + (9.2 + s * 2.1 + rand() * 0.8) * HOUR;
+      const dur = Math.round((2.2 + rand() * 4.8) * MIN);
+      out.push({
+        id: `sample-ed-${++seq}`,
+        projectId: proj.id,
+        projectName: proj.name,
+        projectRoot: proj.root,
+        editor: s % 3 === 0 ? "cursor" : "vscode",
+        language: lang,
+        startedAtMs: start,
+        endedAtMs: start + dur,
+        durationMs: dur,
+        eventCount: Math.max(10, Math.round(dur / 2_500)),
+      });
+    }
+  }
+  return out;
 }

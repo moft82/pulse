@@ -35,6 +35,7 @@ npx @moft82/pulse-local
 - Claude Code logs: `~/.claude/projects/**/*.jsonl` (plus isolated Paseo/VS Code homes in `state.json`, never reading credentials)
 - Codex CLI rollouts: `~/.codex/sessions/**/*.jsonl` (plus isolated Paseo/VS Code homes)
 - Pulse monthly ledgers: `~/.paseo/paseo-pulse/time-ledger/*.jsonl` & `~/.pulse-vscode/time-ledger/*.jsonl`
+- Pulse privacy-safe editor coding heartbeats: `~/.pulse-vscode/editor-activity/*.jsonl` (language + duration only; zero keystrokes, buffer text, or filenames)
 - OpenCodex (`ocx`) local log: `~/.opencodex/usage.jsonl` + best-effort local gateway `http://127.0.0.1:10100/v1/models` & `/v1/usage` (server-side loopback lookup with zero browser CORS limits)
 
 ## Security & Privacy

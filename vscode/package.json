@@ -174,6 +174,18 @@
           "minimum": 1024,
           "maximum": 65535,
           "description": "Preferred loopback port (127.0.0.1) for the built-in full web dashboard."
+        },
+        "pulse.trackEditorActivity": {
+          "type": "boolean",
+          "default": true,
+          "description": "Track privacy-safe keyboard/editor coding time locally via VS Code document/selection heartbeats (zero keystroke or content logging)."
+        },
+        "pulse.editorIdleTimeoutSeconds": {
+          "type": "number",
+          "default": 120,
+          "minimum": 30,
+          "maximum": 600,
+          "description": "Idle timeout in seconds before splitting human keyboard/editor coding sessions."
         }
       }
     }

@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { OpenCodexModelItem, OpenCodexRange, OpenCodexTelemetrySummary } from "../../shared/opencodex";
-import type { TurnRecord } from "../../shared/time-model";
+import type { EditorActivityRecord, TurnRecord } from "../../shared/time-model";
 
 export const DEFAULT_LOCAL_PORT = 4290;
 
@@ -13,6 +13,7 @@ export interface LocalDashboardSources {
   claudeFiles: number;
   codexFiles: number;
   ledgerFiles: number;
+  editorFiles: number;
   opencodexEntries: number;
   opencodexGatewayUrl: string | null;
   opencodexGatewayConnected: boolean;
@@ -36,6 +37,7 @@ export interface LocalDashboardSnapshot {
   generatedAt: string;
   sources: LocalDashboardSources;
   records: TurnRecord[];
+  editorRecords: EditorActivityRecord[];
   openCodex: LocalDashboardOpenCodex;
   vscodeInfo?: {
     operatingMode: "direct" | "opencodex";
