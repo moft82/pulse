@@ -1,8 +1,24 @@
 {
   "name": "@moft82/pulse-local",
-  "version": "0.1.0",
-  "description": "Local localhost web dashboard (http://127.0.0.1:4290) for Pulse AI — auto-scans Claude Code, Codex CLI, OpenCodex (ocx), and Pulse ledgers with zero uploads.",
+  "version": "0.2.0",
+  "description": "Localhost web dashboard (http://127.0.0.1:4290) for Pulse AI — auto-scans Claude Code, Codex CLI, OpenCodex (ocx), token/API cost estimates, and privacy-safe keyboard/editor coding time with zero uploads.",
   "license": "SEE LICENSE IN LICENSE",
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "ai-telemetry",
+    "claude-code",
+    "codex",
+    "opencodex",
+    "wakatime",
+    "time-tracking",
+    "token-cost",
+    "api-cost",
+    "local-first",
+    "developer-productivity",
+    "pulse-ai"
+  ],
   "author": {
     "name": "moft82",
     "email": "dmg04023@gmail.com",
@@ -32,7 +48,8 @@
   "scripts": {
     "build": "esbuild src/cli.ts --bundle --platform=node --format=cjs --outfile=dist/cli.js --alias:zod=./node_modules/zod && node scripts/copy-web.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.20.4",

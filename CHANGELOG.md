@@ -1,6 +1,16 @@
 # Changelog
 
-All notable changes to **Pulse AI** (`paseo-pulse` & `pulse-vscode`) will be documented in this file.
+All notable changes to **Pulse AI** (`paseo-pulse`, `pulse-vscode`, and `@moft82/pulse-local`) will be documented in this file.
+
+## [0.2.0] - 2026-12-06
+
+### Added
+- **Zero-Upload Browser Web Analyzer (`site/analyzer/`)**: Live serverless analyzer at `https://moft82.github.io/pulse/analyzer/` for local Claude Code, Codex CLI, OpenCodex (`ocx`), and Pulse AI JSONL logs with 30-day sample mode, interactive filters, Standup Digest copy, PNG Share Card download, and UTF-8 BOM CSV / Markdown / JSON exports.
+- **PC Local Web Dashboard (`@moft82/pulse-local` & VS Code `Full Web ↗`)**: ActivityWatch-style loopback web UI on `http://127.0.0.1:4290` auto-scanning `~/.claude`, `~/.codex`, `~/.opencodex`, Paseo, and VS Code ledgers in real time (zero external uploads, strict `Host`/`Origin` DNS-rebinding guards).
+- **Token Usage, Prompt Cache Savings & API-Equivalent Cost**: Deduplicated Anthropic cache (`1h`/`5m` creation & read) and Codex token deltas with local pay-as-you-go API USD estimation and cache savings analytics.
+- **Privacy-Safe Keyboard & Editor Coding Activity**: WakaTime-style idle sessionizer (`pulse.trackEditorActivity`, `pulse.editorIdleTimeoutSeconds`, `~/.pulse-vscode/editor-activity/*.jsonl`) tracking language and duration with zero keystrokes, code snippets, or filenames logged, merged with AI turns for deduplicated `totalWorkMs` and `byLanguage`.
+- **OpenCodex (`ocx`) Telemetry Integration**: Gateway connectivity check, `/v1/models` discovery, cache hit rate, TTFT, and token reporting across Paseo, VS Code, and CLI/Web dashboards.
+- **Multilingual Support**: Expanded full localization to **English (`en`)**, **Korean (`ko`)**, **Japanese (`ja`)**, and **Simplified Chinese (`zh`)**.
 
 ## [0.1.0] - 2026-12-02
 

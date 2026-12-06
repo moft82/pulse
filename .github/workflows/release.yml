@@ -1,0 +1,92 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag (defaults to github.ref_name)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    name: Package & Publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify Paseo Plugin
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run audit:mobile
+
+      - name: Build, Test & Package VS Code Extension
+        working-directory: vscode
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run package
+          mkdir -p ../release-assets
+          mv pulse-vscode-*.vsix ../release-assets/
+
+      - name: Build, Test & Pack Local CLI
+        working-directory: cli
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+          mkdir -p ../release-assets
+          npm pack --pack-destination ../release-assets
+
+      - name: Upload GitHub Release Assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes
+          gh release upload "$TAG" release-assets/*.vsix release-assets/*.tgz --clobber
+
+      - name: Publish @moft82/pulse-local to npm (if NPM_TOKEN is configured)
+        working-directory: cli
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "Skipping npm publish: secrets.NPM_TOKEN is not set."
+            exit 0
+          fi
+          npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          npm publish --access public
+
+      - name: Publish pulse-vscode to VS Code Marketplace (if VSCE_PAT is configured)
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "$VSCE_PAT" ]; then
+            echo "Skipping VS Code Marketplace publish: secrets.VSCE_PAT is not set."
+            exit 0
+          fi
+          npx @vscode/vsce publish --packagePath release-assets/pulse-vscode-*.vsix -p "$VSCE_PAT"
+
+      - name: Publish pulse-vscode to Open VSX (if OVSX_PAT is configured)
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then
+            echo "Skipping Open VSX publish: secrets.OVSX_PAT is not set."
+            exit 0
+          fi
+          npx ovsx publish release-assets/pulse-vscode-*.vsix -p "$OVSX_PAT"

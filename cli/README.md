@@ -4,7 +4,13 @@ Standalone localhost web dashboard (`http://127.0.0.1:4290`) that automatically 
 
 ## Quick Start
 
-From the repository:
+Install directly from GitHub Release `v0.2.0`:
+```bash
+npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz
+pulse-local
+```
+
+Or run from the repository:
 ```bash
 cd cli
 npm install
@@ -12,10 +18,7 @@ npm run build
 node dist/cli.js
 ```
 
-Or via `npx`:
-```bash
-npx @moft82/pulse-local
-```
+Once published to npm, you can also run `npx @moft82/pulse-local`.
 
 ## CLI Options
 

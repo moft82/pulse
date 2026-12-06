@@ -4,8 +4,8 @@
 
 - **Homepage**: https://moft82.github.io/pulse/
 - **Live Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload, parses `~/.claude/projects` & `~/.codex/sessions` locally in browser)
-- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npx @moft82/pulse-local` runs on `http://127.0.0.1:4290` (strictly loopback-only) and auto-scans Claude, Codex, OpenCodex, Paseo, and VS Code telemetry
-- **Repository**: https://github.com/moft82/pulse (`v0.1.0`)
+- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz && pulse-local` runs on `http://127.0.0.1:4290` (strictly loopback-only) and auto-scans Claude, Codex, OpenCodex, Paseo, and VS Code telemetry
+- **Repository**: https://github.com/moft82/pulse (`v0.2.0`)
 - **Paseo Plugin Marketplace**: https://paseo.sh/plugins/moft82/pulse
 - **VS Code / IDE Releases**: https://github.com/moft82/pulse/releases
 - **Author**: moft82 (`dmg04023@gmail.com`)
@@ -29,7 +29,7 @@ Both targets share the same `shared/` schemas, vendor policy rules, time-trackin
    - Injects `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME` into integrated terminals via `environmentVariableCollection`.
    - Detects existing isolated accounts under `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` without re-login.
    - Built-in **Full Web ↗** button (`Pulse: Open Full Web Dashboard`) launches the loopback web dashboard (`http://127.0.0.1:4290`) straight from the sidebar.
-   - Install `pulse-vscode-0.1.0.vsix` from GitHub Releases: `code --install-extension pulse-vscode-0.1.0.vsix`.
+   - Install `pulse-vscode-0.2.0.vsix` from GitHub Releases: `code --install-extension pulse-vscode-0.2.0.vsix`.
 
 3. **PC Local Web Dashboard CLI (`@moft82/pulse-local`, `/cli`)**
    - Zero-runtime-dependency Node HTTP dashboard (`http://127.0.0.1:4290`) launchable via `npx @moft82/pulse-local`.
@@ -49,6 +49,8 @@ Both targets share the same `shared/` schemas, vendor policy rules, time-trackin
 - **Exports & Digests**: 1-click **Daily / 7-Day Markdown Standup Digest** copy for Slack or Notion, plus **Markdown**, **UTF-8 BOM CSV** (Excel-safe), and **JSON** exports.
 
 - **OpenCodex (`ocx`) Integration**: Supports multi-profile OpenCodex gateway switching, `/v1/models` discovery, and local (`~/.opencodex/usage.jsonl` / `ocx usage --json`) or remote (`/v1/usage`) token, cache hit rate, TTFT, and cost telemetry across Paseo, VS Code, and the browser-local Web Analyzer.
+- **Token Usage, Prompt Cache Savings & API-Equivalent Cost**: Extracts Claude cache (`1h`/`5m` creation & read) and Codex token deltas locally to calculate API-equivalent USD spending and cache savings with zero external uploads.
+- **Privacy-Safe Keyboard & Editor Coding Activity**: WakaTime-style idle sessionizer (`pulse.trackEditorActivity`, `~/.pulse-vscode/editor-activity/*.jsonl`) tracking only language and duration (zero keystrokes, code, or filenames), deduplicated with AI turns for combined `totalWorkMs` and `byLanguage`.
 
 ---
 

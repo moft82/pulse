@@ -105,7 +105,7 @@ async function fetchClaudeUsage(account: PulseAccount): Promise<Usage> {
       headers: {
         Authorization: `Bearer ${token}`,
         "anthropic-beta": "oauth-2025-04-20",
-        "User-Agent": "pulse-vscode/0.1.0",
+        "User-Agent": "pulse-vscode/0.2.0",
       },
       signal: AbortSignal.timeout(8_000),
     });

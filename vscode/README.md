@@ -56,12 +56,12 @@ cd pulse/vscode
 npm install
 npm run typecheck
 npm test
-npm run package   # produces pulse-vscode-0.1.0.vsix
+npm run package   # produces pulse-vscode-0.2.0.vsix
 ```
 
 Install the local `.vsix` in VS Code / Cursor / Antigravity IDE:
 ```bash
-code --install-extension pulse-vscode-0.1.0.vsix
+code --install-extension pulse-vscode-0.2.0.vsix
 ```
 
 ---

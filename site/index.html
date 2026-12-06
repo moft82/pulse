@@ -3,24 +3,24 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pulse AI — Local-First AI Telemetry, Project Time Tracking &amp; Multi-Account Routing</title>
-  <meta name="description" content="Free, 100% local-first AI developer telemetry, deduplicated per-project time tracking across Git worktrees, model efficiency analytics, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok in Paseo, VS Code, Cursor, and Windsurf." />
+  <title>Pulse AI — AI Time, API Cost &amp; Keyboard Coding Telemetry (100% Local-First)</title>
+  <meta name="description" content="Free, 100% local-first AI developer telemetry: deduplicated AI + keyboard coding hours across Git worktrees, API-equivalent token cost &amp; cache savings, OpenCodex integration, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok." />
   <link rel="canonical" href="https://moft82.github.io/pulse/" />
   <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM Context" />
   <link rel="icon" type="image/png" href="./images/icon.png" />
 
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Pulse AI" />
-  <meta property="og:title" content="Pulse AI — Local-First AI Telemetry &amp; Multi-Account Routing" />
-  <meta property="og:description" content="Track deduplicated Wall-Clock vs Active AI hours across Git worktrees, compare model efficiency, and switch Claude/Codex accounts safely in Paseo, VS Code, Cursor, and Windsurf." />
+  <meta property="og:title" content="Pulse AI — Real AI Time, API Cost &amp; Keyboard Coding (0 Bytes Uploaded)" />
+  <meta property="og:description" content="Track Claude, Codex, OpenCodex &amp; keyboard coding hours locally, see API-equivalent token cost &amp; prompt cache savings, and switch accounts safely in Paseo, VS Code, Cursor &amp; CLI." />
   <meta property="og:url" content="https://moft82.github.io/pulse/" />
   <meta property="og:image" content="https://moft82.github.io/pulse/og.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
 
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Pulse AI — Local-First AI Telemetry &amp; Multi-Account Routing" />
-  <meta name="twitter:description" content="Free, 100% local-first project time tracking, model efficiency analytics, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok." />
+  <meta name="twitter:title" content="Pulse AI — Real AI Time, API Cost &amp; Keyboard Coding (0 Bytes Uploaded)" />
+  <meta name="twitter:description" content="Free, 100% local-first AI time, API-equivalent cost &amp; cache savings, WakaTime-style keyboard coding union, and multi-account routing." />
   <meta name="twitter:image" content="https://moft82.github.io/pulse/og.png" />
 
   <script type="application/ld+json">
@@ -28,15 +28,16 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "Pulse AI",
-    "alternateName": ["Paseo Pulse", "paseo-pulse", "pulse-vscode"],
-    "description": "Free, 100% local-first AI developer telemetry, per-project time tracking across Git worktrees, model efficiency analytics, and policy-safe multi-account routing for Claude, ChatGPT (Codex), Antigravity (agy), and Grok.",
+    "alternateName": ["Paseo Pulse", "paseo-pulse", "pulse-vscode", "@moft82/pulse-local"],
+    "description": "Free, 100% local-first AI developer telemetry: deduplicated Wall-Clock vs Active AI hours, API-equivalent USD cost & prompt cache savings, zero-keystroke editor coding activity, OpenCodex telemetry, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "macOS, Linux, Windows",
-    "softwareVersion": "0.1.0",
+    "softwareVersion": "0.2.0",
     "url": "https://moft82.github.io/pulse/",
     "codeRepository": "https://github.com/moft82/pulse",
     "downloadUrl": "https://github.com/moft82/pulse/releases",
     "screenshot": [
+      "https://moft82.github.io/pulse/images/screenshot-analyzer.png",
       "https://moft82.github.io/pulse/images/screenshot-overview.png",
       "https://moft82.github.io/pulse/images/screenshot-accounts.png",
       "https://moft82.github.io/pulse/images/screenshot-time.png"
@@ -331,6 +332,7 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 20px;
+      min-width: 0;
     }
     .card h3 {
       margin: 0 0 8px;
@@ -423,7 +425,7 @@
     }
 
     @media (max-width: 860px) {
-      .grid-3, .grid-2, .faq-list { grid-template-columns: 1fr; }
+      .grid-3, .grid-2, .faq-list { grid-template-columns: minmax(0, 1fr); }
     }
   </style>
 </head>
@@ -447,10 +449,10 @@
 
     <main>
       <section class="hero" style="border-top:none;">
-        <div class="pill"><span class="pill-dot"></span>Free · 100% Local-First · v0.1.0</div>
-        <h1>AI Developer Telemetry &amp; Policy-Safe Multi-Account Routing</h1>
+        <div class="pill"><span class="pill-dot"></span>Free · 100% Local-First · v0.2.0</div>
+        <h1>Real AI Time, API Cost &amp; Keyboard Coding Telemetry</h1>
         <p class="lead">
-          Track deduplicated per-project hours across Git worktrees, compare model efficiency, generate 1-click standup digests, and switch accounts safely across <strong>Claude</strong>, <strong>ChatGPT (Codex)</strong>, <strong>Antigravity</strong>, and <strong>Grok</strong>.
+          See how much your flat-rate <strong>Claude Code</strong> &amp; <strong>Codex</strong> sessions would cost via API, merge AI turns with WakaTime-style <strong>keyboard coding</strong> across Git worktrees, and route accounts safely — with <strong>0 bytes uploaded</strong>.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="./analyzer/">Try Web Analyzer (No Install)</a>
@@ -459,10 +461,10 @@
           <a class="btn btn-secondary" href="https://github.com/moft82/pulse">View Source on GitHub</a>
         </div>
         <div class="meta-line">
-          Works in <strong>Paseo (&gt;=0.18.0)</strong>, <strong>VS Code</strong>, <strong>Cursor</strong>, <strong>Windsurf</strong>, and <strong>Antigravity IDE</strong> · English / 한국어 / 日本語 / 简体中文
+          Works in <strong>Browser (Zero Install)</strong>, <strong>127.0.0.1:4290 Local CLI</strong>, <strong>Paseo (&gt;=0.18.0)</strong>, <strong>VS Code</strong>, <strong>Cursor</strong> &amp; <strong>Windsurf</strong> · English / 한국어 / 日本語 / 简体中文
         </div>
         <div class="hero-shot">
-          <img src="./images/screenshot-overview.png" alt="Paseo Pulse Overview dashboard showing Today Wall-Clock, Active AI time, provider availability, today's projects, and 7-day model efficiency" />
+          <img src="./images/screenshot-analyzer.png" alt="Pulse AI Web & Local Dashboard showing deduplicated Wall-Clock vs Active AI time, Editor Keyboard Coding with language breakdown, Token Usage & API-Equivalent USD Cost, and Daily 3-bar telemetry chart" />
         </div>
       </section>
 
@@ -471,16 +473,16 @@
         <p class="section-sub">Three ways to use Pulse AI — Zero-upload <a href="./analyzer/">Browser Analyzer</a>, <a href="#install">PC Local Web Dashboard (<code>127.0.0.1:4290</code>)</a>, and the Paseo plugin / VS Code extension — powered by one shared core.</p>
         <div class="grid-3">
           <article class="card">
-            <h3>Worktree-Aware Time Ledger</h3>
-            <p>Unifies multiple Git worktrees under a single repository via <code>--git-common-dir</code> and separates parallel-deduplicated <strong>Wall-Clock</strong> time from cumulative <strong>Active AI</strong> turn time.</p>
+            <h3>AI + Keyboard Combined Time</h3>
+            <p>Unifies Git worktrees via <code>--git-common-dir</code>, separates deduplicated <strong>Wall-Clock</strong> from <strong>Active AI</strong>, and merges zero-keystroke editor heartbeats (<code>byLanguage</code>) into one true <code>totalWorkMs</code>.</p>
           </article>
           <article class="card">
-            <h3>Policy-Safe Multi-Account Routing</h3>
-            <p>Priority tiers, balancing, and failover across isolated <code>CLAUDE_CONFIG_DIR</code> and <code>CODEX_HOME</code> homes, while enforcing single-login / manual checks on Antigravity and folder-only isolation on Grok.</p>
+            <h3>Token Cost &amp; Cache Savings</h3>
+            <p>Extracts Claude cache (<code>1h</code>/<code>5m</code>) &amp; Codex deltas locally to estimate <strong>API-equivalent USD cost</strong>, prompt cache savings, and <strong>OpenCodex (<code>ocx</code>)</strong> TTFT — zero server uploads.</p>
           </article>
           <article class="card">
-            <h3>100% Local-First Privacy</h3>
-            <p>Zero prompts, code diffs, or OAuth tokens leave your machine. Homes and monthly JSONL ledgers stay local under <code>0700</code>/<code>0600</code> permissions.</p>
+            <h3>Policy-Safe Local Architecture</h3>
+            <p>Isolated <code>CLAUDE_CONFIG_DIR</code> / <code>CODEX_HOME</code> failover (manual-only on Antigravity, context-pinned on Grok), strict <code>0700</code>/<code>0600</code> permissions, and 0 bytes of prompts or keystrokes leaving your machine.</p>
           </article>
         </div>
       </section>
@@ -515,8 +517,22 @@
                 <td>No</td>
               </tr>
               <tr>
+                <td><strong>Token usage &amp; API cost equivalence</strong></td>
+                <td class="yes">Yes (local cache-aware USD)</td>
+                <td>No</td>
+                <td>Cloud-logged</td>
+                <td>Token sum only</td>
+              </tr>
+              <tr>
+                <td><strong>AI + Keyboard coding union</strong></td>
+                <td class="yes">Yes (zero-keystroke heartbeats)</td>
+                <td>Keyboard only</td>
+                <td>No</td>
+                <td>No</td>
+              </tr>
+              <tr>
                 <td><strong>4-provider coverage</strong></td>
-                <td class="yes">Claude, Codex, Antigravity, Grok</td>
+                <td class="yes">Claude, Codex, Antigravity, Grok (+ocx)</td>
                 <td>Editor keystrokes only</td>
                 <td>Partial</td>
                 <td>Single CLI only</td>
@@ -549,8 +565,22 @@
 
       <section id="screenshots">
         <h2>Interface Tour</h2>
-        <p class="section-sub">Built with sample telemetry data — clean multi-provider quotas, client project groups, and model reliability analytics.</p>
+        <p class="section-sub">Across browser, localhost web dashboard, and native Paseo / IDE views — real API-equivalent savings, language coding breakdown, quotas, and model reliability.</p>
         <div class="grid-2">
+          <div class="shot-card">
+            <div class="shot-caption">
+              <strong>Paseo Pulse — Overview Control Center</strong>
+              <span>Daily Wall-Clock vs Active AI, 4-provider quota availability, and Standup Digest copy.</span>
+            </div>
+            <img src="./images/screenshot-overview.png" alt="Paseo Pulse Overview tab" />
+          </div>
+          <div class="shot-card">
+            <div class="shot-caption">
+              <strong>Web &amp; Local Dashboard — Coding + Cost</strong>
+              <span>Editor keyboard coding union, API-equivalent USD cost, prompt cache savings, and 3-bar daily chart.</span>
+            </div>
+            <img src="./images/screenshot-analyzer.png" alt="Pulse AI Web & Local Dashboard" />
+          </div>
           <div class="shot-card">
             <div class="shot-caption">
               <strong>Accounts &amp; Policy-Safe Quotas</strong>
@@ -579,13 +609,13 @@
           </div>
           <div class="card">
             <h3>2. VS Code / Cursor / Antigravity IDE</h3>
-            <p style="margin-bottom:14px;">100% standalone with built-in <strong>Full Web ↗</strong> localhost dashboard — download <code>.vsix</code> from <a href="https://github.com/moft82/pulse/releases">GitHub Releases</a>:</p>
-            <pre><code>code --install-extension pulse-vscode-0.1.0.vsix</code></pre>
+            <p style="margin-bottom:14px;">100% standalone with built-in <strong>Full Web ↗</strong> dashboard &amp; keyboard coding tracker — download from <a href="https://github.com/moft82/pulse/releases">GitHub Releases</a>:</p>
+            <pre><code>code --install-extension pulse-vscode-0.2.0.vsix</code></pre>
           </div>
           <div class="card">
             <h3>3. PC Local Web Dashboard CLI</h3>
-            <p style="margin-bottom:14px;">Auto-scans Claude, Codex, OpenCodex &amp; Paseo logs on <code>http://127.0.0.1:4290</code> with zero external dependencies:</p>
-            <pre><code>npx @moft82/pulse-local</code></pre>
+            <p style="margin-bottom:14px;">Auto-scans Claude, Codex, OpenCodex, Paseo &amp; VS Code logs on <code>http://127.0.0.1:4290</code> with zero external deps:</p>
+            <pre><code>npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz &amp;&amp; pulse-local</code></pre>
           </div>
         </div>
       </section>

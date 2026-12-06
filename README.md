@@ -27,10 +27,10 @@
 </div>
 
 <p align="center">
-  <img src="./images/screenshot-overview.png" alt="Paseo Pulse Overview dashboard showing deduplicated wall-clock time, active AI turn time, 4-provider availability, today's projects, and 7-day model efficiency" width="100%" />
+  <img src="./images/screenshot-analyzer.png" alt="Pulse AI Web & Local Dashboard showing deduplicated Wall-Clock time, Active AI time, Editor Keyboard Coding by language, API-equivalent USD cost, and prompt cache savings" width="100%" />
 </p>
 
-> **Try immediately or run locally on `127.0.0.1:4290`:** Open the zero-upload **[Browser Web Analyzer](https://moft82.github.io/pulse/analyzer/)**, or launch the **[PC Local Web Dashboard](./cli/README.md)** (`npx @moft82/pulse-local`, or click **Full Web ↗** inside VS Code) to auto-scan `~/.claude`, `~/.codex`, `~/.opencodex`, Paseo, and VS Code ledgers in real time with zero drag-and-drop.
+> **Try immediately or run locally on `127.0.0.1:4290`:** Open the zero-upload **[Browser Web Analyzer](https://moft82.github.io/pulse/analyzer/)**, or launch the **[PC Local Web Dashboard](./cli/README.md)** (click **Full Web ↗** in VS Code, or install the release tarball `npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz && pulse-local`) to auto-scan `~/.claude`, `~/.codex`, `~/.opencodex`, Paseo, and VS Code ledgers in real time.
 
 **Pulse AI** (`moft82/pulse`) — available as the **[Paseo Pulse](https://paseo.sh/plugins/moft82/pulse)** plugin (`paseo-pulse`) and the standalone **Pulse AI for VS Code** extension (`pulse-vscode`) — is built by [moft82](https://github.com/moft82) for developers working daily across **Claude**, **ChatGPT (Codex)**, **Antigravity (`agy`)**, and **Grok**.
 
@@ -51,7 +51,7 @@
 |---|---|---|---|
 | **Paseo Plugin (`paseo-pulse`)** | `/` (repo root) | [Paseo Marketplace](https://paseo.sh/plugins/moft82/pulse) or `paseo plugin install https://github.com/moft82/pulse` | Full daemon lifecycle hooks, automatic in-place failover, Codex continuation tab reuse, `/account` · `/time` · `/fork`, draft account picker, sidebar workspace time badges |
 | **VS Code / Cursor / Windsurf / Antigravity IDE Extension (`pulse-vscode`)** | [`vscode/`](./vscode) | Download `.vsix` from [Releases](https://github.com/moft82/pulse/releases) | 100% standalone (no Paseo required), automatic Claude/Codex/OpenCodex JSONL tracking, terminal shell execution tracking, `environmentVariableCollection` account switching, built-in **Full Web ↗** localhost dashboard |
-| **PC Local Web Dashboard (`@moft82/pulse-local`)** | [`cli/`](./cli) | `npx @moft82/pulse-local` (or `node cli/dist/cli.js`) | Loopback HTTP dashboard (`http://127.0.0.1:4290`) with 0 runtime npm deps; auto-scans Claude, Codex, OpenCodex (`usage.jsonl` + `/v1/models`), Paseo & VS Code ledgers with worktree unification |
+| **PC Local Web Dashboard (`@moft82/pulse-local`)** | [`cli/`](./cli) | Release tarball or `npx @moft82/pulse-local` (once on npm) | Loopback HTTP dashboard (`http://127.0.0.1:4290`) with 0 runtime npm deps; auto-scans Claude, Codex, OpenCodex (`usage.jsonl` + `/v1/models`), Paseo & VS Code ledgers with worktree unification |
 
 Both targets share the exact same [`shared/`](./shared) schemas, vendor policy guardrails, time-tracking metrics, and Standup Digest formatter.
 
@@ -105,17 +105,20 @@ paseo plugin install https://github.com/moft82/pulse
 ```
 
 ### 2. VS Code / Cursor / Windsurf / Antigravity IDE (Standalone)
-Download `pulse-vscode-0.1.0.vsix` from [GitHub Releases](https://github.com/moft82/pulse/releases) and install:
+Download `pulse-vscode-0.2.0.vsix` from [GitHub Releases](https://github.com/moft82/pulse/releases) and install:
 ```bash
-code --install-extension pulse-vscode-0.1.0.vsix
+code --install-extension pulse-vscode-0.2.0.vsix
 ```
 
 Run **`Pulse: Open Full Web Dashboard`** (or click **Full Web ↗** in the sidebar) to launch the full-width local browser dashboard at `http://127.0.0.1:4290`.
 
 ### 3. PC Local Web Dashboard CLI (`http://127.0.0.1:4290`)
 ```bash
-npx @moft82/pulse-local
-# or from this repo:
+# Direct install from GitHub Release v0.2.0:
+npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz
+pulse-local
+
+# Or from this repo:
 cd cli && npm install && npm run build && node dist/cli.js
 ```
 
@@ -160,7 +163,7 @@ cd vscode
 npm install
 npm run typecheck
 npm test
-npm run package   # builds pulse-vscode-0.1.0.vsix
+npm run package   # builds pulse-vscode-0.2.0.vsix
 ```
 
 ### PC Local Web Dashboard CLI (`cli/`)

@@ -920,7 +920,7 @@ export class LocalTelemetryScanner {
     return {
       mode: "local-server",
       origin: this.options.origin ?? "cli",
-      version: this.options.version ?? "0.1.0",
+      version: this.options.version ?? "0.2.0",
       generatedAt: new Date().toISOString(),
       sources: {
         claudeFiles,

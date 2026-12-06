@@ -1,6 +1,6 @@
 {
   "name": "paseo-pulse",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "All-in-one AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok in Paseo.",
   "keywords": [
     "paseo",

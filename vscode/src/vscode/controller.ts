@@ -89,7 +89,7 @@ export class PulseController implements vscode.Disposable {
   constructor(private readonly context: vscode.ExtensionContext) {
     const extVersion = typeof context.extension?.packageJSON?.version === "string"
       ? context.extension.packageJSON.version
-      : "0.1.0";
+      : "0.2.0";
     this.localWeb = new LocalWebDashboardManager(context.extensionPath, () => this.buildLocalWebSnapshot(), extVersion);
     this.editorTracker = new EditorActivityTracker(this.editorLedger, () => void this.refreshStatusAndNotify());
 

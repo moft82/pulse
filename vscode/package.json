@@ -1,8 +1,8 @@
 {
   "name": "pulse-vscode",
   "displayName": "Pulse AI — Time, Quotas & Multi-Account",
-  "description": "Standalone AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account terminal switching for Claude, Codex, Antigravity, and Grok.",
-  "version": "0.1.0",
+  "description": "Standalone AI developer telemetry, token/API cost estimates, privacy-safe keyboard/editor coding time, and policy-safe multi-account terminal switching for Claude, Codex, OpenCodex, Antigravity, and Grok.",
+  "version": "0.2.0",
   "publisher": "moft82",
   "license": "SEE LICENSE IN LICENSE",
   "author": {
@@ -43,7 +43,14 @@
     "quota",
     "multi-account",
     "telemetry",
-    "productivity"
+    "productivity",
+    "wakatime",
+    "coding-time",
+    "token-cost",
+    "api-cost",
+    "opencodex",
+    "cursor",
+    "windsurf"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -195,7 +202,9 @@
     "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --outfile=dist/extension.js --external:vscode --alias:zod=./node_modules/zod --sourcemap --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "package": "npm run build && npx @vscode/vsce package --no-dependencies"
+    "package": "npm run build && npx @vscode/vsce package --no-dependencies",
+    "publish:vsce": "npm run build && npx @vscode/vsce publish --no-dependencies",
+    "publish:ovsx": "npm run package && npx ovsx publish pulse-vscode-0.2.0.vsix"
   },
   "dependencies": {
     "zod": "^4.4.3"

@@ -16,7 +16,7 @@ export class LocalWebDashboardManager implements vscode.Disposable {
   constructor(
     private readonly extensionPath: string,
     private readonly getSnapshot: () => Promise<LocalDashboardSnapshot>,
-    version = "0.1.0",
+    version = "0.2.0",
   ) {
     this.version = version;
   }
