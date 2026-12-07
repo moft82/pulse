@@ -2,7 +2,7 @@
   "name": "pulse-vscode",
   "displayName": "Pulse AI — Time, Quotas & Multi-Account",
   "description": "Standalone AI developer telemetry, token/API cost estimates, privacy-safe keyboard/editor coding time, and policy-safe multi-account terminal switching for Claude, Codex, OpenCodex, Antigravity, and Grok.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "moft82",
   "license": "SEE LICENSE IN LICENSE",
   "author": {
@@ -204,7 +204,7 @@
     "test": "vitest run",
     "package": "npm run build && npx @vscode/vsce package --no-dependencies",
     "publish:vsce": "npm run build && npx @vscode/vsce publish --no-dependencies",
-    "publish:ovsx": "npm run package && npx ovsx publish pulse-vscode-0.2.0.vsix"
+    "publish:ovsx": "npm run package && npx ovsx publish pulse-vscode-0.3.0.vsix"
   },
   "dependencies": {
     "zod": "^4.4.3"

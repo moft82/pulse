@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { DEFAULT_LOCAL_PORT, startLocalDashboardServer } from "./local-server";
 import { LocalTelemetryScanner } from "./scanner";
 
-export const CLI_VERSION = "0.2.0";
+export const CLI_VERSION = "0.3.0";
 
 export interface CliOptions {
   port?: number;

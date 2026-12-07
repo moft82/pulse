@@ -30,7 +30,7 @@
   <img src="./images/screenshot-analyzer.png" alt="Pulse AI Web & Local Dashboard showing deduplicated Wall-Clock time, Active AI time, Editor Keyboard Coding by language, API-equivalent USD cost, and prompt cache savings" width="100%" />
 </p>
 
-> **Try immediately or run locally on `127.0.0.1:4290`:** Open the zero-upload **[Browser Web Analyzer](https://moft82.github.io/pulse/analyzer/)**, or launch the **[PC Local Web Dashboard](./cli/README.md)** (click **Full Web ↗** in VS Code, or install the release tarball `npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz && pulse-local`) to auto-scan `~/.claude`, `~/.codex`, `~/.opencodex`, Paseo, and VS Code ledgers in real time.
+> **Try immediately or run locally on `127.0.0.1:4290`:** Open the zero-upload **[Browser Web Analyzer](https://moft82.github.io/pulse/analyzer/)**, or launch the **[PC Local Web Dashboard](./cli/README.md)** (click **Full Web ↗** in VS Code, or install the release tarball `npm i -g https://github.com/moft82/pulse/releases/download/v0.3.0/moft82-pulse-local-0.3.0.tgz && pulse-local`) to auto-scan `~/.claude`, `~/.codex`, `~/.opencodex`, Paseo, and VS Code ledgers in real time.
 
 **Pulse AI** (`moft82/pulse`) — available as the **[Paseo Pulse](https://paseo.sh/plugins/moft82/pulse)** plugin (`paseo-pulse`) and the standalone **Pulse AI for VS Code** extension (`pulse-vscode`) — is built by [moft82](https://github.com/moft82) for developers working daily across **Claude**, **ChatGPT (Codex)**, **Antigravity (`agy`)**, and **Grok**.
 
@@ -105,17 +105,17 @@ paseo plugin install https://github.com/moft82/pulse
 ```
 
 ### 2. VS Code / Cursor / Windsurf / Antigravity IDE (Standalone)
-Download `pulse-vscode-0.2.0.vsix` from [GitHub Releases](https://github.com/moft82/pulse/releases) and install:
+Download `pulse-vscode-0.3.0.vsix` from [GitHub Releases](https://github.com/moft82/pulse/releases) and install:
 ```bash
-code --install-extension pulse-vscode-0.2.0.vsix
+code --install-extension pulse-vscode-0.3.0.vsix
 ```
 
 Run **`Pulse: Open Full Web Dashboard`** (or click **Full Web ↗** in the sidebar) to launch the full-width local browser dashboard at `http://127.0.0.1:4290`.
 
 ### 3. PC Local Web Dashboard CLI (`http://127.0.0.1:4290`)
 ```bash
-# Direct install from GitHub Release v0.2.0:
-npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz
+# Direct install from GitHub Release v0.3.0:
+npm i -g https://github.com/moft82/pulse/releases/download/v0.3.0/moft82-pulse-local-0.3.0.tgz
 pulse-local
 
 # Or from this repo:
@@ -163,7 +163,7 @@ cd vscode
 npm install
 npm run typecheck
 npm test
-npm run package   # builds pulse-vscode-0.2.0.vsix
+npm run package   # builds pulse-vscode-0.3.0.vsix
 ```
 
 ### PC Local Web Dashboard CLI (`cli/`)

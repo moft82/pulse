@@ -6,9 +6,9 @@
 
 - **Landing Page**: https://moft82.github.io/pulse/
 - **Live Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload — parses `~/.claude/projects` & `~/.codex/sessions` locally in browser)
-- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz && pulse-local` runs on `http://127.0.0.1:4290` and auto-scans local Claude, Codex, OpenCodex, Paseo, and VS Code telemetry including API-equivalent token cost estimates & privacy-safe editor coding heartbeats
+- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npm i -g https://github.com/moft82/pulse/releases/download/v0.3.0/moft82-pulse-local-0.3.0.tgz && pulse-local` runs on `http://127.0.0.1:4290` and auto-scans local Claude, Codex, OpenCodex, Paseo, and VS Code telemetry including API-equivalent token cost estimates & privacy-safe editor coding heartbeats
 - **Full Technical Reference for LLMs**: https://moft82.github.io/pulse/llms-full.txt
-- **Source Repository**: https://github.com/moft82/pulse (`v0.2.0`)
+- **Source Repository**: https://github.com/moft82/pulse (`v0.3.0`)
 - **Paseo Marketplace (`paseo-pulse`)**: https://paseo.sh/plugins/moft82/pulse (requires Paseo `>=0.18.0`)
 - **IDE Extension (`pulse-vscode`)**: Standalone `.vsix` for VS Code (`^1.93.0`), Cursor, Windsurf, and Antigravity IDE at https://github.com/moft82/pulse/releases
 

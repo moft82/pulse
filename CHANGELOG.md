@@ -2,6 +2,14 @@
 
 All notable changes to **Pulse AI** (`paseo-pulse`, `pulse-vscode`, and `@moft82/pulse-local`) will be documented in this file.
 
+## [0.3.0] - 2026-12-07
+
+### Added
+- **CLI Doctor, Outside-PATH Linking & Smart Updater**: Moved the interactive CLI Doctor card to the top of the Paseo Pulse Accounts tab with outside-PATH binary discovery & one-click linking, whitelisted official CLI install/update (`realpath`-aware Homebrew vs. npm detection), automatic latest-version checks (hiding Update controls when already up to date), and a dedicated **Check Providers** trigger.
+- **Quick Settings Modal**: Added a top-right **Settings** button in Paseo Pulse that opens a quick settings modal for mode switching and common toggles alongside an **Advanced settings →** shortcut.
+- **OpenCodex Runtime & Quota Integration (`ocx`)**: Integrated read-only `ocx` CLI commands (`ocx status --json`, `ocx provider list --json`, `ocx provider quota [--refresh] --json`, `ocx account list --quota [--refresh] --json`) to display live proxy health, configured providers, quota windows, and pooled account status in OpenCodex mode.
+- **Explicit OpenCodex Connection Modes (`local` vs `gateway`)**: Added an explicit choice in Settings and Quick Settings between **Device program (local `ocx`)** and **API registration (remote gateway URL & key)** so remote-gateway clients work seamlessly without `ocx` installed locally, including public HTTP data-plane probing (`/healthz`, `/v1/models`, `/v1/usage`, `/v1/hub-state`, `/v1/usage/windows`).
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

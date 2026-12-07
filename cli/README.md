@@ -4,9 +4,9 @@ Standalone localhost web dashboard (`http://127.0.0.1:4290`) that automatically 
 
 ## Quick Start
 
-Install directly from GitHub Release `v0.2.0`:
+Install directly from GitHub Release `v0.3.0`:
 ```bash
-npm i -g https://github.com/moft82/pulse/releases/download/v0.2.0/moft82-pulse-local-0.2.0.tgz
+npm i -g https://github.com/moft82/pulse/releases/download/v0.3.0/moft82-pulse-local-0.3.0.tgz
 pulse-local
 ```
 
