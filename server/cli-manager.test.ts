@@ -127,16 +127,21 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(probes.some((p) => p.cmd === "/opt/homebrew/bin/ocx" && p.pathEnv.includes("/opt/homebrew/bin"))).toBe(true);
   });
 
-  it("builds safe platform recipes and never marks agy/grok/curl installers executable", () => {
+  it("builds safe platform recipes and marks npm, agy, grok, and curl installers manual-only", () => {
     const macBoth = buildInstallOptions("claude", "darwin", { npm: true, brew: true });
     expect(macBoth.find((o) => o.method === "brew_cask")?.executable).toBe(true);
     expect(macBoth.find((o) => o.method === "brew_cask")?.recommended).toBe(true);
+    expect(macBoth.find((o) => o.method === "npm")?.executable).toBe(false);
     expect(macBoth.find((o) => o.method === "manual")?.executable).toBe(false);
     expect(macBoth.find((o) => o.method === "manual")?.command).toContain("curl");
 
     const linuxNpm = buildInstallOptions("codex", "linux", { npm: true, brew: false });
     expect(linuxNpm).toHaveLength(1);
-    expect(linuxNpm[0]).toMatchObject({ method: "npm", executable: true, command: "npm install -g @openai/codex" });
+    expect(linuxNpm[0]).toMatchObject({ method: "npm", executable: false, command: "npm install -g @openai/codex" });
+
+    const macOcx = buildInstallOptions("ocx", "darwin", { npm: true, brew: true });
+    expect(macOcx).toHaveLength(1);
+    expect(macOcx[0]).toMatchObject({ method: "npm", executable: false, command: "npm install -g @bitkyc08/opencodex" });
 
     const winClaude = buildInstallOptions("claude", "win32", { npm: false, brew: false });
     expect(winClaude[0]?.executable).toBe(false);
@@ -148,6 +153,9 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     const grokOpts = buildInstallOptions("grok", "darwin", { npm: true, brew: true });
     expect(grokOpts.every((o) => o.executable === false)).toBe(true);
 
+    expect(() => resolveInstallCommand("claude", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+    expect(() => resolveInstallCommand("codex", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+    expect(() => resolveInstallCommand("ocx", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
     expect(() => resolveInstallCommand("agy", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
     expect(() => resolveInstallCommand("grok", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
     expect(() => resolveInstallCommand("ocx", "brew_cask", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
@@ -155,17 +163,17 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(() => resolveInstallCommand("claude", "manual", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
   });
 
-  it("handles approved install lifecycle, strips ANSI logs, auto-links outside-PATH binaries, and triggers onToolReady", async () => {
-    const execSet = new Set<string>(["/usr/local/bin/npm"]);
+  it("handles approved brew install lifecycle, strips ANSI logs, auto-links outside-PATH binaries, and triggers onToolReady", async () => {
+    const execSet = new Set<string>(["/opt/homebrew/bin/brew"]);
     const linkedPaths: Record<string, string> = {};
     const readyCalls: string[] = [];
     const spawned: Array<{ cmd: string; args: readonly string[] }> = [];
     let child: ReturnType<typeof createFakeChild> | null = null;
 
     const manager = new CliManager({
-      platform: "linux",
-      arch: "x64",
-      homeDir: "/home/dev",
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: "/Users/dev",
       env: { PATH: "/usr/bin:/bin" },
       getLinkedPaths: () => linkedPaths,
       saveLinkedPath: async (id, p) => {
@@ -181,8 +189,8 @@ describe("CliManager detection, allowlist, linking & installation", () => {
       readRealPath: async (p) => p,
       listSubdirs: async () => [],
       runProbe: async (cmd) => {
-        if (cmd === "/home/dev/.npm-global/bin/ocx") {
-          return { code: 0, stdout: "ocx 2.100.8", stderr: "", timedOut: false };
+        if (cmd === "/opt/homebrew/bin/claude") {
+          return { code: 0, stdout: "2.1.337 (Claude Code)", stderr: "", timedOut: false };
         }
         return { code: 127, stdout: "", stderr: "missing", timedOut: false };
       },
@@ -194,17 +202,17 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     });
 
     await manager.scan();
-    const job = await manager.startInstall("ocx", "npm");
+    const job = await manager.startInstall("claude", "brew_cask");
     expect(job.status).toBe("running");
-    expect(spawned).toEqual([{ cmd: "/usr/local/bin/npm", args: ["install", "-g", "@bitkyc08/opencodex"] }]);
+    expect(spawned).toEqual([{ cmd: "/opt/homebrew/bin/brew", args: ["install", "--cask", "claude-code"] }]);
 
     // Reject concurrent duplicate install for same tool
-    await expect(manager.startInstall("ocx", "npm")).rejects.toThrow();
+    await expect(manager.startInstall("claude", "brew_cask")).rejects.toThrow();
 
-    child!.stdout.write("\u001b[36minstalling @bitkyc08/opencodex...\u001b[0m\n");
-    child!.stderr.write("added 42 packages\n");
+    child!.stdout.write("\u001b[36minstalling claude-code...\u001b[0m\n");
+    child!.stderr.write("==> Moving Generic Artifact 'claude' to '/opt/homebrew/bin/claude'\n");
     // Binary is placed outside daemon PATH
-    execSet.add("/home/dev/.npm-global/bin/ocx");
+    execSet.add("/opt/homebrew/bin/claude");
     child!.emit("close", 0);
 
     await waitForCondition(
@@ -214,22 +222,22 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     const summary = manager.currentSummary();
     const finishedJob = summary.jobs.find((j) => j.id === job.id);
     expect(finishedJob?.status).toBe("succeeded");
-    expect(finishedJob?.logs.some((l) => l.includes("installing @bitkyc08/opencodex") && !l.includes("\u001b"))).toBe(true);
-    expect(linkedPaths.ocx).toBe("/home/dev/.npm-global/bin/ocx");
-    expect(summary.tools.find((t) => t.id === "ocx")?.status).toBe("ready");
-    expect(summary.tools.find((t) => t.id === "ocx")?.source).toBe("linked");
-    expect(readyCalls).toContain("ocx");
+    expect(finishedJob?.logs.some((l) => l.includes("installing claude-code") && !l.includes("\u001b"))).toBe(true);
+    expect(linkedPaths.claude).toBe("/opt/homebrew/bin/claude");
+    expect(summary.tools.find((t) => t.id === "claude")?.status).toBe("ready");
+    expect(summary.tools.find((t) => t.id === "claude")?.source).toBe("linked");
+    expect(readyCalls).toContain("claude");
   });
 
   it("supports failure and cancel lifecycles cleanly", async () => {
     const children: ReturnType<typeof createFakeChild>[] = [];
     const manager = new CliManager({
-      platform: "linux",
-      arch: "x64",
-      homeDir: "/home/dev",
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: "/Users/dev",
       env: { PATH: "/usr/bin" },
       getConfiguredCommand: async () => null,
-      isExecutable: async (p) => p === "/usr/bin/npm",
+      isExecutable: async (p) => p === "/opt/homebrew/bin/brew",
       listSubdirs: async () => [],
       runProbe: async () => ({ code: 127, stdout: "", stderr: "missing", timedOut: false }),
       spawnInstaller: () => {
@@ -239,7 +247,7 @@ describe("CliManager detection, allowlist, linking & installation", () => {
       },
     });
 
-    const failJob = await manager.startInstall("codex", "npm");
+    const failJob = await manager.startInstall("codex", "brew_cask");
     children[0]!.stderr.write("EACCES permission denied\n");
     children[0]!.emit("close", 1);
     const afterFail = manager.currentSummary().jobs.find((j) => j.id === failJob.id);
@@ -247,7 +255,7 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(afterFail?.exitCode).toBe(1);
     expect(afterFail?.logs.some((l) => l.includes("EACCES"))).toBe(true);
 
-    const cancelJob = await manager.startInstall("claude", "npm");
+    const cancelJob = await manager.startInstall("claude", "brew_cask");
     expect(manager.cancelInstall(cancelJob.id)).toBe(true);
     const afterCancel = manager.currentSummary().jobs.find((j) => j.id === cancelJob.id);
     expect(afterCancel?.status).toBe("canceled");
@@ -326,7 +334,26 @@ describe("CliManager detection, allowlist, linking & installation", () => {
       "/opt/homebrew/bin/claude",
       "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js",
     );
-    expect(npmClaude[0]).toMatchObject({ method: "npm", recommended: true, command: "npm install -g @anthropic-ai/claude-code@latest" });
+    expect(npmClaude[0]).toMatchObject({
+      method: "npm",
+      recommended: true,
+      executable: false,
+      command: "npm install -g @anthropic-ai/claude-code@latest",
+    });
+
+    const npmCodex = buildUpdateOptions(
+      "codex",
+      "darwin",
+      { npm: true, brew: true },
+      "/opt/homebrew/bin/codex",
+      "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    );
+    expect(npmCodex[0]).toMatchObject({
+      method: "npm",
+      recommended: true,
+      executable: false,
+      command: "npm install -g @openai/codex@latest",
+    });
 
     const brewCodex = buildUpdateOptions(
       "codex",
@@ -335,7 +362,7 @@ describe("CliManager detection, allowlist, linking & installation", () => {
       "/opt/homebrew/bin/codex",
       "/opt/homebrew/Caskroom/codex/0.172.0/codex",
     );
-    expect(brewCodex[0]).toMatchObject({ method: "brew_cask", recommended: true, command: "brew upgrade --cask codex" });
+    expect(brewCodex[0]).toMatchObject({ method: "brew_cask", recommended: true, executable: true, command: "brew upgrade --cask codex" });
 
     expect(buildUpdateOptions("agy", "darwin", { npm: true, brew: true }, "/Users/me/.local/bin/agy")[0]).toMatchObject({
       method: "self_update",
@@ -350,9 +377,18 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(buildUpdateOptions("ocx", "darwin", { npm: true, brew: false }, "/opt/homebrew/bin/ocx")[0]).toMatchObject({
       method: "npm",
       command: "npm install -g @bitkyc08/opencodex@latest",
-      executable: true,
+      executable: false,
     });
 
+    expect(() =>
+      resolveUpdateCommand("claude", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: null }, "/opt/homebrew/bin/claude"),
+    ).toThrow();
+    expect(() =>
+      resolveUpdateCommand("codex", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: null }, "/opt/homebrew/bin/codex"),
+    ).toThrow();
+    expect(() =>
+      resolveUpdateCommand("ocx", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: null }, "/opt/homebrew/bin/ocx"),
+    ).toThrow();
     expect(() =>
       resolveUpdateCommand("ocx", "self_update", "darwin", { npmPath: "/usr/bin/npm", brewPath: null }, "/opt/homebrew/bin/ocx"),
     ).toThrow();
@@ -370,10 +406,15 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     ).toThrow();
   });
 
-  it("executes approved CLI updates (self_update and npm), strips ANSI logs, and refreshes version on exit 0", async () => {
+  it("executes approved CLI updates (self_update and brew_cask), rejects npm updates, and refreshes version on exit 0", async () => {
     let claudeVersion = "2.1.330 (Claude Code)";
-    let ocxVersion = "opencodex 2.100.7";
-    const execSet = new Set<string>(["/Users/dev/.local/bin/claude", "/opt/homebrew/bin/ocx", "/opt/homebrew/bin/npm"]);
+    let codexVersion = "codex-cli 0.173.0";
+    const execSet = new Set<string>([
+      "/Users/dev/.local/bin/claude",
+      "/opt/homebrew/bin/codex",
+      "/opt/homebrew/bin/ocx",
+      "/opt/homebrew/bin/brew",
+    ]);
     const spawned: Array<{ cmd: string; args: readonly string[] }> = [];
     const children: ReturnType<typeof createFakeChild>[] = [];
 
@@ -384,19 +425,22 @@ describe("CliManager detection, allowlist, linking & installation", () => {
       env: { PATH: "/Users/dev/.local/bin:/opt/homebrew/bin:/usr/bin" },
       getConfiguredCommand: async () => null,
       isExecutable: async (p) => execSet.has(p),
-      readRealPath: async (p) =>
-        p === "/Users/dev/.local/bin/claude"
-          ? "/Users/dev/.local/share/claude/versions/2.1.330"
-          : "/opt/homebrew/lib/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
+      readRealPath: async (p) => {
+        if (p === "/Users/dev/.local/bin/claude") return "/Users/dev/.local/share/claude/versions/2.1.330";
+        if (p === "/opt/homebrew/bin/codex") return "/opt/homebrew/Caskroom/codex/0.173.0/codex";
+        return "/opt/homebrew/lib/node_modules/@bitkyc08/opencodex/bin/ocx.mjs";
+      },
       listSubdirs: async () => [],
       fetchJson: async (url) => {
         if (url.includes("@bitkyc08/opencodex")) return { version: "2.100.8" };
         if (url.includes("@anthropic-ai/claude-code")) return { version: "2.1.332" };
+        if (url.includes("@openai/codex")) return { version: "0.174.0" };
         return null;
       },
       runProbe: async (cmd) => {
         if (cmd === "/Users/dev/.local/bin/claude") return { code: 0, stdout: claudeVersion, stderr: "", timedOut: false };
-        if (cmd === "/opt/homebrew/bin/ocx") return { code: 0, stdout: ocxVersion, stderr: "", timedOut: false };
+        if (cmd === "/opt/homebrew/bin/codex") return { code: 0, stdout: codexVersion, stderr: "", timedOut: false };
+        if (cmd === "/opt/homebrew/bin/ocx") return { code: 0, stdout: "opencodex 2.100.7", stderr: "", timedOut: false };
         return { code: 127, stdout: "", stderr: "not found", timedOut: false };
       },
       spawnInstaller: (cmd, args) => {
@@ -408,6 +452,8 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     });
 
     await manager.scan();
+    await expect(manager.startUpdate("ocx", "npm")).rejects.toThrow();
+
     const claudeJob = await manager.startUpdate("claude", "self_update");
     expect(claudeJob.action).toBe("update");
     expect(spawned[0]).toEqual({ cmd: "/Users/dev/.local/bin/claude", args: ["update"] });
@@ -416,24 +462,24 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     claudeVersion = "2.1.332 (Claude Code)";
     children[0]!.emit("close", 0);
 
-    const ocxJob = await manager.startUpdate("ocx", "npm");
-    expect(ocxJob.action).toBe("update");
-    expect(spawned[1]).toEqual({ cmd: "/opt/homebrew/bin/npm", args: ["install", "-g", "@bitkyc08/opencodex@latest"] });
-    ocxVersion = "opencodex 2.100.8";
-    children[1]!.stdout.write("updated 1 package\n");
+    const codexJob = await manager.startUpdate("codex", "brew_cask");
+    expect(codexJob.action).toBe("update");
+    expect(spawned[1]).toEqual({ cmd: "/opt/homebrew/bin/brew", args: ["upgrade", "--cask", "codex"] });
+    codexVersion = "codex-cli 0.174.0";
+    children[1]!.stdout.write("Upgraded codex to 0.174.0\n");
     children[1]!.emit("close", 0);
 
     await waitForCondition(
       () =>
         manager.currentSummary().jobs.find((j) => j.id === claudeJob.id)?.status === "succeeded" &&
-        manager.currentSummary().jobs.find((j) => j.id === ocxJob.id)?.status === "succeeded",
+        manager.currentSummary().jobs.find((j) => j.id === codexJob.id)?.status === "succeeded",
     );
 
     const summary = manager.currentSummary();
     expect(summary.tools.find((t) => t.id === "claude")?.version).toBe("2.1.332 (Claude Code)");
     expect(summary.tools.find((t) => t.id === "claude")?.updateAvailable).toBe(false);
-    expect(summary.tools.find((t) => t.id === "ocx")?.version).toBe("opencodex 2.100.8");
-    expect(summary.tools.find((t) => t.id === "ocx")?.updateAvailable).toBe(false);
+    expect(summary.tools.find((t) => t.id === "codex")?.version).toBe("codex-cli 0.174.0");
+    expect(summary.tools.find((t) => t.id === "codex")?.updateAvailable).toBe(false);
     const doneClaudeJob = summary.jobs.find((j) => j.id === claudeJob.id);
     expect(doneClaudeJob?.action).toBe("update");
     expect(doneClaudeJob?.status).toBe("succeeded");

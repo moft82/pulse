@@ -339,11 +339,11 @@ export function buildInstallOptions(
       if (bins.npm) {
         opts.push({
           method: "npm",
-          label: "npm Global Package",
+          label: "npm Global Package (Copy & Run)",
           command: "npm install -g @anthropic-ai/claude-code",
-          executable: true,
+          executable: false,
           recommended: !(platform === "darwin" && bins.brew),
-          note: null,
+          note: "Copy and run in your terminal to install via npm.",
         });
       }
       opts.push({
@@ -361,24 +361,24 @@ export function buildInstallOptions(
     }
     case "codex": {
       const opts: CliInstallOption[] = [];
-      if (bins.npm) {
-        opts.push({
-          method: "npm",
-          label: "npm Global Package",
-          command: "npm install -g @openai/codex",
-          executable: true,
-          recommended: true,
-          note: null,
-        });
-      }
       if (platform === "darwin" && bins.brew) {
         opts.push({
           method: "brew_cask",
           label: "Homebrew Cask (macOS)",
           command: "brew install --cask codex",
           executable: true,
-          recommended: !bins.npm,
+          recommended: true,
           note: null,
+        });
+      }
+      if (bins.npm) {
+        opts.push({
+          method: "npm",
+          label: "npm Global Package (Copy & Run)",
+          command: "npm install -g @openai/codex",
+          executable: false,
+          recommended: !(platform === "darwin" && bins.brew),
+          note: "Copy and run in your terminal to install via npm.",
         });
       }
       if (opts.length === 0) {
@@ -388,32 +388,20 @@ export function buildInstallOptions(
           command: "npm install -g @openai/codex",
           executable: false,
           recommended: true,
-          note: "Install Node.js/npm or Homebrew on this machine first, then run the command above.",
+          note: "Copy and run in your terminal after installing Node.js / npm.",
         });
       }
       return opts;
     }
     case "ocx": {
-      if (bins.npm) {
-        return [
-          {
-            method: "npm",
-            label: "npm Global Package",
-            command: "npm install -g @bitkyc08/opencodex",
-            executable: true,
-            recommended: true,
-            note: "Provides `ocx` proxy & `~/.opencodex/usage.jsonl` telemetry.",
-          },
-        ];
-      }
       return [
         {
-          method: "manual",
-          label: "Install via npm (Manual)",
+          method: "npm",
+          label: "npm Global Package (Copy & Run)",
           command: "npm install -g @bitkyc08/opencodex",
           executable: false,
           recommended: true,
-          note: "Node.js / npm was not detected on this host. Install Node.js first, then run this command.",
+          note: "Copy and run in your terminal to install OpenCodex (`ocx`) via npm.",
         },
       ];
     }
@@ -446,60 +434,32 @@ export function resolveInstallCommand(
   toolId: CliToolId,
   method: CliInstallMethodId,
   platform: NodeJS.Platform,
-  pkgBins: { npmPath: string | null; brewPath: string | null },
+  pkgBins: { npmPath?: string | null; brewPath: string | null },
 ): { command: string; args: string[]; display: string } {
-  if (method === "manual") {
-    throw new Error(`Install method "manual" cannot be executed directly by the daemon.`);
+  if (method === "manual" || method === "npm") {
+    throw new Error(`Install method "${method}" is manual-only; copy and run the command in your terminal.`);
   }
   if (toolId === "agy" || toolId === "grok") {
     throw new Error(`${CLI_TOOL_LABEL[toolId]} supports guided/manual installation only.`);
   }
-  if (toolId === "claude") {
-    if (method === "brew_cask") {
-      if (platform !== "darwin" || !pkgBins.brewPath) {
-        throw new Error("Homebrew Cask install is only available on macOS with brew installed.");
-      }
-      return {
-        command: pkgBins.brewPath,
-        args: ["install", "--cask", "claude-code"],
-        display: "brew install --cask claude-code",
-      };
+  if (toolId === "claude" && method === "brew_cask") {
+    if (platform !== "darwin" || !pkgBins.brewPath) {
+      throw new Error("Homebrew Cask install is only available on macOS with brew installed.");
     }
-    if (method === "npm") {
-      if (!pkgBins.npmPath) throw new Error("npm was not found on this machine.");
-      return {
-        command: pkgBins.npmPath,
-        args: ["install", "-g", "@anthropic-ai/claude-code"],
-        display: "npm install -g @anthropic-ai/claude-code",
-      };
-    }
-  }
-  if (toolId === "codex") {
-    if (method === "npm") {
-      if (!pkgBins.npmPath) throw new Error("npm was not found on this machine.");
-      return {
-        command: pkgBins.npmPath,
-        args: ["install", "-g", "@openai/codex"],
-        display: "npm install -g @openai/codex",
-      };
-    }
-    if (method === "brew_cask") {
-      if (platform !== "darwin" || !pkgBins.brewPath) {
-        throw new Error("Homebrew Cask install is only available on macOS with brew installed.");
-      }
-      return {
-        command: pkgBins.brewPath,
-        args: ["install", "--cask", "codex"],
-        display: "brew install --cask codex",
-      };
-    }
-  }
-  if (toolId === "ocx" && method === "npm") {
-    if (!pkgBins.npmPath) throw new Error("npm was not found on this machine.");
     return {
-      command: pkgBins.npmPath,
-      args: ["install", "-g", "@bitkyc08/opencodex"],
-      display: "npm install -g @bitkyc08/opencodex",
+      command: pkgBins.brewPath,
+      args: ["install", "--cask", "claude-code"],
+      display: "brew install --cask claude-code",
+    };
+  }
+  if (toolId === "codex" && method === "brew_cask") {
+    if (platform !== "darwin" || !pkgBins.brewPath) {
+      throw new Error("Homebrew Cask install is only available on macOS with brew installed.");
+    }
+    return {
+      command: pkgBins.brewPath,
+      args: ["install", "--cask", "codex"],
+      display: "brew install --cask codex",
     };
   }
   throw new Error(`Unsupported install method "${method}" for ${CLI_TOOL_LABEL[toolId]}.`);
@@ -532,11 +492,11 @@ export function buildUpdateOptions(
       if (bins.npm) {
         opts.push({
           method: "npm",
-          label: "npm Global Update",
+          label: "npm Global Update (Copy & Run)",
           command: "npm install -g @anthropic-ai/claude-code@latest",
-          executable: true,
+          executable: false,
           recommended: isNpm,
-          note: null,
+          note: "Copy and run in your terminal to update via npm.",
         });
       }
       if (platform === "darwin" && bins.brew) {
@@ -567,11 +527,11 @@ export function buildUpdateOptions(
       if (bins.npm) {
         opts.push({
           method: "npm",
-          label: "npm Global Update",
+          label: "npm Global Update (Copy & Run)",
           command: "npm install -g @openai/codex@latest",
-          executable: true,
+          executable: false,
           recommended: isNpm,
-          note: null,
+          note: "Copy and run in your terminal to update via npm.",
         });
       }
       if (platform === "darwin" && bins.brew) {
@@ -609,26 +569,14 @@ export function buildUpdateOptions(
         },
       ];
     case "ocx":
-      if (bins.npm) {
-        return [
-          {
-            method: "npm",
-            label: "npm Global Update",
-            command: "npm install -g @bitkyc08/opencodex@latest",
-            executable: true,
-            recommended: true,
-            note: null,
-          },
-        ];
-      }
       return [
         {
-          method: "manual",
-          label: "Update via npm (Manual)",
+          method: "npm",
+          label: "npm Global Update (Copy & Run)",
           command: "npm install -g @bitkyc08/opencodex@latest",
           executable: false,
           recommended: true,
-          note: "npm was not detected on this machine.",
+          note: "Copy and run in your terminal to update OpenCodex (`ocx`) via npm.",
         },
       ];
   }
@@ -638,11 +586,11 @@ export function resolveUpdateCommand(
   toolId: CliToolId,
   method: CliInstallMethodId,
   platform: NodeJS.Platform,
-  pkgBins: { npmPath: string | null; brewPath: string | null },
+  pkgBins: { npmPath?: string | null; brewPath: string | null },
   resolvedPath: string | null,
 ): { command: string; args: string[]; display: string } {
-  if (method === "manual") {
-    throw new Error(`Update method "manual" cannot be executed directly by the daemon.`);
+  if (method === "manual" || method === "npm") {
+    throw new Error(`Update method "${method}" is manual-only; copy and run the command in your terminal.`);
   }
   if (method === "self_update") {
     if (toolId === "ocx") {
@@ -661,52 +609,24 @@ export function resolveUpdateCommand(
   if (toolId === "agy" || toolId === "grok") {
     throw new Error(`${CLI_TOOL_LABEL[toolId]} only supports built-in self-update (\`${CLI_TOOL_BIN[toolId]} update\`).`);
   }
-  if (toolId === "claude") {
-    if (method === "npm") {
-      if (!pkgBins.npmPath) throw new Error("npm was not found on this machine.");
-      return {
-        command: pkgBins.npmPath,
-        args: ["install", "-g", "@anthropic-ai/claude-code@latest"],
-        display: "npm install -g @anthropic-ai/claude-code@latest",
-      };
+  if (toolId === "claude" && method === "brew_cask") {
+    if (platform !== "darwin" || !pkgBins.brewPath) {
+      throw new Error("Homebrew Cask upgrade is only available on macOS with brew installed.");
     }
-    if (method === "brew_cask") {
-      if (platform !== "darwin" || !pkgBins.brewPath) {
-        throw new Error("Homebrew Cask upgrade is only available on macOS with brew installed.");
-      }
-      return {
-        command: pkgBins.brewPath,
-        args: ["upgrade", "--cask", "claude-code"],
-        display: "brew upgrade --cask claude-code",
-      };
-    }
-  }
-  if (toolId === "codex") {
-    if (method === "npm") {
-      if (!pkgBins.npmPath) throw new Error("npm was not found on this machine.");
-      return {
-        command: pkgBins.npmPath,
-        args: ["install", "-g", "@openai/codex@latest"],
-        display: "npm install -g @openai/codex@latest",
-      };
-    }
-    if (method === "brew_cask") {
-      if (platform !== "darwin" || !pkgBins.brewPath) {
-        throw new Error("Homebrew Cask upgrade is only available on macOS with brew installed.");
-      }
-      return {
-        command: pkgBins.brewPath,
-        args: ["upgrade", "--cask", "codex"],
-        display: "brew upgrade --cask codex",
-      };
-    }
-  }
-  if (toolId === "ocx" && method === "npm") {
-    if (!pkgBins.npmPath) throw new Error("npm was not found on this machine.");
     return {
-      command: pkgBins.npmPath,
-      args: ["install", "-g", "@bitkyc08/opencodex@latest"],
-      display: "npm install -g @bitkyc08/opencodex@latest",
+      command: pkgBins.brewPath,
+      args: ["upgrade", "--cask", "claude-code"],
+      display: "brew upgrade --cask claude-code",
+    };
+  }
+  if (toolId === "codex" && method === "brew_cask") {
+    if (platform !== "darwin" || !pkgBins.brewPath) {
+      throw new Error("Homebrew Cask upgrade is only available on macOS with brew installed.");
+    }
+    return {
+      command: pkgBins.brewPath,
+      args: ["upgrade", "--cask", "codex"],
+      display: "brew upgrade --cask codex",
     };
   }
   throw new Error(`Unsupported update method "${method}" for ${CLI_TOOL_LABEL[toolId]}.`);
@@ -719,10 +639,10 @@ function summarizeFailure(result: RunResult, fallback: string): string {
 }
 
 /**
- * Host CLI Doctor & Whitelisted Installer for Pulse:
+ * Host CLI Doctor & Confirmed Updater for Pulse:
  * - Scans daemon PATH and standard local/nvm/homebrew/volta/npm directories
  * - Detects Ready, Outside-PATH (one-click linkable), and Missing CLIs (`claude`, `codex`, `agy`, `grok`, `ocx`)
- * - Executes ONLY static allowlisted npm/Homebrew installs when explicitly confirmed
+ * - Shows manual copy-only instructions for npm packages; executes only allowlisted Homebrew Cask / built-in self-updates when explicitly confirmed
  */
 export class CliManager {
   private readonly platform: NodeJS.Platform;
