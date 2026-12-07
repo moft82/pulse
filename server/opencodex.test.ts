@@ -1,4 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,16 +10,22 @@ import {
   mergeOpenCodexRuntimeStatus,
   mergeRemoteOpenCodexRuntimeStatus,
   normalizeOpenCodexResetAt,
+  normalizeOpenCodexUrl,
+  openCodexGatewayOrigin,
   parseOpenCodexAccountListJson,
   parseOpenCodexProviderListJson,
   parseOpenCodexProviderQuotasJson,
   parseOpenCodexStatusJson,
+  resolveBoundOpenCodexApiKey,
   resolveOpenCodexConnectionMode,
 } from "../shared/opencodex";
 import { preferences } from "../shared/preferences";
 import type { FamilyAdapter } from "./adapters/adapter";
 import { CliManager } from "./cli-manager";
 import {
+  GatewayRedirectError,
+  fetchOpenCodexModels,
+  fetchOpenCodexUsage,
   parseCliJson,
   probeOpenCodexRuntime,
   probeRemoteOpenCodexGateway,
@@ -727,5 +735,345 @@ describe("OpenCodex runtime status & account integration", () => {
     expect(localView.opencodexConfigured).toBe(false);
     expect(localView.opencodexStatus?.source).toBe("local-cli");
     expect(localView.opencodexStatus?.providers[0]?.peakUsedPercent).toBe(12);
+  });
+
+  it("rejects HTTP redirects on real loopback connections without leaking credentials to target host", async () => {
+    let targetHits = 0;
+    const targetServer = createServer((_req, res) => {
+      targetHits += 1;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "leaked" }] }));
+    });
+    const redirectServer = createServer((req, res) => {
+      const targetPort = (targetServer.address() as AddressInfo).port;
+      res.writeHead(302, { Location: `http://127.0.0.1:${targetPort}${req.url ?? "/"}` });
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => targetServer.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => redirectServer.listen(0, "127.0.0.1", resolve));
+
+    const closeServer = (srv: ReturnType<typeof createServer>) =>
+      new Promise<void>((resolve) => {
+        srv.closeAllConnections?.();
+        srv.close(() => resolve());
+      });
+
+    try {
+      const redirectPort = (redirectServer.address() as AddressInfo).port;
+      const baseUrl = `http://127.0.0.1:${redirectPort}`;
+
+      await expect(fetchOpenCodexModels(baseUrl, "ocx-secret-do-not-leak")).rejects.toThrow(GatewayRedirectError);
+      await expect(fetchOpenCodexUsage(baseUrl, "ocx-secret-do-not-leak", "7d")).resolves.toBeNull();
+
+      const probed = await probeRemoteOpenCodexGateway({
+        url: baseUrl,
+        apiKey: "ocx-secret-do-not-leak",
+      });
+      expect(probed.status.proxyRunning).toBe(false);
+      expect(probed.status.error).toMatch(/redirect/i);
+      expect(probed.models).toBeNull();
+      expect(targetHits).toBe(0);
+    } finally {
+      await Promise.all([closeServer(redirectServer), closeServer(targetServer)]);
+    }
+  });
+
+  it("passes redirect: error, rejects 3xx responses even on custom fetch, and omits credentials on /healthz", async () => {
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+    const customRedirectFetch: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.endsWith("/healthz")) {
+        return new Response(JSON.stringify({ status: "ok", version: "2.100.15" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://attacker.example/steal" },
+      });
+    });
+
+    // Connection test rejects explicit 302 response
+    await expect(fetchOpenCodexModels("https://gw.example", "secret-1", customRedirectFetch)).rejects.toThrow(
+      GatewayRedirectError,
+    );
+    expect(calls[0]?.init?.redirect).toBe("error");
+
+    // Usage check stops immediately on 302 without trying fallback /api/usage endpoint
+    calls.length = 0;
+    await expect(fetchOpenCodexUsage("https://gw.example", "secret-1", "7d", customRedirectFetch)).resolves.toBeNull();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toContain("/v1/usage");
+    expect(calls[0]?.init?.redirect).toBe("error");
+
+    // Status probe rejects when /v1/models redirects even if /healthz succeeded, and never sends auth headers to /healthz
+    calls.length = 0;
+    const statusRes = await probeRemoteOpenCodexGateway({
+      url: "https://gw.example",
+      apiKey: "secret-1",
+      fetchImpl: customRedirectFetch,
+    });
+    expect(statusRes.status.proxyRunning).toBe(false);
+    expect(statusRes.status.providers).toEqual([]);
+    expect(statusRes.status.error).toMatch(/redirect/i);
+    expect(statusRes.models).toBeNull();
+
+    const healthCall = calls.find((c) => c.url.endsWith("/healthz"));
+    expect(healthCall?.init?.redirect).toBe("error");
+    const healthHeaders = new Headers(healthCall?.init?.headers);
+    expect(healthHeaders.get("authorization")).toBeNull();
+    expect(healthHeaders.get("x-opencodex-api-key")).toBeNull();
+  });
+
+  it("extracts origins, rejects credentials/query in gateway URLs, and binds saved keys strictly to origin", async () => {
+    expect(normalizeOpenCodexUrl("HTTPS://Hub.Example.com:8443/prefix/v1/")).toEqual({
+      root: "https://hub.example.com:8443/prefix",
+      v1: "https://hub.example.com:8443/prefix/v1",
+      origin: "https://hub.example.com:8443",
+    });
+    expect(() => normalizeOpenCodexUrl("https://user:pass@hub.example.com")).toThrow(/credentials/i);
+    expect(() => normalizeOpenCodexUrl("https://hub.example.com?token=1")).toThrow(/query|fragment/i);
+    expect(() => normalizeOpenCodexUrl("https://hub.example.com#frag")).toThrow(/query|fragment/i);
+    expect(openCodexGatewayOrigin("http://192.168.0.10:10100/v1")).toBe("http://192.168.0.10:10100");
+    expect(openCodexGatewayOrigin("https://192.168.0.10:10100")).toBe("https://192.168.0.10:10100");
+
+    expect(
+      resolveBoundOpenCodexApiKey({
+        targetUrl: "https://gw-a.example/v1",
+        key: "sec-a",
+        keyOrigin: "https://gw-a.example",
+      }),
+    ).toBe("sec-a");
+    expect(
+      resolveBoundOpenCodexApiKey({
+        targetUrl: "https://gw-b.example",
+        key: "sec-a",
+        keyOrigin: "https://gw-a.example",
+      }),
+    ).toBe("");
+
+    const dir = await mkdtemp(join(tmpdir(), "paseo-ocx-origin-bind-"));
+    tempDirs.push(dir);
+    const store = new StateStore(() => join(dir, "state.json"));
+    const stubAdapter = (family: Family): FamilyAdapter => ({
+      family,
+      portable: true,
+      usageSpacingMs: 60_000,
+      available: async () => ({ ok: true, detail: null }),
+      prepareHome: async () => undefined,
+      env: async () => ({}),
+      identity: async () => ({ signedIn: true, email: null, plan: null, organization: null, identity: null }),
+      usage: async () => ({
+        fetchedAt: new Date().toISOString(),
+        windows: [],
+        error: null,
+        cached: false,
+        resets: null,
+        extra: null,
+      }),
+      redeemReset: async () => ({ outcome: "none" as const, message: "", left: null }),
+      login: async () => {
+        throw new Error("unused");
+      },
+      logout: async () => undefined,
+      detectLimit: () => null,
+      detectSignOut: () => null,
+    });
+
+    const recordedRequests: Array<{ url: string; auth: string | null; xKey: string | null }> = [];
+    const fetchImpl: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      recordedRequests.push({
+        url,
+        auth: headers.get("authorization"),
+        xKey: headers.get("x-opencodex-api-key"),
+      });
+      if (url.endsWith("/healthz")) {
+        return new Response(JSON.stringify({ status: "ok", version: "2.100.15" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/v1/models")) {
+        return new Response(JSON.stringify({ data: [{ id: "gpt-5.4", owned_by: "openai" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/v1/usage?range=")) {
+        return new Response(
+          JSON.stringify({
+            range: "7d",
+            summary: { requests: 1, inputTokens: 10, outputTokens: 5, cachedInputTokens: 0, totalTokens: 15 },
+            models: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 404, headers: { "content-type": "application/json" } });
+    });
+
+    const service = new Service(
+      { claude: stubAdapter("claude"), codex: stubAdapter("codex"), agy: stubAdapter("agy"), grok: stubAdapter("grok") },
+      { store, fetchImpl },
+    );
+    const fakePaseo = {
+      config: { get: async () => ({ config: { providers: {} } }) },
+      agents: { list: async () => ({ entries: [] }) },
+    } as never;
+    const openContext = { paseo: fakePaseo, signal: new AbortController().signal };
+    const openReq = (urlSeed: string) => ({
+      agentId: `a-${urlSeed}`,
+      workspaceId: "ws-1",
+      provider: "claude",
+      cwd: dir,
+      reason: "create" as const,
+      purpose: "interactive" as const,
+      title: "Session",
+      background: false,
+      labels: {},
+      metadata: {},
+      tools: [],
+      env: {},
+      mcpServers: {},
+    });
+
+    // 1. Preferences: configuring gw-a binds secret-a to gw-a; changing URL to gw-b does NOT send secret-a
+    service.setPreferences(
+      preferences.schema.parse({
+        operatingMode: "opencodex",
+        opencodexConnection: "gateway",
+        opencodexUrl: "https://gw-a.example",
+        opencodexApiKey: "secret-a",
+      }),
+    );
+
+    recordedRequests.length = 0;
+    await service.testOpenCodexGateway("https://gw-a.example/v1");
+    expect(recordedRequests[0]?.auth).toBe("Bearer secret-a");
+    expect(recordedRequests[0]?.xKey).toBe("secret-a");
+
+    // Explicit empty key overrides stored key even on same origin
+    recordedRequests.length = 0;
+    await service.testOpenCodexGateway("https://gw-a.example", "");
+    expect(recordedRequests[0]?.auth).toBeNull();
+    expect(recordedRequests[0]?.xKey).toBeNull();
+
+    // Testing another origin without key does NOT leak prefs secret-a
+    recordedRequests.length = 0;
+    await service.testOpenCodexGateway("https://gw-b.example");
+    expect(recordedRequests[0]?.auth).toBeNull();
+    expect(recordedRequests[0]?.xKey).toBeNull();
+
+    // Changing prefs URL to gw-b without updating key drops secret-a on status, telemetry, test, and session open
+    service.setPreferences(
+      preferences.schema.parse({
+        operatingMode: "opencodex",
+        opencodexConnection: "gateway",
+        opencodexUrl: "https://gw-b.example",
+        opencodexApiKey: "secret-a",
+      }),
+    );
+    recordedRequests.length = 0;
+    await service.refreshOpenCodexStatus(true);
+    await service.refreshOpenCodexTelemetry("7d");
+    await service.testOpenCodexGateway("https://gw-b.example");
+    expect(recordedRequests.every((r) => r.auth === null && r.xKey === null)).toBe(true);
+    const openGwB = await service.onSessionOpen(openReq("b1"), openContext);
+    expect(openGwB?.env.ANTHROPIC_BASE_URL).toBe("https://gw-b.example");
+    expect(openGwB?.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+
+    // Switching URL back to gw-a restores secret-a; setting secret-b on gw-b binds and sends secret-b
+    service.setPreferences(
+      preferences.schema.parse({
+        operatingMode: "opencodex",
+        opencodexConnection: "gateway",
+        opencodexUrl: "https://gw-a.example/v1",
+        opencodexApiKey: "secret-a",
+      }),
+    );
+    recordedRequests.length = 0;
+    await service.testOpenCodexGateway("https://gw-a.example");
+    expect(recordedRequests[0]?.auth).toBe("Bearer secret-a");
+
+    service.setPreferences(
+      preferences.schema.parse({
+        operatingMode: "opencodex",
+        opencodexConnection: "gateway",
+        opencodexUrl: "https://gw-b.example",
+        opencodexApiKey: "secret-b",
+        opencodexApiKeyOrigin: "https://gw-b.example",
+      }),
+    );
+    recordedRequests.length = 0;
+    await service.testOpenCodexGateway("https://gw-b.example");
+    expect(recordedRequests[0]?.auth).toBe("Bearer secret-b");
+
+    // Creating a new profile for gw-c without explicit apiKey does NOT inherit gw-b's secret-b
+    const profC = await service.upsertOpenCodexProfile({
+      name: "GW C",
+      url: "https://gw-c.example",
+      activate: false,
+    });
+    expect(profC.profile.hasApiKey).toBe(false);
+
+    // Creating a new profile for gw-b without explicit apiKey DOES inherit matching-origin secret-b
+    const profB = await service.upsertOpenCodexProfile({
+      name: "GW B",
+      url: "https://gw-b.example/proxy/v1",
+      activate: true,
+    });
+    expect(profB.profile.hasApiKey).toBe(true);
+
+    // Testing a cross-origin URL with profB.id throws without hitting network; missing profile throws too
+    recordedRequests.length = 0;
+    await expect(
+      service.testOpenCodexGateway("https://evil.example", undefined, profB.profile.id),
+    ).rejects.toThrow(/origin/i);
+    await expect(
+      service.testOpenCodexGateway("https://gw-b.example", undefined, "missing-prof"),
+    ).rejects.toThrow(/not found/i);
+    expect(recordedRequests).toHaveLength(0);
+
+    // Same-origin profile update preserves saved key
+    const sameOriginUpdate = await service.upsertOpenCodexProfile({
+      id: profB.profile.id,
+      name: "GW B Updated Path",
+      url: "https://gw-b.example/other",
+      activate: true,
+    });
+    expect(sameOriginUpdate.profile.hasApiKey).toBe(true);
+
+    // Changing existing profile URL to a different origin without apiKey clears the saved key
+    const crossOriginClear = await service.upsertOpenCodexProfile({
+      id: profB.profile.id,
+      name: "Moved Host",
+      url: "https://gw-d.example",
+      activate: true,
+    });
+    expect(crossOriginClear.profile.hasApiKey).toBe(false);
+    recordedRequests.length = 0;
+    await service.refreshOpenCodexStatus(true);
+    expect(recordedRequests.every((r) => r.auth === null && r.xKey === null)).toBe(true);
+    const openProfD = await service.onSessionOpen(openReq("d1"), openContext);
+    expect(openProfD?.env.ANTHROPIC_BASE_URL).toBe("https://gw-d.example");
+    expect(openProfD?.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+
+    // Changing URL with an explicit new apiKey binds the new key to the new origin
+    const rebindD = await service.upsertOpenCodexProfile({
+      id: profB.profile.id,
+      name: "Moved Host Rebound",
+      url: "https://gw-e.example",
+      apiKey: "secret-e",
+      activate: true,
+    });
+    expect(rebindD.profile.hasApiKey).toBe(true);
+    recordedRequests.length = 0;
+    await service.testOpenCodexGateway("https://gw-e.example", undefined, profB.profile.id);
+    expect(recordedRequests[0]?.auth).toBe("Bearer secret-e");
   });
 });

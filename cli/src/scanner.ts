@@ -792,8 +792,12 @@ export class LocalTelemetryScanner {
       const modelsRes = await fetch(`${normalized.v1}/models`, {
         method: "GET",
         headers,
+        redirect: "error",
         signal: AbortSignal.timeout(2_500),
       });
+      if (modelsRes.type === "opaqueredirect" || (modelsRes.status >= 300 && modelsRes.status < 400)) {
+        throw new Error(`OpenCodex gateway redirect rejected to protect credentials (HTTP ${modelsRes.status})`);
+      }
       if (!modelsRes.ok) {
         throw new Error(`OpenCodex gateway returned HTTP ${modelsRes.status}`);
       }
@@ -803,7 +807,13 @@ export class LocalTelemetryScanner {
       let summary: OpenCodexTelemetrySummary | null = null;
       for (const endpoint of [`${normalized.v1}/usage?range=7d`, `${normalized.root}/api/usage?range=7d`]) {
         try {
-          const uRes = await fetch(endpoint, { method: "GET", headers, signal: AbortSignal.timeout(2_500) });
+          const uRes = await fetch(endpoint, {
+            method: "GET",
+            headers,
+            redirect: "error",
+            signal: AbortSignal.timeout(2_500),
+          });
+          if (uRes.type === "opaqueredirect" || (uRes.status >= 300 && uRes.status < 400)) break;
           if (!uRes.ok) continue;
           const uJson = await uRes.json().catch(() => null);
           const parsed = parseOpenCodexUsageReportJson(uJson, "gateway-api");
@@ -811,7 +821,9 @@ export class LocalTelemetryScanner {
             summary = parsed;
             break;
           }
-        } catch {
+        } catch (uErr) {
+          const uMsg = uErr instanceof Error ? `${uErr.message} ${uErr.cause instanceof Error ? uErr.cause.message : ""}` : String(uErr);
+          if (/redirect/i.test(uMsg)) break;
           // Try next endpoint
         }
       }

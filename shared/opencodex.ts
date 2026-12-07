@@ -28,6 +28,7 @@ export const OpenCodexStoredProfileSchema = z.object({
   name: z.string().trim().min(1).max(60),
   url: z.string().trim().min(1).max(500),
   apiKey: z.string().trim().max(500).default(""),
+  apiKeyOrigin: z.string().trim().max(500).optional(),
 });
 export type OpenCodexStoredProfile = z.infer<typeof OpenCodexStoredProfileSchema>;
 
@@ -158,14 +159,86 @@ export const OpenCodexRuntimeStatusSchema = z.object({
 });
 export type OpenCodexRuntimeStatus = z.infer<typeof OpenCodexRuntimeStatusSchema>;
 
-export function normalizeOpenCodexUrl(raw: string): { root: string; v1: string } {
+function normalizeGatewayAuthority(protocol: "http:" | "https:", authority: string): string {
+  if (!authority || /\s/.test(authority)) {
+    throw new Error("Invalid gateway URL");
+  }
+  if (authority.includes("@")) {
+    throw new Error("Gateway URL must not include credentials");
+  }
+  if (authority.includes("\\")) {
+    throw new Error("Invalid gateway URL");
+  }
+  const match = authority.startsWith("[")
+    ? authority.match(/^(\[[0-9a-fA-F:]+\])(?::([0-9]+))?$/)
+    : authority.match(/^([^:\s]+)(?::([0-9]+))?$/);
+  if (!match) {
+    throw new Error("Invalid gateway URL");
+  }
+  const host = match[1]!.toLowerCase();
+  const portRaw = match[2];
+  if (!portRaw) return host;
+  const port = Number(portRaw);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error("Invalid gateway URL port");
+  }
+  if ((protocol === "http:" && port === 80) || (protocol === "https:" && port === 443)) {
+    return host;
+  }
+  return `${host}:${port}`;
+}
+
+export function normalizeOpenCodexUrl(raw: string): { root: string; v1: string; origin: string } {
   const clean = raw.trim().replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(clean)) {
     throw new Error("Gateway URL must start with http:// or https://");
   }
-  const root = clean.endsWith("/v1") ? clean.slice(0, -3) : clean;
+  const match = clean.match(/^(https?):\/\/([^/?#]*)([^?#]*)(.*)$/i);
+  if (!match) {
+    throw new Error("Invalid gateway URL");
+  }
+  const protocol = `${match[1]!.toLowerCase()}:` as "http:" | "https:";
+  const authority = match[2] ?? "";
+  const pathname = match[3] ?? "";
+  const tail = match[4] ?? "";
+  if (tail.startsWith("?") || tail.startsWith("#")) {
+    throw new Error("Gateway URL must not include query parameters or fragments");
+  }
+  const normalizedAuthority = normalizeGatewayAuthority(protocol, authority);
+  const origin = `${protocol}//${normalizedAuthority}`;
+  const path = pathname.replace(/\/+$/, "");
+  const basePath = path.endsWith("/v1") ? path.slice(0, -3) : path;
+  const root = `${origin}${basePath}`;
   const v1 = `${root}/v1`;
-  return { root, v1 };
+  return { root, v1, origin };
+}
+
+/** Returns the normalized scheme+host+port origin for a gateway URL, or null if empty/invalid. */
+export function openCodexGatewayOrigin(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    return normalizeOpenCodexUrl(raw).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns the trimmed API key only when its recorded (or fallback) gateway origin matches the target URL origin.
+ * Prevents credentials from being sent to a different gateway after a URL change.
+ */
+export function resolveBoundOpenCodexApiKey(options: {
+  targetUrl: string;
+  key: string;
+  keyOrigin?: string | null;
+  fallbackUrl?: string | null;
+}): string {
+  const cleanKey = options.key.trim();
+  if (!cleanKey) return "";
+  const targetOrigin = openCodexGatewayOrigin(options.targetUrl);
+  if (!targetOrigin) return "";
+  const boundOrigin = openCodexGatewayOrigin(options.keyOrigin) ?? openCodexGatewayOrigin(options.fallbackUrl);
+  return boundOrigin === targetOrigin ? cleanKey : "";
 }
 
 export function mapOpenCodexFamily(

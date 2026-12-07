@@ -1558,7 +1558,10 @@ function wireEvents() {
       headers["x-opencodex-api-key"] = apiKey;
     }
     try {
-      const mRes = await fetch(`${normalized.v1}/models`, { headers });
+      const mRes = await fetch(`${normalized.v1}/models`, { headers, redirect: "error" });
+      if (mRes.type === "opaqueredirect" || (mRes.status >= 300 && mRes.status < 400)) {
+        throw new Error(`Redirect rejected (HTTP ${mRes.status})`);
+      }
       if (!mRes.ok) throw new Error(`HTTP ${mRes.status}`);
       const mData = await mRes.json().catch(() => ({}));
       const models = parseOpenCodexModelsResponse(mData);
@@ -1566,7 +1569,8 @@ function wireEvents() {
       let usageSummary = null;
       for (const ep of [`${normalized.v1}/usage?range=${encodeURIComponent(range)}`, `${normalized.root}/api/usage?range=${encodeURIComponent(range)}`]) {
         try {
-          const uRes = await fetch(ep, { headers });
+          const uRes = await fetch(ep, { headers, redirect: "error" });
+          if (uRes.type === "opaqueredirect" || (uRes.status >= 300 && uRes.status < 400)) break;
           if (!uRes.ok) continue;
           const uData = await uRes.json().catch(() => null);
           const parsed = parseOpenCodexUsageReportJson(uData, "gateway-api");
@@ -1574,7 +1578,8 @@ function wireEvents() {
             usageSummary = parsed;
             break;
           }
-        } catch {
+        } catch (uErr) {
+          if (/redirect/i.test(String(uErr))) break;
           // Try next endpoint
         }
       }

@@ -16,6 +16,56 @@ import type { TurnRecord } from "../shared/time-model";
 import { openCodexUsageLogPath } from "./paths";
 import { run, stripAnsi, type RunResult } from "./process";
 
+const REDIRECT_REJECTED_MESSAGE = "OpenCodex gateway redirect rejected to protect credentials";
+
+export class GatewayRedirectError extends Error {
+  constructor(message = REDIRECT_REJECTED_MESSAGE) {
+    super(message);
+    this.name = "GatewayRedirectError";
+  }
+}
+
+function isRedirectResponse(res: Response): boolean {
+  return res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);
+}
+
+function isRedirectFailure(error: unknown): boolean {
+  if (error instanceof GatewayRedirectError) return true;
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current != null; depth++) {
+    const msg = current instanceof Error ? current.message : typeof current === "string" ? current : "";
+    if (/redirect/i.test(msg)) return true;
+    current = typeof current === "object" ? (current as { cause?: unknown }).cause : null;
+  }
+  return false;
+}
+
+async function fetchGatewayNoRedirect(
+  fetchImpl: typeof fetch,
+  endpoint: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetchImpl(endpoint, {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    if (isRedirectFailure(error)) {
+      throw new GatewayRedirectError(REDIRECT_REJECTED_MESSAGE);
+    }
+    throw error;
+  }
+  if (isRedirectResponse(res)) {
+    throw new GatewayRedirectError(`${REDIRECT_REJECTED_MESSAGE} (HTTP ${res.status})`);
+  }
+  return res;
+}
+
 function buildGatewayHeaders(apiKey?: string): Record<string, string> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const key = (apiKey ?? "").trim();
@@ -32,11 +82,7 @@ export async function fetchOpenCodexModels(
   fetchImpl: typeof fetch = fetch,
 ): Promise<OpenCodexModelItem[]> {
   const normalized = normalizeOpenCodexUrl(url);
-  const res = await fetchImpl(`${normalized.v1}/models`, {
-    method: "GET",
-    headers: buildGatewayHeaders(apiKey),
-    signal: AbortSignal.timeout(8_000),
-  });
+  const res = await fetchGatewayNoRedirect(fetchImpl, `${normalized.v1}/models`, buildGatewayHeaders(apiKey), 8_000);
   if (!res.ok) {
     throw new Error(`OpenCodex gateway returned HTTP ${res.status}`);
   }
@@ -50,25 +96,23 @@ export async function fetchOpenCodexUsage(
   range: OpenCodexRange = "7d",
   fetchImpl: typeof fetch = fetch,
 ): Promise<OpenCodexTelemetrySummary | null> {
-  let normalized: { root: string; v1: string };
+  let normalized: { root: string; v1: string; origin: string };
   try {
     normalized = normalizeOpenCodexUrl(url);
   } catch {
     return null;
   }
   const candidates = [`${normalized.v1}/usage?range=${encodeURIComponent(range)}`, `${normalized.root}/api/usage?range=${encodeURIComponent(range)}`];
+  const headers = buildGatewayHeaders(apiKey);
   for (const endpoint of candidates) {
     try {
-      const res = await fetchImpl(endpoint, {
-        method: "GET",
-        headers: buildGatewayHeaders(apiKey),
-        signal: AbortSignal.timeout(6_000),
-      });
+      const res = await fetchGatewayNoRedirect(fetchImpl, endpoint, headers, 6_000);
       if (!res.ok) continue;
       const body = await res.json().catch(() => null);
       const parsed = parseOpenCodexUsageReportJson(body, "gateway-api");
       if (parsed) return parsed;
-    } catch {
+    } catch (error) {
+      if (error instanceof GatewayRedirectError) return null;
       // Try next endpoint / return null cleanly
     }
   }
@@ -257,7 +301,7 @@ export async function probeOpenCodexRuntime(options: {
 
 type RemoteJsonResult =
   | { ok: true; status: number; body: unknown }
-  | { ok: false; error: string };
+  | { ok: false; error: string; redirected?: boolean };
 
 async function getRemoteJson(
   fetchImpl: typeof fetch,
@@ -265,15 +309,15 @@ async function getRemoteJson(
   headers: Record<string, string>,
 ): Promise<RemoteJsonResult> {
   try {
-    const res = await fetchImpl(endpoint, {
-      method: "GET",
-      headers,
-      signal: AbortSignal.timeout(7_000),
-    });
+    const res = await fetchGatewayNoRedirect(fetchImpl, endpoint, headers, 7_000);
     const body = await res.json().catch(() => null);
     return { ok: true, status: res.status, body };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+      redirected: error instanceof GatewayRedirectError,
+    };
   }
 }
 
@@ -288,7 +332,7 @@ export async function probeRemoteOpenCodexGateway(options: {
   nowMs?: number;
 }): Promise<{ status: OpenCodexRuntimeStatus; models: OpenCodexModelItem[] | null }> {
   const nowMs = options.nowMs ?? Date.now();
-  let normalized: { root: string; v1: string };
+  let normalized: { root: string; v1: string; origin: string };
   try {
     normalized = normalizeOpenCodexUrl(options.url);
   } catch {
@@ -304,20 +348,29 @@ export async function probeRemoteOpenCodexGateway(options: {
   }
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const headers = buildGatewayHeaders(options.apiKey);
+  const publicHeaders = buildGatewayHeaders();
+  const authHeaders = buildGatewayHeaders(options.apiKey);
 
   const [healthRes, modelsRes, hubStateRes, windowsRes] = await Promise.all([
-    getRemoteJson(fetchImpl, `${normalized.root}/healthz`, headers),
-    getRemoteJson(fetchImpl, `${normalized.v1}/models`, headers),
-    getRemoteJson(fetchImpl, `${normalized.v1}/hub-state`, headers),
-    getRemoteJson(fetchImpl, `${normalized.v1}/usage/windows`, headers),
+    getRemoteJson(fetchImpl, `${normalized.root}/healthz`, publicHeaders),
+    getRemoteJson(fetchImpl, `${normalized.v1}/models`, authHeaders),
+    getRemoteJson(fetchImpl, `${normalized.v1}/hub-state`, authHeaders),
+    getRemoteJson(fetchImpl, `${normalized.v1}/usage/windows`, authHeaders),
   ]);
 
   let authError: string | null = null;
   let error: string | null = null;
   let models: OpenCodexModelItem[] | null = null;
 
-  if (modelsRes.ok) {
+  const redirectedErr =
+    (!modelsRes.ok && modelsRes.redirected ? modelsRes.error : null) ??
+    (!hubStateRes.ok && hubStateRes.redirected ? hubStateRes.error : null) ??
+    (!windowsRes.ok && windowsRes.redirected ? windowsRes.error : null) ??
+    (!healthRes.ok && healthRes.redirected ? healthRes.error : null);
+
+  if (redirectedErr) {
+    authError = redirectedErr;
+  } else if (modelsRes.ok) {
     if (modelsRes.status === 401 || modelsRes.status === 403) {
       authError = `Gateway authentication failed (HTTP ${modelsRes.status}). Check your OpenCodex API key.`;
     } else if (modelsRes.status >= 200 && modelsRes.status < 300) {
@@ -325,14 +378,16 @@ export async function probeRemoteOpenCodexGateway(options: {
     } else if (modelsRes.status >= 400) {
       error = `Gateway /v1/models returned HTTP ${modelsRes.status}`;
     }
+  } else {
+    error = modelsRes.error;
   }
 
   const healthRaw = healthRes.ok && healthRes.status >= 200 && healthRes.status < 300 ? healthRes.body : undefined;
-  const hubStateRaw = hubStateRes.ok && hubStateRes.status === 200 ? hubStateRes.body : undefined;
-  const usageWindowsRaw = windowsRes.ok && windowsRes.status === 200 ? windowsRes.body : undefined;
+  const hubStateRaw = !redirectedErr && hubStateRes.ok && hubStateRes.status === 200 ? hubStateRes.body : undefined;
+  const usageWindowsRaw = !redirectedErr && windowsRes.ok && windowsRes.status === 200 ? windowsRes.body : undefined;
   const reachable = Boolean(healthRaw !== undefined || modelsRes.ok);
 
-  if (!reachable) {
+  if (!reachable && !error) {
     error =
       (!modelsRes.ok ? modelsRes.error : null) ??
       (!healthRes.ok ? healthRes.error : null) ??

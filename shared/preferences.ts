@@ -19,6 +19,8 @@ export const preferences = defineSettings({
     opencodexUrl: z.string().trim().max(500).default(""),
     /** Optional API key / auth token issued by the OpenCodex gateway. Never exposed in logs, RPC state, or exports. */
     opencodexApiKey: z.string().trim().max(500).default(""),
+    /** Normalized gateway origin (scheme + host + port) that `opencodexApiKey` is bound to. */
+    opencodexApiKeyOrigin: z.string().trim().max(500).default(""),
     /** Move an agent to another account of the same provider when allowed by vendor policy (Claude/Codex). */
     autoSwitch: z.boolean().default(true),
     /** After an automatic switch, send a follow-up so the interrupted turn keeps going. */

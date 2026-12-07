@@ -2,7 +2,13 @@ import { useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { Modal, SettingsCard, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { resolveOpenCodexConnectionMode, type OpenCodexConnectionMode, type OperatingMode, type StateView } from "../shared/model";
+import {
+  resolveBoundOpenCodexApiKey,
+  resolveOpenCodexConnectionMode,
+  type OpenCodexConnectionMode,
+  type OperatingMode,
+  type StateView,
+} from "../shared/model";
 import { preferences } from "../shared/preferences";
 import { setActiveOpenCodexProfile, testOpenCodexGateway } from "../shared/rpc";
 import { describe, type AccountsStore } from "./store";
@@ -62,6 +68,13 @@ export function QuickSettingsModal({
     );
     const localStatus = state?.opencodexStatus?.source === "local-cli" ? state.opencodexStatus : null;
 
+    const effectivePrefsApiKey = resolveBoundOpenCodexApiKey({
+      targetUrl: values.opencodexUrl,
+      key: values.opencodexApiKey,
+      keyOrigin: values.opencodexApiKeyOrigin,
+      fallbackUrl: values.opencodexUrl,
+    });
+
     const runGatewayTest = () => {
       if (!effectiveUrl) return;
       setTestingGw(true);
@@ -70,7 +83,7 @@ export function QuickSettingsModal({
           testOpenCodexGateway,
           activeProfile
             ? { url: activeProfile.url, profileId: activeProfile.id }
-            : { url: values.opencodexUrl.trim(), apiKey: values.opencodexApiKey.trim() },
+            : { url: values.opencodexUrl.trim(), apiKey: effectivePrefsApiKey },
           { skipStateRefresh: true },
         )
         .then((res) => {

@@ -42,6 +42,8 @@ import {
 import {
   mergeRemoteOpenCodexRuntimeStatus,
   normalizeOpenCodexUrl,
+  openCodexGatewayOrigin,
+  resolveBoundOpenCodexApiKey,
   type OpenCodexRange,
 } from "../shared/opencodex";
 import { policyOf } from "../shared/policy";
@@ -142,6 +144,7 @@ export class Service {
   private opencodexTelemetry: { at: number; summary: OpenCodexTelemetrySummary | null } | null = null;
   private opencodexStatus: { at: number; status: OpenCodexRuntimeStatus } | null = null;
   private opencodexStatusInflight: Promise<OpenCodexRuntimeStatus> | null = null;
+  private prefsKeyOrigin: string | null = null;
   private readonly cliRunner?: OpenCodexCliRunner;
   private readonly fetchImpl?: typeof fetch;
   private stopped = false;
@@ -191,12 +194,25 @@ export class Service {
 
   setPreferences(next: Preferences): void {
     const prev = this.prefs;
+    const prevKey = prev.opencodexApiKey.trim();
+    const nextKey = next.opencodexApiKey.trim();
+    const explicitKeyOrigin = openCodexGatewayOrigin(next.opencodexApiKeyOrigin);
+    if (!nextKey) {
+      this.prefsKeyOrigin = null;
+    } else if (explicitKeyOrigin) {
+      this.prefsKeyOrigin = explicitKeyOrigin;
+    } else if (nextKey !== prevKey) {
+      this.prefsKeyOrigin = openCodexGatewayOrigin(next.opencodexUrl);
+    } else if (this.prefsKeyOrigin === null) {
+      this.prefsKeyOrigin = openCodexGatewayOrigin(prev.opencodexUrl) ?? openCodexGatewayOrigin(next.opencodexUrl);
+    }
     this.prefs = next;
     const ocxChanged =
       prev.operatingMode !== next.operatingMode ||
       prev.opencodexConnection !== next.opencodexConnection ||
       prev.opencodexUrl !== next.opencodexUrl ||
-      prev.opencodexApiKey !== next.opencodexApiKey;
+      prev.opencodexApiKey !== next.opencodexApiKey ||
+      prev.opencodexApiKeyOrigin !== next.opencodexApiKeyOrigin;
     if (ocxChanged) {
       this.opencodexStatus = null;
       this.opencodexTelemetry = null;
@@ -933,7 +949,14 @@ export class Service {
       id: p.id,
       name: p.name,
       url: p.url,
-      hasApiKey: Boolean(p.apiKey),
+      hasApiKey: Boolean(
+        resolveBoundOpenCodexApiKey({
+          targetUrl: p.url,
+          key: p.apiKey,
+          keyOrigin: p.apiKeyOrigin,
+          fallbackUrl: p.url,
+        }),
+      ),
     }));
 
     return {
@@ -1699,17 +1722,36 @@ export class Service {
       .catch(() => undefined);
   }
 
+  private effectivePreferenceApiKey(targetUrl: string): string {
+    const key = this.prefs.opencodexApiKey.trim();
+    if (!key) return "";
+    const targetOrigin = openCodexGatewayOrigin(targetUrl);
+    if (!targetOrigin) return "";
+    const boundOrigin = openCodexGatewayOrigin(this.prefs.opencodexApiKeyOrigin) ?? this.prefsKeyOrigin;
+    return boundOrigin === targetOrigin ? key : "";
+  }
+
   private resolveOpenCodexGateway(state: StoredState): { profileId: string | null; url: string; apiKey: string } {
     if (state.activeOpencodexProfileId) {
       const found = state.opencodexProfiles.find((p) => p.id === state.activeOpencodexProfileId);
       if (found) {
-        return { profileId: found.id, url: found.url.trim(), apiKey: found.apiKey.trim() };
+        return {
+          profileId: found.id,
+          url: found.url.trim(),
+          apiKey: resolveBoundOpenCodexApiKey({
+            targetUrl: found.url,
+            key: found.apiKey,
+            keyOrigin: found.apiKeyOrigin,
+            fallbackUrl: found.url,
+          }),
+        };
       }
     }
+    const url = this.prefs.opencodexUrl.trim();
     return {
       profileId: null,
-      url: this.prefs.opencodexUrl.trim(),
-      apiKey: this.prefs.opencodexApiKey.trim(),
+      url,
+      apiKey: this.effectivePreferenceApiKey(url),
     };
   }
 
@@ -1723,12 +1765,27 @@ export class Service {
     apiKey?: string,
     profileId?: string,
   ): Promise<{ ok: true; modelCount: number; models: OpenCodexModelItem[] }> {
-    let key = apiKey?.trim();
-    if (!key && profileId) {
+    const normalized = normalizeOpenCodexUrl(url);
+    let key: string;
+    if (apiKey !== undefined) {
+      key = apiKey.trim();
+    } else if (profileId) {
       const state = await this.store.read();
-      key = state.opencodexProfiles.find((p) => p.id === profileId)?.apiKey.trim();
+      const profile = state.opencodexProfiles.find((p) => p.id === profileId);
+      if (!profile) throw new Error("OpenCodex profile not found.");
+      if (openCodexGatewayOrigin(profile.url) !== normalized.origin) {
+        throw new Error("Gateway URL origin does not match the selected OpenCodex profile.");
+      }
+      key = resolveBoundOpenCodexApiKey({
+        targetUrl: normalized.root,
+        key: profile.apiKey,
+        keyOrigin: profile.apiKeyOrigin,
+        fallbackUrl: profile.url,
+      });
+    } else {
+      key = this.effectivePreferenceApiKey(normalized.root);
     }
-    const models = await fetchOpenCodexModels(url, key ?? this.prefs.opencodexApiKey, this.fetchImpl);
+    const models = await fetchOpenCodexModels(normalized.root, key || undefined, this.fetchImpl);
     this.opencodexModels = models;
     return { ok: true, modelCount: models.length, models };
   }
@@ -1746,17 +1803,29 @@ export class Service {
     const { result: stored } = await this.store.update((draft) => {
       const existing = input.id ? draft.opencodexProfiles.find((p) => p.id === input.id) : undefined;
       if (existing) {
+        const prevOrigin = openCodexGatewayOrigin(existing.apiKeyOrigin ?? existing.url);
         existing.name = cleanName;
         existing.url = normalized.root;
-        if (input.apiKey !== undefined) existing.apiKey = input.apiKey.trim();
+        if (input.apiKey !== undefined) {
+          existing.apiKey = input.apiKey.trim();
+          existing.apiKeyOrigin = existing.apiKey ? normalized.origin : undefined;
+        } else if (prevOrigin !== normalized.origin) {
+          existing.apiKey = "";
+          existing.apiKeyOrigin = undefined;
+        } else {
+          existing.apiKeyOrigin = existing.apiKey.trim() ? normalized.origin : undefined;
+        }
         if (input.activate) draft.activeOpencodexProfileId = existing.id;
         return existing;
       }
+      const resolvedKey =
+        input.apiKey !== undefined ? input.apiKey.trim() : this.effectivePreferenceApiKey(normalized.root);
       const created = {
         id: `ocx-${randomUUID().slice(0, 8)}`,
         name: cleanName,
         url: normalized.root,
-        apiKey: (input.apiKey ?? this.prefs.opencodexApiKey).trim(),
+        apiKey: resolvedKey,
+        ...(resolvedKey ? { apiKeyOrigin: normalized.origin } : {}),
       };
       draft.opencodexProfiles.push(created);
       if (input.activate !== false) draft.activeOpencodexProfileId = created.id;
@@ -1770,7 +1839,14 @@ export class Service {
         id: stored.id,
         name: stored.name,
         url: stored.url,
-        hasApiKey: Boolean(stored.apiKey),
+        hasApiKey: Boolean(
+          resolveBoundOpenCodexApiKey({
+            targetUrl: stored.url,
+            key: stored.apiKey,
+            keyOrigin: stored.apiKeyOrigin,
+            fallbackUrl: stored.url,
+          }),
+        ),
       },
     };
   }

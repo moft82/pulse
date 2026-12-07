@@ -13,7 +13,12 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { resolveOpenCodexConnectionMode, type Family } from "../shared/model";
+import {
+  openCodexGatewayOrigin,
+  resolveBoundOpenCodexApiKey,
+  resolveOpenCodexConnectionMode,
+  type Family,
+} from "../shared/model";
 import { preferences } from "../shared/preferences";
 import {
   removeOpenCodexProfile,
@@ -77,6 +82,14 @@ export function PreferencesScreen({
     values.opencodexConnection,
     Boolean(values.opencodexUrl.trim() || state?.activeOpencodexProfileId),
   );
+  const currentUrlOrigin = openCodexGatewayOrigin(values.opencodexUrl);
+  const effectivePrefsApiKey = resolveBoundOpenCodexApiKey({
+    targetUrl: values.opencodexUrl,
+    key: values.opencodexApiKey,
+    keyOrigin: values.opencodexApiKeyOrigin,
+    fallbackUrl: values.opencodexUrl,
+  });
+  const displayedApiKey = !values.opencodexApiKeyOrigin && !currentUrlOrigin ? values.opencodexApiKey : effectivePrefsApiKey;
   const localOcxStatus = state?.opencodexStatus?.source === "local-cli" ? state.opencodexStatus : null;
 
   return (
@@ -112,14 +125,29 @@ export function PreferencesScreen({
                     hint={t("settingsOpencodexUrlHint")}
                     initialValue={values.opencodexUrl}
                     placeholder="http://192.168.0.10:10100"
-                    onChangeText={(opencodexUrl) => update({ opencodexUrl })}
+                    onChangeText={(opencodexUrl) =>
+                      update({
+                        opencodexUrl,
+                        opencodexApiKeyOrigin:
+                          values.opencodexApiKeyOrigin ||
+                          (values.opencodexApiKey.trim() ? (openCodexGatewayOrigin(values.opencodexUrl) ?? "") : ""),
+                      })
+                    }
                   />
                   <SettingsInput
+                    key={currentUrlOrigin ?? "no-origin"}
                     label={t("settingsOpencodexApiKey")}
                     hint={t("settingsOpencodexApiKeyHint")}
-                    initialValue={values.opencodexApiKey}
+                    initialValue={displayedApiKey}
                     placeholder="ocx-..."
-                    onChangeText={(opencodexApiKey) => update({ opencodexApiKey })}
+                    onChangeText={(opencodexApiKey) =>
+                      update({
+                        opencodexApiKey,
+                        opencodexApiKeyOrigin: opencodexApiKey.trim()
+                          ? (openCodexGatewayOrigin(values.opencodexUrl) ?? "")
+                          : "",
+                      })
+                    }
                   />
                   <SettingsAction
                     label={t("settingsOpencodexTest")}
@@ -130,7 +158,7 @@ export function PreferencesScreen({
                       void store
                         .rpc(
                           testOpenCodexGateway,
-                          { url: values.opencodexUrl.trim(), apiKey: values.opencodexApiKey.trim() },
+                          { url: values.opencodexUrl.trim(), apiKey: effectivePrefsApiKey },
                           { skipStateRefresh: true },
                         )
                         .then((res) => {
@@ -299,7 +327,7 @@ export function PreferencesScreen({
                     .rpc(upsertOpenCodexProfile, {
                       name: profileName.trim(),
                       url: values.opencodexUrl.trim(),
-                      apiKey: values.opencodexApiKey.trim(),
+                      apiKey: effectivePrefsApiKey,
                       activate: true,
                     })
                     .then(() => {

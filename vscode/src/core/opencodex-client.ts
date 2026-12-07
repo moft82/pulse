@@ -21,17 +21,54 @@ function buildHeaders(apiKey?: string): Record<string, string> {
   return headers;
 }
 
+class GatewayRedirectError extends Error {
+  constructor(message = "OpenCodex gateway redirect rejected to protect credentials") {
+    super(message);
+    this.name = "GatewayRedirectError";
+  }
+}
+
+function isRedirectResponse(res: Response): boolean {
+  return res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);
+}
+
+async function fetchNoRedirect(
+  endpoint: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    const causeMsg =
+      error && typeof error === "object" && "cause" in error && (error as { cause?: unknown }).cause instanceof Error
+        ? (error as { cause: Error }).cause.message
+        : "";
+    const msg = error instanceof Error ? `${error.message} ${causeMsg}` : String(error);
+    if (/redirect/i.test(msg)) {
+      throw new GatewayRedirectError();
+    }
+    throw error;
+  }
+  if (isRedirectResponse(res)) {
+    throw new GatewayRedirectError(`OpenCodex gateway redirect rejected to protect credentials (HTTP ${res.status})`);
+  }
+  return res;
+}
+
 export async function testAndListOpenCodexModels(
   url: string,
   apiKey?: string,
   timeoutMs = 8_000,
 ): Promise<OpenCodexModelItem[]> {
   const normalized = normalizeOpenCodexUrl(url);
-  const res = await fetch(`${normalized.v1}/models`, {
-    method: "GET",
-    headers: buildHeaders(apiKey),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const res = await fetchNoRedirect(`${normalized.v1}/models`, buildHeaders(apiKey), timeoutMs);
   if (!res.ok) {
     throw new Error(`OpenCodex gateway returned HTTP ${res.status}`);
   }
@@ -55,18 +92,16 @@ export async function fetchOpenCodexUsage(
     `${normalized.v1}/usage?range=${encodeURIComponent(range)}`,
     `${normalized.root}/api/usage?range=${encodeURIComponent(range)}`,
   ];
+  const headers = buildHeaders(apiKey);
   for (const endpoint of candidates) {
     try {
-      const res = await fetch(endpoint, {
-        method: "GET",
-        headers: buildHeaders(apiKey),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const res = await fetchNoRedirect(endpoint, headers, timeoutMs);
       if (!res.ok) continue;
       const body = await res.json().catch(() => null);
       const parsed = parseOpenCodexUsageReportJson(body, "gateway-api");
       if (parsed) return parsed;
-    } catch {
+    } catch (error) {
+      if (error instanceof GatewayRedirectError) return null;
       // Ignore unreachable endpoint
     }
   }
