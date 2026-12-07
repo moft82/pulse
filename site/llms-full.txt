@@ -48,7 +48,8 @@ Both targets share the same `shared/` schemas, vendor policy rules, time-trackin
 - **Model Efficiency Analytics**: Measures total active turn time, turn count, failed/canceled/interrupted counts, wasted failure duration, average turn duration, and success rate (`%`) per model and provider.
 - **Exports & Digests**: 1-click **Daily / 7-Day Markdown Standup Digest** copy for Slack or Notion, plus **Markdown**, **UTF-8 BOM CSV** (Excel-safe), and **JSON** exports.
 
-- **OpenCodex (`ocx`) Integration**: Supports multi-profile OpenCodex gateway switching, `/v1/models` discovery, and local (`~/.opencodex/usage.jsonl` / `ocx usage --json`) or remote (`/v1/usage`) token, cache hit rate, TTFT, and cost telemetry across Paseo, VS Code, and the browser-local Web Analyzer.
+- **OpenCodex (`ocx`) Integration**: Supports multi-profile OpenCodex gateway switching and two explicit connection modes: **Device program (`local`)** queries the host `ocx` CLI (`status`, `provider list/quota`, `account list --quota` + `~/.opencodex/usage.jsonl`) without remote env injection, while **API registration (`gateway`)** works without local `ocx` by injecting remote gateway URL/API key env vars into sessions and querying `/healthz`, `/v1/models`, `/v1/usage`, `/v1/hub-state`, and `/v1/usage/windows`.
+- **CLI Doctor, Outside-PATH Linking & Confirmed Updater**: Scans host `PATH` and standard local/nvm/Homebrew directories (`claude`, `codex`, `agy`, `grok`, `ocx`), links outside-PATH binaries in one click, checks read-only version metadata (`registry.npmjs.org` + `grok update --check --json`), and executes static allowlisted installs/updates strictly after explicit user confirmation in the dialog, paired with a header **Quick Settings** modal for fast mode/threshold switching.
 - **Token Usage, Prompt Cache Savings & API-Equivalent Cost**: Extracts Claude cache (`1h`/`5m` creation & read) and Codex token deltas locally to calculate API-equivalent USD spending and cache savings with zero external uploads.
 - **Privacy-Safe Keyboard & Editor Coding Activity**: WakaTime-style idle sessionizer (`pulse.trackEditorActivity`, `~/.pulse-vscode/editor-activity/*.jsonl`) tracking only language and duration (zero keystrokes, code, or filenames), deduplicated with AI turns for combined `totalWorkMs` and `byLanguage`.
 
@@ -71,8 +72,8 @@ Pulse enforces vendor Terms of Service / Acceptable Use Policies in code (`share
 
 - **Local Storage Only**: All state, isolated credential homes, monthly ledgers (`time-ledger/*.jsonl`), and exports reside solely under `$PASEO_HOME/paseo-pulse/` (Paseo) or `~/.pulse-vscode/` (VS Code) with restrictive permissions (`0700` directories, `0600` files).
 - **Zero Prompt / Zero Code / Zero Token Exposure**: Prompts, AI responses, code diffs, file contents, OAuth access/refresh tokens, session cookies, and API keys are never returned via RPC, logged, written to ledgers, or exported.
-- **Official CLIs Only**: Sign-in delegates to installed official CLIs (`claude`, `codex`, `agy`, `grok`).
-- **Optional Outbound Features**: Webhook notifications (`alertUrl`) and OpenCodex gateway mode are disabled unless explicitly configured by the user.
+- **Official CLIs & Confirmed Updates**: Sign-in delegates to installed official CLIs (`claude`, `codex`, `agy`, `grok`, `ocx`). Confirmed CLI install/update commands run only a static allowlist after explicit user dialog confirmation.
+- **Optional Outbound Features**: Webhook notifications (`alertUrl`), `registry.npmjs.org` version checks, and remote OpenCodex gateway API mode are disabled or read-only unless explicitly used/configured by the user.
 
 ---
 

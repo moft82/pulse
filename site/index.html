@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Pulse AI — AI Time, API Cost &amp; Keyboard Coding Telemetry (100% Local-First)</title>
-  <meta name="description" content="Free, 100% local-first AI developer telemetry: deduplicated AI + keyboard coding hours across Git worktrees, API-equivalent token cost &amp; cache savings, OpenCodex integration, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok." />
+  <meta name="description" content="Free, 100% local-first AI developer telemetry: deduplicated AI + keyboard coding hours across Git worktrees, API-equivalent token cost &amp; cache savings, CLI Doctor &amp; confirmed updater, OpenCodex local/gateway integration, and policy-safe multi-account routing." />
   <link rel="canonical" href="https://moft82.github.io/pulse/" />
   <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM Context" />
   <link rel="icon" type="image/png" href="./images/icon.png" />
@@ -12,7 +12,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Pulse AI" />
   <meta property="og:title" content="Pulse AI — Real AI Time, API Cost &amp; Keyboard Coding (0 Bytes Uploaded)" />
-  <meta property="og:description" content="Track Claude, Codex, OpenCodex &amp; keyboard coding hours locally, see API-equivalent token cost &amp; prompt cache savings, and switch accounts safely in Paseo, VS Code, Cursor &amp; CLI." />
+  <meta property="og:description" content="Track Claude, Codex, OpenCodex &amp; keyboard coding hours locally, inspect API-equivalent cost, run CLI Doctor &amp; confirmed updates, and connect local ocx or remote gateways." />
   <meta property="og:url" content="https://moft82.github.io/pulse/" />
   <meta property="og:image" content="https://moft82.github.io/pulse/og.png" />
   <meta property="og:image:width" content="1280" />
@@ -29,7 +29,7 @@
     "@type": "SoftwareApplication",
     "name": "Pulse AI",
     "alternateName": ["Paseo Pulse", "paseo-pulse", "pulse-vscode", "@moft82/pulse-local"],
-    "description": "Free, 100% local-first AI developer telemetry: deduplicated Wall-Clock vs Active AI hours, API-equivalent USD cost & prompt cache savings, zero-keystroke editor coding activity, OpenCodex telemetry, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok.",
+    "description": "Free, 100% local-first AI developer telemetry: deduplicated Wall-Clock vs Active AI hours, API-equivalent USD cost & prompt cache savings, zero-keystroke editor coding activity, CLI Doctor & confirmed updater, OpenCodex local/gateway runtime monitoring, Quick Settings modal, and policy-safe multi-account routing for Claude, Codex, Antigravity, and Grok.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "macOS, Linux, Windows",
     "softwareVersion": "0.3.0",
@@ -110,6 +110,14 @@
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Open the Overview or Time & Usage tab to copy a formatted Daily or 7-Day Standup Digest in Markdown in one click, or export Markdown, Excel-safe UTF-8 BOM CSV, or JSON reports filtered by project, client group, provider, or date range."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does Pulse AI work with OpenCodex (ocx) on machines with or without ocx installed?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "In OpenCodex mode, Pulse offers two explicit connection modes: Device program (local) inspects this machine's ocx CLI (status, provider quotas, and pooled accounts) plus ~/.opencodex/usage.jsonl without injecting remote env vars; API registration (gateway) works with zero local ocx installation by injecting your gateway URL and API key into Claude/Codex/Grok sessions and querying /healthz, /v1/models, /v1/usage, /v1/hub-state, and /v1/usage/windows."
         }
       }
     ]
@@ -484,6 +492,18 @@
             <h3>Policy-Safe Local Architecture</h3>
             <p>Isolated <code>CLAUDE_CONFIG_DIR</code> / <code>CODEX_HOME</code> failover (manual-only on Antigravity, context-pinned on Grok), strict <code>0700</code>/<code>0600</code> permissions, and 0 bytes of prompts or keystrokes leaving your machine.</p>
           </article>
+          <article class="card">
+            <h3>CLI Doctor &amp; Confirmed Updater</h3>
+            <p>Scans host <code>PATH</code> and Homebrew/nvm/local folders for <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>grok</code>, and <code>ocx</code>; links outside-PATH binaries in 1 click; auto-checks latest versions (hiding Update when current); and runs allowlisted official install/update commands only after explicit user confirmation.</p>
+          </article>
+          <article class="card">
+            <h3>OpenCodex (<code>ocx</code>) Local &amp; Gateway Modes</h3>
+            <p>Choose <strong>Device program (<code>local</code>)</strong> for live <code>ocx</code> proxy status, provider quotas &amp; pooled accounts, or <strong>API registration (<code>gateway</code>)</strong> to connect via remote URL &amp; API key (<code>/healthz</code>, <code>/v1/models</code>, <code>/v1/usage</code>, <code>/v1/hub-state</code>, <code>/v1/usage/windows</code>) without installing <code>ocx</code> locally.</p>
+          </article>
+          <article class="card">
+            <h3>Quick Settings &amp; One-Click Control</h3>
+            <p>Open the inline <strong>Quick Settings</strong> modal from the dashboard header to switch Direct/OpenCodex modes, toggle local vs. gateway profiles, or adjust early-switch thresholds — with an <strong>Advanced settings →</strong> shortcut whenever you need full controls.</p>
+          </article>
         </div>
       </section>
 
@@ -536,6 +556,13 @@
                 <td>Editor keystrokes only</td>
                 <td>Partial</td>
                 <td>Single CLI only</td>
+              </tr>
+              <tr>
+                <td><strong>CLI Doctor &amp; OpenCodex (ocx) modes</strong></td>
+                <td class="yes">Yes (Doctor, confirmed updater, local &amp; remote ocx)</td>
+                <td>No</td>
+                <td>No</td>
+                <td>Partial</td>
               </tr>
               <tr>
                 <td><strong>Policy-safe multi-account routing</strong></td>
@@ -647,6 +674,10 @@
           <article class="faq-item">
             <h3>How do I generate daily standup reports or client billing exports?</h3>
             <p>Open the Overview or Time &amp; Usage tab to copy a formatted <strong>Daily</strong> or <strong>7-Day Standup Digest</strong> in Markdown in one click, or export <strong>Markdown</strong>, Excel-safe <strong>UTF-8 BOM CSV</strong>, or <strong>JSON</strong> reports filtered by project, client group, provider, or date range.</p>
+          </article>
+          <article class="faq-item">
+            <h3>How does Pulse AI work with OpenCodex (ocx) on machines with or without ocx installed?</h3>
+            <p>In OpenCodex mode, Pulse offers two explicit connection modes: <strong>Device program (<code>local</code>)</strong> inspects this machine's <code>ocx</code> CLI (status, provider quotas, and pooled accounts) plus <code>~/.opencodex/usage.jsonl</code> without injecting remote env vars; <strong>API registration (<code>gateway</code>)</strong> works with zero local <code>ocx</code> installation by injecting your gateway URL and API key into Claude/Codex/Grok sessions and querying <code>/healthz</code>, <code>/v1/models</code>, <code>/v1/usage</code>, <code>/v1/hub-state</code>, and <code>/v1/usage/windows</code>.</p>
           </article>
         </div>
       </section>

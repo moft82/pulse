@@ -49,7 +49,7 @@
 
 | Target | Path | Install | Highlights |
 |---|---|---|---|
-| **Paseo Plugin (`paseo-pulse`)** | `/` (repo root) | [Paseo Marketplace](https://paseo.sh/plugins/moft82/pulse) or `paseo plugin install https://github.com/moft82/pulse` | Full daemon lifecycle hooks, automatic in-place failover, Codex continuation tab reuse, `/account` · `/time` · `/fork`, draft account picker, sidebar workspace time badges |
+| **Paseo Plugin (`paseo-pulse`)** | `/` (repo root) | [Paseo Marketplace](https://paseo.sh/plugins/moft82/pulse) or `paseo plugin install https://github.com/moft82/pulse` | Full daemon lifecycle hooks, automatic in-place failover, Codex continuation tab reuse, `/account` · `/time` · `/fork`, draft account picker, sidebar workspace time badges, CLI Doctor & confirmed updater, Quick Settings modal, OpenCodex `local` / `gateway` integration |
 | **VS Code / Cursor / Windsurf / Antigravity IDE Extension (`pulse-vscode`)** | [`vscode/`](./vscode) | Download `.vsix` from [Releases](https://github.com/moft82/pulse/releases) | 100% standalone (no Paseo required), automatic Claude/Codex/OpenCodex JSONL tracking, terminal shell execution tracking, `environmentVariableCollection` account switching, built-in **Full Web ↗** localhost dashboard |
 | **PC Local Web Dashboard (`@moft82/pulse-local`)** | [`cli/`](./cli) | Release tarball or `npx @moft82/pulse-local` (once on npm) | Loopback HTTP dashboard (`http://127.0.0.1:4290`) with 0 runtime npm deps; auto-scans Claude, Codex, OpenCodex (`usage.jsonl` + `/v1/models`), Paseo & VS Code ledgers with worktree unification |
 
@@ -80,6 +80,9 @@ Both targets share the exact same [`shared/`](./shared) schemas, vendor policy g
   - **Antigravity (`agy`)**: Single official CLI login only + manual-only quota checks (60s cooldown) per Google ToS.
   - **Grok (`grok`)**: Folder-pinned context isolation (`GROK_HOME`) only per xAI AUP.
 - **Multilingual UI**: Native English, Korean, Japanese, and Simplified Chinese (`en` / `ko` / `ja` / `zh`) support.
+- **CLI Doctor, Outside-PATH Linking & Confirmed Updater**: Scans host `PATH` and Homebrew/nvm/npm directories (`claude`, `codex`, `agy`, `grok`, `ocx`), links outside-PATH binaries cleanly, checks latest versions (`registry.npmjs.org` + `grok update --check --json`), and executes static allowlisted installs/updates only after explicit user confirmation.
+- **OpenCodex (`ocx`) Local & Remote Gateway Modes**: Explicitly choose **Device program (`local`)** for live host `ocx` proxy/provider/account quotas (`~/.opencodex/usage.jsonl` + read-only `ocx` JSON) or **API registration (`gateway`)** to connect without local `ocx` via URL + API key (`/healthz`, `/v1/models`, `/v1/usage`, `/v1/hub-state`, `/v1/usage/windows`).
+- **Quick Settings Modal**: Top-right **Settings** trigger on the Paseo Pulse dashboard for fast mode toggling, connection switching, and threshold tuning alongside an **Advanced settings →** shortcut.
 
 ---
 
@@ -90,6 +93,7 @@ Both targets share the exact same [`shared/`](./shared) schemas, vendor policy g
 | **Git worktree unification** | Yes (`--git-common-dir`) | Usually split per folder | Varies | Rarely |
 | **Parallel agent Wall-Clock dedup** | Yes (`Wall-Clock` vs `Active AI`) | No (double-counts) | Partial | No |
 | **4-provider coverage (Claude, Codex, agy, Grok)** | Yes | Editor-only | Partial | Single CLI only |
+| **CLI Doctor & OpenCodex (`ocx`) modes** | Yes (Doctor, confirmed updater, local & remote `ocx`) | No | No | Partial |
 | **Policy-safe multi-account routing** | Yes (Claude/Codex failover; agy/Grok ToS-safe) | No | No | Risky / ad-hoc |
 | **100% local-first (zero prompt/code upload)** | Yes (`0700`/`0600`, local JSONL) | Usually | No (cloud upload) | Usually |
 | **Standup Digest & MD / CSV / JSON export** | 1-click Markdown + BOM CSV + JSON | Basic CSV | Dashboard-locked | Raw JSON |
@@ -143,6 +147,9 @@ No. All state, credential homes, ledgers, and exports stay local under `$PASEO_H
 
 ### How do I generate daily standup reports or client billing exports?
 Open the Overview or Time & Usage tab to copy a formatted **Daily** or **7-Day Standup Digest** in Markdown in one click, or export **Markdown**, Excel-safe **UTF-8 BOM CSV**, or **JSON** reports filtered by project, client group, provider, or date range.
+
+### How does Pulse AI work with OpenCodex (`ocx`) on machines with or without `ocx` installed?
+In OpenCodex mode, Pulse provides two explicit connection modes: **Device program (`local`)** inspects this machine's `ocx` CLI (live proxy status, provider quotas, and pooled accounts) plus `~/.opencodex/usage.jsonl` without injecting remote env vars; **API registration (`gateway`)** works with zero local `ocx` installation by injecting your gateway URL and API key into Claude/Codex/Grok sessions and querying `/healthz`, `/v1/models`, `/v1/usage`, `/v1/hub-state`, and `/v1/usage/windows`.
 
 ---
 
