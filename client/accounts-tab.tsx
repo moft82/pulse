@@ -2,6 +2,7 @@ import { openExternalUrl, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { type CliToolId } from "../shared/cli-tools";
 import { formatStandupDigest } from "../shared/digest";
 import { accountSubtitle, folderName, formatAge, formatDurationMs, formatExtra, formatPercent, formatPlan, formatResetIn, roomTone } from "../shared/format";
 import { FAMILY_HEADING, FAMILY_LABEL, type AccountPriority, type AccountView, type Family, type StateView } from "../shared/model";
@@ -10,6 +11,7 @@ import {
   cancelLogin,
   clearAccountLimit,
   getTimeReport,
+  linkCliPath,
   redeemReset,
   refreshUsage,
   removeAccount,
@@ -21,6 +23,7 @@ import {
   startLogin,
   submitLoginCode,
 } from "../shared/rpc";
+import { CliDoctorCard, CliInstallModal } from "./cli-setup";
 import { describe, visibleFamilies, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Badge, Button, Card, Dot, ModalFooter, ProgressBar, SegmentedTabs, Sparkline, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
@@ -35,7 +38,12 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
   const [copyingDigest, setCopyingDigest] = useState(false);
   const [renaming, setRenaming] = useState<AccountView | null>(null);
   const [confirming, setConfirming] = useState<{ account: AccountView; action: "remove" | "signout" } | null>(null);
+  const [setupTarget, setSetupTarget] = useState<{ toolId: CliToolId; mode: "install" | "update" } | null>(null);
+  const [linkingFamily, setLinkingFamily] = useState<string | null>(null);
   const families = visibleFamilies(state);
+  const setupTool = setupTarget
+    ? state.cliEnvironment?.tools.find((tool) => tool.id === setupTarget.toolId) ?? null
+    : null;
   const readyAccounts = state.accounts.filter((a) => a.status === "ready").length;
 
   const copyTodayDigest = async () => {
@@ -70,10 +78,23 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
     }
   };
 
+  const quickLinkCli = async (toolId: CliToolId, path: string) => {
+    setLinkingFamily(toolId);
+    try {
+      await store.rpc(linkCliPath, { toolId, path });
+      toast.show(t("cliPathLinked"), { variant: "success" });
+    } catch (error) {
+      toast.error(describe(error));
+    } finally {
+      setLinkingFamily(null);
+    }
+  };
+
   const renderFamilySection = (family: Family) => {
     const policy = policyOf(family);
     const accounts = state.accounts.filter((a) => a.family === family);
     const installed = state.installed.includes(family);
+    const cliTool = state.cliEnvironment?.tools.find((tool) => tool.id === family);
     const nextUpId = state.nextUp[family];
     const note = policySummary(family);
 
@@ -82,32 +103,90 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <Text style={text.heading}>{FAMILY_HEADING[family]}</Text>
-            {!installed ? <Badge theme={theme} label={t("cliNotFound")} tone="muted" /> : null}
+            {cliTool?.status === "outside_path" && !installed ? (
+              <Badge theme={theme} label={t("cliOutsidePathBadge")} tone="warning" />
+            ) : !installed ? (
+              <Badge theme={theme} label={t("cliNotFound")} tone="muted" />
+            ) : cliTool?.version ? (
+              <Badge theme={theme} label={cliTool.version} tone="ok" />
+            ) : null}
             {policy.refreshPolicy === "manual" ? <Badge theme={theme} label={t("manualRefresh")} tone="accent" /> : null}
             {!policy.supportsSameFamilyFailover ? (
               <Badge theme={theme} label={policy.supportsMultiAccount ? t("contextOnly") : t("singleLogin")} tone="warning" />
             ) : null}
           </View>
-          {policy.supportsMultiAccount ? (
-            <Button
-              theme={theme}
-              size="small"
-              tone="primary"
-              icon="Plus"
-              label={family === "grok" ? t("addGrokProfile") : t("addAccount")}
-              disabled={!installed}
-              onPress={() => setLoginTarget({ family })}
-            />
-          ) : null}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            {cliTool?.updateAvailable === true && cliTool.updateOptions.length > 0 ? (
+              <Button
+                theme={theme}
+                size="small"
+                tone="primary"
+                icon="ArrowUpCircle"
+                label={cliTool.latestVersion ? `${t("cliUpdateBtn")} (${cliTool.latestVersion})` : t("cliUpdateBtn")}
+                onPress={() => setSetupTarget({ toolId: family, mode: "update" })}
+              />
+            ) : null}
+            {policy.supportsMultiAccount ? (
+              <Button
+                theme={theme}
+                size="small"
+                tone="primary"
+                icon="Plus"
+                label={family === "grok" ? t("addGrokProfile") : t("addAccount")}
+                disabled={!installed}
+                onPress={() => setLoginTarget({ family })}
+              />
+            ) : null}
+          </View>
         </View>
 
         {note ? <Text style={text.small}>{note}</Text> : null}
 
         {accounts.length === 0 ? (
           <Card theme={theme}>
-            <Text style={text.muted}>
-              {installed ? `No ${FAMILY_LABEL[family]} accounts detected yet.` : `${FAMILY_LABEL[family]} CLI is not installed on this daemon.`}
-            </Text>
+            {installed ? (
+              <Text style={text.muted}>{`No ${FAMILY_LABEL[family]} accounts detected yet.`}</Text>
+            ) : cliTool?.status === "outside_path" && cliTool.resolvedPath ? (
+              <View style={{ gap: 8 }}>
+                <Text style={text.muted}>
+                  {t("cliOutsidePathCardHint")} {cliTool.resolvedPath}
+                </Text>
+                <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                  <Button
+                    theme={theme}
+                    size="small"
+                    tone="primary"
+                    icon="Link"
+                    busy={linkingFamily === family}
+                    label={t("cliLinkPath")}
+                    onPress={() => void quickLinkCli(family, cliTool.resolvedPath!)}
+                  />
+                  <Button
+                    theme={theme}
+                    size="small"
+                    icon="Download"
+                    label={t("cliInstallSetup")}
+                    onPress={() => setSetupTarget({ toolId: family, mode: "install" })}
+                  />
+                </View>
+              </View>
+            ) : (
+              <View style={{ gap: 8 }}>
+                <Text style={text.muted}>{t("cliMissingCardHint")}</Text>
+                {cliTool ? (
+                  <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+                    <Button
+                      theme={theme}
+                      size="small"
+                      tone="primary"
+                      icon="Download"
+                      label={t("cliInstallSetup")}
+                      onPress={() => setSetupTarget({ toolId: family, mode: "install" })}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            )}
           </Card>
         ) : (
           <View style={{ gap: 8 }}>
@@ -172,10 +251,28 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
         </View>
       </Card>
 
+      <CliDoctorCard
+        theme={theme}
+        state={state}
+        store={store}
+        onOpenSetup={(toolId, mode) => setSetupTarget({ toolId, mode })}
+      />
+
       {/* 2x2 Provider Grid: Row 1 = Claude | Codex, Row 2 = Antigravity | Grok */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 14 }}>
         {families.map(renderFamilySection)}
       </View>
+
+      {setupTool && setupTarget ? (
+        <CliInstallModal
+          theme={theme}
+          tool={setupTool}
+          mode={setupTarget.mode}
+          state={state}
+          store={store}
+          onClose={() => setSetupTarget(null)}
+        />
+      ) : null}
 
       {loginTarget ? (
         <AddAccountModal

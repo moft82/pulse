@@ -13,7 +13,7 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import type { Family } from "../shared/model";
+import { resolveOpenCodexConnectionMode, type Family } from "../shared/model";
 import { preferences } from "../shared/preferences";
 import {
   removeOpenCodexProfile,
@@ -73,6 +73,11 @@ export function PreferencesScreen({
 
   const currentFallbackKey = values.fallbackOrder.join(",");
   const matchedFallback = FALLBACK_PRESETS.find((p) => p.value === currentFallbackKey)?.value ?? FALLBACK_PRESETS[0]!.value;
+  const connectionMode = resolveOpenCodexConnectionMode(
+    values.opencodexConnection,
+    Boolean(values.opencodexUrl.trim() || state?.activeOpencodexProfileId),
+  );
+  const localOcxStatus = state?.opencodexStatus?.source === "local-cli" ? state.opencodexStatus : null;
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 16 }}>
@@ -90,60 +95,101 @@ export function PreferencesScreen({
           />
           {values.operatingMode === "opencodex" ? (
             <>
-              <SettingsInput
-                label={t("settingsOpencodexUrl")}
-                hint={t("settingsOpencodexUrlHint")}
-                initialValue={values.opencodexUrl}
-                placeholder="http://192.168.0.10:10100"
-                onChangeText={(opencodexUrl) => update({ opencodexUrl })}
+              <SettingsSelect
+                label={t("settingsOpencodexConnection")}
+                hint={t("settingsOpencodexConnectionHint")}
+                value={connectionMode}
+                options={[
+                  { label: t("settingsOpencodexConnLocal"), value: "local" },
+                  { label: t("settingsOpencodexConnGateway"), value: "gateway" },
+                ]}
+                onValueChange={(val) => update({ opencodexConnection: val === "gateway" ? "gateway" : "local" })}
               />
-              <SettingsInput
-                label={t("settingsOpencodexApiKey")}
-                hint={t("settingsOpencodexApiKeyHint")}
-                initialValue={values.opencodexApiKey}
-                placeholder="ocx-..."
-                onChangeText={(opencodexApiKey) => update({ opencodexApiKey })}
-              />
-              <SettingsAction
-                label={t("settingsOpencodexTest")}
-                hint={t("settingsOpencodexTestHint")}
-                actionLabel={t("settingsOpencodexTestAction")}
-                disabled={!values.opencodexUrl.trim()}
-                onPress={() =>
-                  void store
-                    .rpc(
-                      testOpenCodexGateway,
-                      { url: values.opencodexUrl.trim(), apiKey: values.opencodexApiKey.trim() },
-                      { skipStateRefresh: true },
-                    )
-                    .then((res) => {
-                      const topNames = res.models.slice(0, 3).map((m) => m.id).join(", ");
-                      toast.show(
-                        topNames
-                          ? `OpenCodex connected (${res.modelCount}: ${topNames})`
-                          : `OpenCodex connected (${res.modelCount} model(s))`,
-                        { variant: "success" },
-                      );
-                    })
-                    .catch((error: unknown) => toast.error(describe(error)))
-                }
-              />
-              <SettingsAction
-                label={t("opencodexSaveProfileAction")}
-                hint={t("opencodexSaveProfileHint")}
-                actionLabel={t("opencodexSaveProfileAction")}
-                disabled={!values.opencodexUrl.trim()}
-                onPress={() => {
-                  setProfileName("");
-                  setProfileModalOpen(true);
-                }}
-              />
+              {connectionMode === "gateway" ? (
+                <>
+                  <SettingsInput
+                    label={t("settingsOpencodexUrl")}
+                    hint={t("settingsOpencodexUrlHint")}
+                    initialValue={values.opencodexUrl}
+                    placeholder="http://192.168.0.10:10100"
+                    onChangeText={(opencodexUrl) => update({ opencodexUrl })}
+                  />
+                  <SettingsInput
+                    label={t("settingsOpencodexApiKey")}
+                    hint={t("settingsOpencodexApiKeyHint")}
+                    initialValue={values.opencodexApiKey}
+                    placeholder="ocx-..."
+                    onChangeText={(opencodexApiKey) => update({ opencodexApiKey })}
+                  />
+                  <SettingsAction
+                    label={t("settingsOpencodexTest")}
+                    hint={t("settingsOpencodexTestHint")}
+                    actionLabel={t("settingsOpencodexTestAction")}
+                    disabled={!values.opencodexUrl.trim()}
+                    onPress={() =>
+                      void store
+                        .rpc(
+                          testOpenCodexGateway,
+                          { url: values.opencodexUrl.trim(), apiKey: values.opencodexApiKey.trim() },
+                          { skipStateRefresh: true },
+                        )
+                        .then((res) => {
+                          const topNames = res.models.slice(0, 3).map((m) => m.id).join(", ");
+                          toast.show(
+                            topNames
+                              ? `OpenCodex connected (${res.modelCount}: ${topNames})`
+                              : `OpenCodex connected (${res.modelCount} model(s))`,
+                            { variant: "success" },
+                          );
+                        })
+                        .catch((error: unknown) => toast.error(describe(error)))
+                    }
+                  />
+                  <SettingsAction
+                    label={t("opencodexSaveProfileAction")}
+                    hint={t("opencodexSaveProfileHint")}
+                    actionLabel={t("opencodexSaveProfileAction")}
+                    disabled={!values.opencodexUrl.trim()}
+                    onPress={() => {
+                      setProfileName("");
+                      setProfileModalOpen(true);
+                    }}
+                  />
+                </>
+              ) : (
+                <View
+                  style={{
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <Text style={[text.small, { flex: 1, minWidth: 180 }]}>{t("settingsOpencodexLocalSummary")}</Text>
+                  {localOcxStatus ? (
+                    <Badge
+                      theme={theme}
+                      label={
+                        !localOcxStatus.available
+                          ? t("cliNotFound")
+                          : localOcxStatus.proxyRunning
+                            ? t("opencodexProxyRunning")
+                            : t("opencodexProxyStopped")
+                      }
+                      tone={!localOcxStatus.available ? "danger" : localOcxStatus.proxyRunning ? "ok" : "warning"}
+                    />
+                  ) : null}
+                </View>
+              )}
             </>
           ) : null}
         </SettingsCard>
       </SettingsSection>
 
-      {values.operatingMode === "opencodex" && (state?.opencodexProfiles.length ?? 0) > 0 ? (
+      {values.operatingMode === "opencodex" && connectionMode === "gateway" && (state?.opencodexProfiles.length ?? 0) > 0 ? (
         <SettingsSection title={t("opencodexProfilesTitle")}>
           <SettingsCard>
             <View style={{ gap: 10 }}>

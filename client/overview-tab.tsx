@@ -10,6 +10,7 @@ import { policyOf } from "../shared/policy";
 import { formatUsd } from "../shared/pricing";
 import { getTimeReport, refreshOpenCodexTelemetry, setActiveOpenCodexProfile } from "../shared/rpc";
 import type { TimeReport } from "../shared/time-model";
+import { OpenCodexStatusCard } from "./opencodex-status-card";
 import { describe, visibleFamilies, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Badge, Button, Card, Dot, ProgressBar, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
@@ -86,6 +87,15 @@ export function OverviewTab({
   };
 
   const ocxTel = state.opencodexTelemetry;
+  const isOcxGateway = state.opencodexConnection === "gateway";
+  const expectedOcxSource = isOcxGateway ? "remote-gateway" : "local-cli";
+  const ocxStatus = state.opencodexStatus?.source === expectedOcxSource ? state.opencodexStatus : null;
+  const ocxProvidersCount = ocxStatus?.providers.length ?? 0;
+  const ocxAccountsCount = ocxStatus?.accounts.length ?? 0;
+  const ocxReadyAccounts =
+    ocxStatus?.accounts.filter(
+      (a) => !a.paused && !a.needsReauth && !a.validationPending && (a.peakUsedPercent === null || a.peakUsedPercent < 100),
+    ).length ?? 0;
   const activeOcxProfile = state.opencodexProfiles.find((p) => p.id === state.activeOpencodexProfileId) ?? null;
   const showOcxCard = state.operatingMode === "opencodex" || (ocxTel !== null && ocxTel.requests > 0);
 
@@ -116,13 +126,59 @@ export function OverviewTab({
         </View>
         <View style={{ flex: 1, minWidth: 150 }}>
           <Card theme={theme} padding={12}>
-            <Text style={text.small}>{t("overviewProvidersReady")}</Text>
-            <Text style={[text.title, TABULAR_NUMS]}>
-              {readyAccounts} / {totalAccounts}
-            </Text>
-            <Text style={[text.small, TABULAR_NUMS]}>
-              {state.agents.length} {t("tabAgents")}
-            </Text>
+            {state.operatingMode === "opencodex" ? (
+              isOcxGateway ? (
+                <>
+                  <Text style={text.small}>{t("opencodexKpiTitle")}</Text>
+                  <Text style={[text.title, TABULAR_NUMS]}>
+                    {!state.opencodexConfigured || !ocxStatus
+                      ? "—"
+                      : ocxProvidersCount > 0
+                        ? `${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`
+                        : `${state.opencodexModels.length} ${t("opencodexModelsCountSuffix")}`}
+                  </Text>
+                  <Text style={[text.small, TABULAR_NUMS]} numberOfLines={1}>
+                    {!state.opencodexConfigured
+                      ? t("opencodexGatewayNotConfigured")
+                      : !ocxStatus
+                        ? t("opencodexStatusLoading")
+                        : ocxStatus.proxyRunning
+                          ? t("opencodexGatewayConnected")
+                          : t("opencodexGatewayDisconnected")}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={text.small}>{t("opencodexKpiTitle")}</Text>
+                  <Text style={[text.title, TABULAR_NUMS]}>
+                    {!ocxStatus
+                      ? "—"
+                      : ocxAccountsCount > 0
+                        ? `${ocxReadyAccounts} / ${ocxAccountsCount}`
+                        : `${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`}
+                  </Text>
+                  <Text style={[text.small, TABULAR_NUMS]} numberOfLines={1}>
+                    {!ocxStatus
+                      ? t("opencodexStatusLoading")
+                      : !ocxStatus.available
+                        ? t("cliNotFound")
+                        : ocxStatus.proxyRunning
+                          ? `${t("opencodexProxyRunning")} · ${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`
+                          : t("opencodexProxyStopped")}
+                  </Text>
+                </>
+              )
+            ) : (
+              <>
+                <Text style={text.small}>{t("overviewProvidersReady")}</Text>
+                <Text style={[text.title, TABULAR_NUMS]}>
+                  {readyAccounts} / {totalAccounts}
+                </Text>
+                <Text style={[text.small, TABULAR_NUMS]}>
+                  {state.agents.length} {t("tabAgents")}
+                </Text>
+              </>
+            )}
           </Card>
         </View>
       </View>
@@ -166,8 +222,14 @@ export function OverviewTab({
               <Text style={text.heading}>{t("opencodexCardTitle")}</Text>
               <Badge
                 theme={theme}
-                label={activeOcxProfile ? activeOcxProfile.name : ocxTel?.source === "gateway-api" ? t("opencodexGatewaySource") : t("opencodexLocalSource")}
-                tone={activeOcxProfile || state.opencodexConfigured ? "accent" : "muted"}
+                label={
+                  !isOcxGateway
+                    ? t("opencodexLocalSource")
+                    : activeOcxProfile
+                      ? activeOcxProfile.name
+                      : t("opencodexGatewaySource")
+                }
+                tone={isOcxGateway && (activeOcxProfile || state.opencodexConfigured) ? "accent" : "muted"}
               />
             </View>
             <Button
@@ -180,7 +242,7 @@ export function OverviewTab({
             />
           </View>
 
-          {state.opencodexProfiles.length > 0 ? (
+          {isOcxGateway && state.opencodexProfiles.length > 0 ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
               {state.opencodexProfiles.map((prof) => {
                 const isAct = prof.id === state.activeOpencodexProfileId;
@@ -262,8 +324,10 @@ export function OverviewTab({
         </Card>
       ) : null}
 
-      {/* Provider Health & Quota Overview (hidden in OpenCodex gateway telemetry mode) */}
-      {state.operatingMode !== "opencodex" ? (
+      {/* Provider Health & Quota Overview (Direct) or OpenCodex Runtime Status (OpenCodex) */}
+      {state.operatingMode === "opencodex" ? (
+        <OpenCodexStatusCard theme={theme} state={state} store={store} />
+      ) : (
       <View style={{ gap: 8 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
           <Text style={text.heading}>{t("overviewProviderHealth")}</Text>
@@ -323,7 +387,7 @@ export function OverviewTab({
           })}
         </View>
       </View>
-      ) : null}
+      )}
 
       {/* Today's Projects */}
       <Card theme={theme}>

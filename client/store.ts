@@ -51,7 +51,13 @@ export function createStore(client: PluginClientContext): AccountsStore {
     if (stopped) return;
     if (timer) clearTimeout(timer);
     const loginActive = snapshot.state?.logins.some((login) => isOpen(login.step)) ?? false;
-    const delay = Math.min(IDLE_POLL_MS, loginActive ? ACTIVE_POLL_MS : IDLE_POLL_MS, ...watchers);
+    const cliInstallActive =
+      snapshot.state?.cliEnvironment?.jobs.some((job) => job.status === "running") ?? false;
+    const delay = Math.min(
+      IDLE_POLL_MS,
+      loginActive || cliInstallActive ? ACTIVE_POLL_MS : IDLE_POLL_MS,
+      ...watchers,
+    );
     timer = setTimeout(() => void refresh(), delay);
   };
 

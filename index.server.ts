@@ -4,19 +4,23 @@ import { z } from "zod";
 import type { Family } from "./shared/model";
 import { preferences } from "./shared/preferences";
 import {
+  cancelCliInstall,
   cancelLogin,
   clearAccountLimit,
   exportTimeReport,
   forkAgent,
   getState,
   getTimeReport,
+  linkCliPath,
   redeemReset,
+  refreshOpenCodexStatus,
   refreshOpenCodexTelemetry,
   refreshUsage,
   removeAccount,
   removeOpenCodexProfile,
   removeProjectGroup,
   renameAccount,
+  scanCliTools,
   sendTimeReportWebhook,
   setAccountEnabled,
   setAccountFolders,
@@ -26,6 +30,8 @@ import {
   setAgentsAccount,
   setDefaultAccount,
   signOutAccount,
+  startCliInstall,
+  startCliUpdate,
   startLogin,
   submitLoginCode,
   testAlert,
@@ -187,11 +193,22 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true as const };
   });
   server.handle(refreshOpenCodexTelemetry, ({ range }) => service.refreshOpenCodexTelemetry(range));
+  server.handle(refreshOpenCodexStatus, ({ forceRefresh }) => service.refreshOpenCodexStatus(forceRefresh));
 
   // Project time tracking & export RPCs
   server.handle(getTimeReport, (filter) => service.timeReport(filter));
   server.handle(exportTimeReport, (input) => service.exportTime(input));
   server.handle(sendTimeReportWebhook, (input) => service.sendTimeReportWebhook(input));
+
+  // Host CLI doctor, linking & whitelisted install/update RPCs
+  server.handle(scanCliTools, () => service.scanCliTools());
+  server.handle(linkCliPath, ({ toolId, path }) => service.linkCliPath(toolId, path));
+  server.handle(startCliInstall, ({ toolId, method }) => service.startCliInstall(toolId, method));
+  server.handle(startCliUpdate, ({ toolId, method }) => service.startCliUpdate(toolId, method));
+  server.handle(cancelCliInstall, async ({ jobId }) => {
+    service.cancelCliInstall(jobId);
+    return { ok: true as const };
+  });
 
   return async () => {
     removeOpenHook();

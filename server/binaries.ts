@@ -25,8 +25,17 @@ const DEFAULT_BIN: Record<Family, string> = {
 
 const CACHE_MS = 60_000;
 let cache: { at: number; value: Record<string, Command> } | null = null;
+let linkedCliPaths: Record<string, string> = {};
 
-export async function providerCommand(provider: Family): Promise<Command> {
+export function setLinkedCliPaths(paths: Record<string, string>): void {
+  linkedCliPaths = { ...paths };
+}
+
+export function clearProviderCommandCache(): void {
+  cache = null;
+}
+
+export async function readConfiguredProviderCommand(provider: Family): Promise<Command | null> {
   if (!cache || Date.now() - cache.at > CACHE_MS) {
     const value: Record<string, Command> = {};
     try {
@@ -43,11 +52,21 @@ export async function providerCommand(provider: Family): Promise<Command> {
         }
       }
     } catch {
-      // Unreadable config: fall back to PATH lookups.
+      // Unreadable config: fall back to linked paths / PATH lookups.
     }
     cache = { at: Date.now(), value };
   }
-  return cache.value[provider] ?? { command: DEFAULT_BIN[provider], prefix: [] };
+  return cache.value[provider] ?? null;
+}
+
+export async function providerCommand(provider: Family): Promise<Command> {
+  const configured = await readConfiguredProviderCommand(provider);
+  if (configured) return configured;
+  const linked = linkedCliPaths[provider];
+  if (typeof linked === "string" && linked.trim()) {
+    return { command: linked.trim(), prefix: [] };
+  }
+  return { command: DEFAULT_BIN[provider], prefix: [] };
 }
 
 let browserShim: Promise<string | null> | null = null;

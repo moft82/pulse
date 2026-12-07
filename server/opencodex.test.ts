@@ -1,0 +1,731 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Family } from "../shared/model";
+import {
+  extractOpenCodexQuota,
+  mergeOpenCodexRuntimeStatus,
+  mergeRemoteOpenCodexRuntimeStatus,
+  normalizeOpenCodexResetAt,
+  parseOpenCodexAccountListJson,
+  parseOpenCodexProviderListJson,
+  parseOpenCodexProviderQuotasJson,
+  parseOpenCodexStatusJson,
+  resolveOpenCodexConnectionMode,
+} from "../shared/opencodex";
+import { preferences } from "../shared/preferences";
+import type { FamilyAdapter } from "./adapters/adapter";
+import { CliManager } from "./cli-manager";
+import {
+  parseCliJson,
+  probeOpenCodexRuntime,
+  probeRemoteOpenCodexGateway,
+  type OpenCodexCliRunner,
+} from "./opencodex";
+import { Service } from "./service";
+import { StateStore, newAccount } from "./state";
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    await rm(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("OpenCodex runtime status & account integration", () => {
+  it("normalizes Unix seconds, milliseconds, and ISO reset timestamps", () => {
+    expect(normalizeOpenCodexResetAt(1_765_100_000)).toBe(new Date(1_765_100_000 * 1000).toISOString());
+    expect(normalizeOpenCodexResetAt(1_765_100_000_000)).toBe(new Date(1_765_100_000_000).toISOString());
+    expect(normalizeOpenCodexResetAt("2026-12-07T15:00:00Z")).toBe("2026-12-07T15:00:00.000Z");
+    expect(normalizeOpenCodexResetAt(null)).toBeNull();
+    expect(normalizeOpenCodexResetAt("not-a-date")).toBeNull();
+  });
+
+  it("extracts windows, deduplicates displayWindows, handles credits, and keeps unknown quota null", () => {
+    const empty = extractOpenCodexQuota(null);
+    expect(empty.windows).toEqual([]);
+    expect(empty.peakUsedPercent).toBeNull();
+
+    const parsed = extractOpenCodexQuota({
+      shortPercent: 22.4,
+      shortResetAt: 1_765_100_000,
+      weeklyPercent: 68,
+      weeklyResetAt: 1_765_600_000_000,
+      monthlyPercent: 40,
+      monthlyResetAt: 1_767_000_000,
+      customWindows: [
+        { label: "sonnet", displayLabel: "Sonnet 7d", percent: 55, resetAt: 1_765_600_000 },
+      ],
+      displayWindows: [
+        { label: "sonnet", displayLabel: "Sonnet Ignored Duplicate", percent: 99, resetAt: 1_765_600_000 },
+        { label: "fable", displayLabel: "Fable (inactive)", percent: 12, resetAt: 1_765_600_000 },
+      ],
+      creditsUsd: { used: 3.5, limit: 20, remaining: 16.5, percent: 17.5 },
+      claudeExtraUsage: "enabled",
+      updatedAt: 1_765_099_000_000,
+    });
+
+    expect(parsed.windows.map((w) => [w.label, w.usedPercent, w.displayOnly])).toEqual([
+      ["5h", 22.4, false],
+      ["Weekly", 68, false],
+      ["Monthly", 40, false],
+      ["Sonnet 7d", 55, false],
+      ["Fable (inactive)", 12, true],
+    ]);
+    expect(parsed.peakUsedPercent).toBe(68);
+    expect(parsed.credits).toEqual({
+      used: 3.5,
+      limit: 20,
+      remaining: 16.5,
+      percent: 17.5,
+      unit: "usd",
+      unlimited: false,
+    });
+    expect(parsed.claudeExtraUsage).toBe("enabled");
+    expect(parsed.updatedAt).toBe(new Date(1_765_099_000_000).toISOString());
+
+    const kiro = extractOpenCodexQuota({
+      kiroCreditsUsed: 150,
+      kiroCreditsLimit: 500,
+    });
+    expect(kiro.credits).toEqual({
+      used: 150,
+      limit: 500,
+      remaining: 350,
+      percent: 30,
+      unit: "credits",
+      unlimited: false,
+    });
+    expect(kiro.peakUsedPercent).toBeNull();
+  });
+
+  it("parses ocx status, provider list, provider quota, and account list payloads", () => {
+    const stoppedStatus = parseOpenCodexStatusJson({
+      runtimeRole: "standalone",
+      defaultProvider: "openai",
+      localCredentials: { count: 3 },
+      versionSkew: { cliVersion: "2.100.15" },
+      dashboard: { url: "http://localhost:10100/" },
+      proxy: {
+        running: false,
+        startupRefusal: { reason: "endpoint-unverified", message: "Proxy ownership unverified" },
+        health: { ok: false, message: "returned HTTP 503" },
+      },
+    });
+    expect(stoppedStatus).toEqual({
+      cliVersion: "2.100.15",
+      runtimeRole: "standalone",
+      proxyRunning: false,
+      proxyUrl: "http://localhost:10100/",
+      proxyMessage: "Proxy ownership unverified",
+      defaultProvider: "openai",
+      localCredentialCount: 3,
+    });
+
+    const runningStatus = parseOpenCodexStatusJson({
+      runtimeRole: "hub",
+      defaultProvider: "anthropic",
+      localCredentials: { count: 2 },
+      versionSkew: { cliVersion: "2.101.0" },
+      listen: { hostname: "127.0.0.1", port: 10100 },
+      proxy: { running: true, health: { ok: true, message: "ok" } },
+    });
+    expect(runningStatus.proxyRunning).toBe(true);
+    expect(runningStatus.proxyUrl).toBe("http://127.0.0.1:10100");
+    expect(runningStatus.runtimeRole).toBe("hub");
+
+    const providers = parseOpenCodexProviderListJson({
+      configured: [
+        { name: "openai", adapter: "openai-responses", authMode: "forward", defaultModel: null, isDefault: true, models: [], active: true },
+        { name: "anthropic", adapter: "anthropic", authMode: "oauth", defaultModel: "claude-sonnet-5", isDefault: false, models: ["claude-sonnet-5", "claude-opus-5"], active: true },
+      ],
+    });
+    expect(providers).toHaveLength(2);
+    expect(providers[1]!.modelCount).toBe(2);
+
+    const quotas = parseOpenCodexProviderQuotasJson({
+      reports: [
+        {
+          provider: "anthropic",
+          label: "Anthropic",
+          source: "oauth",
+          quota: { fiveHourPercent: 31, weeklyPercent: 52, updatedAt: 1_765_100_000_000 },
+        },
+      ],
+    });
+    expect(quotas[0]!.peakUsedPercent).toBe(52);
+
+    const accList = parseOpenCodexAccountListJson({
+      accounts: [
+        {
+          provider: "openai",
+          type: "codex",
+          id: "__main__",
+          alias: "Main Codex",
+          email: "main@example.com",
+          plan: "pro",
+          active: true,
+          priority: 10,
+          quota: { shortPercent: 18, weeklyPercent: 45 },
+        },
+        {
+          provider: "openai",
+          type: "codex",
+          id: "pool-2",
+          email: "paused@example.com",
+          plan: "plus",
+          paused: true,
+          pauseDetails: { reason: "quota_exhausted" },
+          quota: { shortPercent: 100, weeklyPercent: 100 },
+        },
+        {
+          provider: "google-antigravity",
+          type: "oauth",
+          id: "agy-1",
+          email: "agy@example.com",
+          quotaUnavailable: true,
+          quotaFailure: "timeout",
+          quota: { fiveHourPercent: 0 },
+        },
+        {
+          provider: "kiro",
+          type: "oauth",
+          id: "kiro-1",
+          label: "Work Kiro",
+          needsReauth: true,
+          quotaUnknownReason: "not_reported",
+        },
+      ],
+      notes: ["openai: auto selection active"],
+    });
+
+    expect(accList.accounts[0]!.displayId).toBe("main");
+    expect(accList.accounts[0]!.label).toBe("Main Codex");
+    expect(accList.accounts[1]!.paused).toBe(true);
+    expect(accList.accounts[1]!.pauseReason).toBe("quota_exhausted");
+    // Unavailable quota MUST remain empty/null rather than showing a bogus 0%
+    expect(accList.accounts[2]!.windows).toEqual([]);
+    expect(accList.accounts[2]!.peakUsedPercent).toBeNull();
+    expect(accList.accounts[3]!.peakUsedPercent).toBeNull();
+
+    const merged = mergeOpenCodexRuntimeStatus({
+      available: true,
+      statusRaw: { runtimeRole: "standalone", defaultProvider: "openai", proxy: { running: true } },
+      providerListRaw: { configured: [{ name: "openai", adapter: "openai-responses", authMode: "forward", isDefault: true, models: [] }] },
+      providerQuotasRaw: { reports: [{ provider: "anthropic", label: "Anthropic", source: "oauth", quota: { fiveHourPercent: 40 } }] },
+      accountListRaw: {
+        accounts: [
+          { provider: "openai", type: "codex", id: "__main__", active: true, quota: { shortPercent: 18 } },
+          { provider: "openai", type: "codex", id: "pool-2", paused: true, quota: { shortPercent: 100 } },
+          { provider: "openai", type: "codex", id: "pool-3", needsReauth: true, quota: { shortPercent: 10 } },
+          { provider: "openai", type: "codex", id: "pool-4", validationPending: true, quota: { shortPercent: 5 } },
+          { provider: "google-antigravity", type: "oauth", id: "agy-1", quotaUnavailable: true },
+        ],
+        notes: ["pool active"],
+      },
+      nowMs: Date.UTC(2026, 11, 7, 12, 0, 0),
+    });
+
+    expect(merged.providers.map((p) => p.name)).toEqual(["openai", "anthropic", "google-antigravity"]);
+    const openai = merged.providers.find((p) => p.name === "openai")!;
+    expect(openai.accountCount).toBe(4);
+    expect(openai.readyAccountCount).toBe(1);
+    expect(merged.notes).toEqual(["pool active"]);
+  });
+
+  it("handles missing ocx, stopped proxy, running proxy with --refresh, and noisy CLI stdout", async () => {
+    expect(parseCliJson("\u001b[33mWarning: check notice\u001b[0m\n{\"ok\":true}\ntrailer")).toEqual({ ok: true });
+
+    // 1. Missing CLI binary
+    const missingRunner: OpenCodexCliRunner = vi.fn(async () => ({
+      code: null,
+      stdout: "",
+      stderr: "spawn ocx ENOENT",
+      timedOut: false,
+    }));
+    const missing = await probeOpenCodexRuntime({ command: "ocx", runner: missingRunner });
+    expect(missing.available).toBe(false);
+    expect(missingRunner).toHaveBeenCalledTimes(2);
+
+    // 2. Proxy stopped (notice ocx status exits 1 even with valid JSON!)
+    const stoppedRunner: OpenCodexCliRunner = vi.fn(async (_cmd, args) => {
+      if (args[0] === "status") {
+        return {
+          code: 1,
+          stdout: JSON.stringify({
+            versionSkew: { cliVersion: "2.100.15" },
+            defaultProvider: "openai",
+            proxy: { running: false, health: { ok: false, message: "returned HTTP 503" } },
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          configured: [{ name: "openai", adapter: "openai-responses", authMode: "forward", isDefault: true, models: [] }],
+        }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+    const stopped = await probeOpenCodexRuntime({ command: "/opt/homebrew/bin/ocx", runner: stoppedRunner });
+    expect(stopped.available).toBe(true);
+    expect(stopped.proxyRunning).toBe(false);
+    expect(stopped.error).toBeNull();
+    expect(stopped.providers).toHaveLength(1);
+    // Must skip quota/account commands when proxy is stopped
+    expect(stoppedRunner).toHaveBeenCalledTimes(2);
+
+    // 3. Proxy running (cache read vs --refresh) + partial error resilience
+    const seenArgs: string[][] = [];
+    const runningRunner: OpenCodexCliRunner = vi.fn(async (_cmd, args) => {
+      seenArgs.push([...args]);
+      if (args[0] === "status") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ proxy: { running: true }, versionSkew: { cliVersion: "2.100.15" }, defaultProvider: "anthropic" }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args[0] === "provider" && args[1] === "list") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ configured: [{ name: "anthropic", adapter: "anthropic", authMode: "oauth", isDefault: true, models: ["claude-sonnet-5"] }] }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args[0] === "provider" && args[1] === "quota") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            reports: [{ provider: "anthropic", quota: { fiveHourPercent: 14, weeklyPercent: 28 } }],
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          accounts: [{ provider: "anthropic", type: "oauth", id: "acc-1", email: "user@example.com", active: true, quota: { fiveHourPercent: 14 } }],
+          notes: [],
+        }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const cached = await probeOpenCodexRuntime({ command: "ocx", refresh: false, runner: runningRunner });
+    expect(cached.available).toBe(true);
+    expect(cached.proxyRunning).toBe(true);
+    expect(cached.providers[0]?.peakUsedPercent).toBe(28);
+    expect(cached.accounts[0]?.email).toBe("user@example.com");
+    expect(seenArgs.flat()).not.toContain("--refresh");
+
+    seenArgs.length = 0;
+    await probeOpenCodexRuntime({ command: "ocx", refresh: true, runner: runningRunner });
+    expect(seenArgs).toContainEqual(["provider", "quota", "--refresh", "--json"]);
+    expect(seenArgs).toContainEqual(["account", "list", "--quota", "--refresh", "--json"]);
+
+    // 4. Partial failure preserves successful data
+    const partialRunner: OpenCodexCliRunner = vi.fn(async (_cmd, args) => {
+      if (args[0] === "status") {
+        return { code: 0, stdout: JSON.stringify({ proxy: { running: true } }), stderr: "", timedOut: false };
+      }
+      if (args[0] === "provider" && args[1] === "list") {
+        return { code: 0, stdout: JSON.stringify({ configured: [{ name: "openai", models: [] }] }), stderr: "", timedOut: false };
+      }
+      if (args[0] === "provider" && args[1] === "quota") {
+        return { code: 0, stdout: JSON.stringify({ reports: [{ provider: "openai", quota: { shortPercent: 33 } }] }), stderr: "", timedOut: false };
+      }
+      return { code: null, stdout: "", stderr: "", timedOut: true };
+    });
+    const partial = await probeOpenCodexRuntime({ command: "ocx", runner: partialRunner });
+    expect(partial.available).toBe(true);
+    expect(partial.providers[0]?.peakUsedPercent).toBe(33);
+    expect(partial.error).toContain("ocx account list timed out");
+  });
+
+  it("resolves ocx execution path with node bin in PATH and integrates with Service.view in OpenCodex mode", async () => {
+    const cli = new CliManager({
+      getLinkedPaths: () => ({ ocx: "/opt/homebrew/bin/ocx" }),
+      env: { PATH: "/usr/bin:/bin" },
+      platform: "darwin",
+    });
+    const resolved = cli.resolveToolExecution("ocx");
+    expect(resolved.command).toBe("/opt/homebrew/bin/ocx");
+    expect(resolved.found).toBe(true);
+    expect(resolved.env.PATH).toContain("/opt/homebrew/bin");
+
+    const dir = await mkdtemp(join(tmpdir(), "paseo-ocx-service-"));
+    tempDirs.push(dir);
+    const store = new StateStore(() => join(dir, "state.json"));
+    const directUsageSpy = vi.fn(async () => ({
+      fetchedAt: new Date().toISOString(),
+      windows: [],
+      error: null,
+      cached: false,
+      resets: null,
+      extra: null,
+    }));
+    await store.update((draft) => {
+      draft.accounts.push(newAccount({ id: "claude-main", family: "claude", kind: "main", home: null, label: "Main" }));
+    });
+
+    const stubAdapter = (family: Family): FamilyAdapter => ({
+      family,
+      portable: true,
+      usageSpacingMs: 60_000,
+      available: async () => ({ ok: true, detail: null }),
+      prepareHome: async () => undefined,
+      env: async () => ({}),
+      identity: async () => ({ signedIn: true, email: null, plan: null, organization: null, identity: null }),
+      usage: directUsageSpy,
+      redeemReset: async () => ({ outcome: "none" as const, message: "", left: null }),
+      login: async () => {
+        throw new Error("unused");
+      },
+      logout: async () => undefined,
+      detectLimit: () => null,
+      detectSignOut: () => null,
+    });
+
+    const cliRunner: OpenCodexCliRunner = vi.fn(async (_cmd, args) => {
+      if (args[0] === "status") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ proxy: { running: true }, versionSkew: { cliVersion: "2.100.15" }, defaultProvider: "anthropic" }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args[0] === "provider" && args[1] === "list") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ configured: [{ name: "anthropic", authMode: "oauth", isDefault: true, models: [] }] }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args[0] === "provider" && args[1] === "quota") {
+        return {
+          code: 0,
+          stdout: JSON.stringify({ reports: [{ provider: "anthropic", quota: { fiveHourPercent: 25, weeklyPercent: 50 } }] }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      return {
+        code: 0,
+        stdout: JSON.stringify({
+          accounts: [{ provider: "anthropic", type: "oauth", id: "anth-1", email: "team@example.com", active: true, quota: { fiveHourPercent: 25 } }],
+          notes: [],
+        }),
+        stderr: "",
+        timedOut: false,
+      };
+    });
+
+    const service = new Service(
+      {
+        claude: stubAdapter("claude"),
+        codex: stubAdapter("codex"),
+        agy: stubAdapter("agy"),
+        grok: stubAdapter("grok"),
+      },
+      { store, cliRunner },
+    );
+
+    service.setPreferences(preferences.schema.parse({ operatingMode: "opencodex" }));
+    const fakePaseo = {
+      config: { get: async () => ({ config: { providers: {} } }) },
+      agents: { list: async () => ({ entries: [] }) },
+    } as never;
+
+    const view = await service.view(fakePaseo, true);
+    expect(directUsageSpy).not.toHaveBeenCalled();
+    expect(view.opencodexStatus?.available).toBe(true);
+    expect(view.opencodexStatus?.proxyRunning).toBe(true);
+    expect(view.opencodexStatus?.providers[0]?.name).toBe("anthropic");
+    expect(view.opencodexStatus?.providers[0]?.peakUsedPercent).toBe(50);
+    expect(view.opencodexStatus?.accounts[0]?.email).toBe("team@example.com");
+  });
+
+  it("resolves explicit and legacy OpenCodex connection modes cleanly", () => {
+    expect(resolveOpenCodexConnectionMode("local", true)).toBe("local");
+    expect(resolveOpenCodexConnectionMode("gateway", false)).toBe("gateway");
+    expect(resolveOpenCodexConnectionMode(undefined, true)).toBe("gateway");
+    expect(resolveOpenCodexConnectionMode(undefined, false)).toBe("local");
+  });
+
+  it("probes remote OpenCodex gateways (hub, standalone, auth error, unreachable)", async () => {
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+    // 1. Hub gateway with /healthz, /v1/models, /v1/hub-state, /v1/usage/windows
+    const hubFetch: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/healthz")) return jsonRes({ status: "ok", version: "2.100.15" });
+      if (url.endsWith("/v1/models")) {
+        return jsonRes({
+          data: [
+            { id: "gpt-5.4", owned_by: "openai" },
+            { id: "claude-sonnet-5", owned_by: "anthropic" },
+            { id: "claude-opus-5", owned_by: "anthropic" },
+          ],
+        });
+      }
+      if (url.endsWith("/v1/hub-state")) {
+        return jsonRes({
+          runtimeRole: "hub",
+          hubVersion: "2.100.15",
+          providers: [
+            { name: "openai", adapter: "openai-responses", authMode: "forward", hasCredential: false },
+            { name: "anthropic", adapter: "anthropic", authMode: "oauth", hasCredential: false },
+            { name: "xai", adapter: "openai-responses", authMode: "key", hasCredential: false },
+          ],
+          oauth: [{ provider: "anthropic", loggedIn: true }],
+        });
+      }
+      if (url.endsWith("/v1/usage/windows")) {
+        return jsonRes({
+          windows: [
+            { label: "ChatGPT Weekly", provider: "ChatGPT", percent: 24, resetsAt: 1_765_600_000_000 },
+          ],
+        });
+      }
+      return jsonRes({}, 404);
+    });
+
+    const hub = await probeRemoteOpenCodexGateway({
+      url: "https://hub.example.com/v1/",
+      apiKey: "ocx-key-123",
+      fetchImpl: hubFetch,
+    });
+    expect(hub.status.source).toBe("remote-gateway");
+    expect(hub.status.available).toBe(true);
+    expect(hub.status.proxyRunning).toBe(true);
+    expect(hub.status.runtimeRole).toBe("hub");
+    expect(hub.status.cliVersion).toBe("2.100.15");
+    expect(hub.status.proxyUrl).toBe("https://hub.example.com");
+    expect(hub.models?.map((m) => m.id)).toEqual(["claude-opus-5", "claude-sonnet-5", "gpt-5.4"]);
+    const openaiProv = hub.status.providers.find((p) => p.name === "openai");
+    expect(openaiProv?.peakUsedPercent).toBe(24);
+    expect(openaiProv?.windows[0]?.label).toBe("Weekly");
+    const anthropicProv = hub.status.providers.find((p) => p.name === "anthropic");
+    expect(anthropicProv?.modelCount).toBe(2);
+    expect(anthropicProv?.active).toBe(true);
+    const xaiProv = hub.status.providers.find((p) => p.name === "xai");
+    expect(xaiProv?.active).toBe(false);
+
+    // 2. Standalone proxy (/v1/hub-state & /v1/usage/windows return 404 — treated as optional, no error)
+    const standaloneFetch: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/healthz")) return jsonRes({ status: "ok", version: "2.99.0" });
+      if (url.endsWith("/v1/models")) {
+        return jsonRes({ data: [{ id: "gpt-5.4", owned_by: "openai" }] });
+      }
+      return jsonRes({ error: { code: "hub_state_not_a_hub" } }, 404);
+    });
+    const standalone = await probeRemoteOpenCodexGateway({
+      url: "http://192.168.0.10:10100",
+      fetchImpl: standaloneFetch,
+    });
+    expect(standalone.status.proxyRunning).toBe(true);
+    expect(standalone.status.runtimeRole).toBe("remote");
+    expect(standalone.status.error).toBeNull();
+    expect(standalone.status.providers[0]?.name).toBe("openai");
+
+    // 3. Authentication failure (HTTP 401 on /v1/models)
+    const authFailFetch: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/healthz")) return jsonRes({ status: "ok" });
+      if (url.endsWith("/v1/models")) return jsonRes({ error: "unauthorized" }, 401);
+      return jsonRes({}, 401);
+    });
+    const authFail = await probeRemoteOpenCodexGateway({
+      url: "http://192.168.0.10:10100",
+      apiKey: "bad-key",
+      fetchImpl: authFailFetch,
+    });
+    expect(authFail.status.available).toBe(true);
+    expect(authFail.status.proxyRunning).toBe(false);
+    expect(authFail.status.error).toContain("HTTP 401");
+
+    // 4. Unreachable gateway
+    const netFailFetch: typeof fetch = vi.fn(async () => {
+      throw new Error("ECONNREFUSED");
+    });
+    const netFail = await probeRemoteOpenCodexGateway({
+      url: "http://127.0.0.1:19999",
+      fetchImpl: netFailFetch,
+    });
+    expect(netFail.status.available).toBe(false);
+    expect(netFail.status.proxyRunning).toBe(false);
+    expect(netFail.status.error).toContain("ECONNREFUSED");
+    expect(mergeRemoteOpenCodexRuntimeStatus({ url: "", reachable: false }).providers).toEqual([]);
+  });
+
+  it("strictly separates remote gateway vs local ocx execution in Service", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "paseo-ocx-conn-split-"));
+    tempDirs.push(dir);
+    const store = new StateStore(() => join(dir, "state.json"));
+    const stubAdapter = (family: Family): FamilyAdapter => ({
+      family,
+      portable: true,
+      usageSpacingMs: 60_000,
+      available: async () => ({ ok: true, detail: null }),
+      prepareHome: async () => undefined,
+      env: async () => ({}),
+      identity: async () => ({ signedIn: true, email: null, plan: null, organization: null, identity: null }),
+      usage: async () => ({
+        fetchedAt: new Date().toISOString(),
+        windows: [],
+        error: null,
+        cached: false,
+        resets: null,
+        extra: null,
+      }),
+      redeemReset: async () => ({ outcome: "none" as const, message: "", left: null }),
+      login: async () => {
+        throw new Error("unused");
+      },
+      logout: async () => undefined,
+      detectLimit: () => null,
+      detectSignOut: () => null,
+    });
+
+    const cliRunner: OpenCodexCliRunner = vi.fn(async (_cmd, args) => {
+      if (args[0] === "status") {
+        return { code: 0, stdout: JSON.stringify({ proxy: { running: true }, defaultProvider: "openai" }), stderr: "", timedOut: false };
+      }
+      if (args[0] === "provider" && args[1] === "list") {
+        return { code: 0, stdout: JSON.stringify({ configured: [{ name: "openai", models: [] }] }), stderr: "", timedOut: false };
+      }
+      if (args[0] === "provider" && args[1] === "quota") {
+        return { code: 0, stdout: JSON.stringify({ reports: [{ provider: "openai", quota: { shortPercent: 12 } }] }), stderr: "", timedOut: false };
+      }
+      return { code: 0, stdout: JSON.stringify({ accounts: [], notes: [] }), stderr: "", timedOut: false };
+    });
+
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    const fetchImpl: typeof fetch = vi.fn(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/healthz")) return jsonRes({ status: "ok", version: "2.100.15" });
+      if (url.includes("/v1/models")) return jsonRes({ data: [{ id: "claude-sonnet-5", owned_by: "anthropic" }] });
+      if (url.includes("/v1/usage?range=")) {
+        return jsonRes({
+          range: "7d",
+          summary: { requests: 4, inputTokens: 1000, outputTokens: 200, cachedInputTokens: 500, totalTokens: 1200 },
+          models: [],
+        });
+      }
+      if (url.endsWith("/v1/hub-state")) {
+        return jsonRes({
+          runtimeRole: "hub",
+          hubVersion: "2.100.15",
+          providers: [{ name: "anthropic", adapter: "anthropic", authMode: "oauth", hasCredential: false }],
+          oauth: [{ provider: "anthropic", loggedIn: true }],
+        });
+      }
+      return jsonRes({}, 404);
+    });
+
+    const service = new Service(
+      { claude: stubAdapter("claude"), codex: stubAdapter("codex"), agy: stubAdapter("agy"), grok: stubAdapter("grok") },
+      { store, cliRunner, fetchImpl },
+    );
+
+    const fakePaseo = {
+      config: { get: async () => ({ config: { providers: {} } }) },
+      agents: { list: async () => ({ entries: [] }) },
+    } as never;
+
+    // 1. Explicit "gateway" mode: NEVER invokes local cliRunner, DOES inject env and probe remote HTTP.
+    service.setPreferences(
+      preferences.schema.parse({
+        operatingMode: "opencodex",
+        opencodexConnection: "gateway",
+        opencodexUrl: "http://192.168.0.50:10100",
+        opencodexApiKey: "ocx-remote-secret",
+      }),
+    );
+
+    const gwView = await service.view(fakePaseo, true);
+    expect(cliRunner).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalled();
+    expect(gwView.opencodexConnection).toBe("gateway");
+    expect(gwView.opencodexConfigured).toBe(true);
+    expect(gwView.opencodexStatus?.source).toBe("remote-gateway");
+    expect(gwView.opencodexStatus?.proxyRunning).toBe(true);
+    expect(gwView.opencodexModels.map((m) => m.id)).toEqual(["claude-sonnet-5"]);
+    expect(gwView.opencodexTelemetry?.requests).toBe(4);
+
+    const gwOpen = await service.onSessionOpen(
+      {
+        agentId: "a-gw",
+        workspaceId: "ws-1",
+        provider: "claude",
+        cwd: dir,
+        reason: "create",
+        purpose: "interactive",
+        title: "GW session",
+        background: false,
+        labels: {},
+        metadata: {},
+        tools: [],
+        env: {},
+        mcpServers: {},
+      },
+      { paseo: fakePaseo, signal: new AbortController().signal },
+    );
+    expect(gwOpen?.env.ANTHROPIC_BASE_URL).toBe("http://192.168.0.50:10100");
+    expect(gwOpen?.env.ANTHROPIC_AUTH_TOKEN).toBe("ocx-remote-secret");
+
+    // 2. Explicit "local" mode even with URL leftover: skips remote HTTP and skips gateway env injection, uses local cliRunner.
+    vi.mocked(fetchImpl).mockClear();
+    service.setPreferences(
+      preferences.schema.parse({
+        operatingMode: "opencodex",
+        opencodexConnection: "local",
+        opencodexUrl: "http://192.168.0.50:10100",
+        opencodexApiKey: "ocx-remote-secret",
+      }),
+    );
+
+    const localOpen = await service.onSessionOpen(
+      {
+        agentId: "a-local",
+        workspaceId: "ws-1",
+        provider: "claude",
+        cwd: dir,
+        reason: "create",
+        purpose: "interactive",
+        title: "Local session",
+        background: false,
+        labels: {},
+        metadata: {},
+        tools: [],
+        env: {},
+        mcpServers: {},
+      },
+      { paseo: fakePaseo, signal: new AbortController().signal },
+    );
+    expect(localOpen).toBeUndefined();
+
+    const localView = await service.view(fakePaseo, true);
+    expect(cliRunner).toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(localView.opencodexConnection).toBe("local");
+    expect(localView.opencodexConfigured).toBe(false);
+    expect(localView.opencodexStatus?.source).toBe("local-cli");
+    expect(localView.opencodexStatus?.providers[0]?.peakUsedPercent).toBe(12);
+  });
+});

@@ -73,6 +73,8 @@ export const StoredStateSchema = z.object({
   opencodexProfiles: z.array(OpenCodexStoredProfileSchema).default([]),
   /** Active saved OpenCodex profile ID, or null to fall back to plugin preferences/local defaults. */
   activeOpencodexProfileId: z.string().nullable().default(null),
+  /** User-linked or auto-discovered absolute CLI binary overrides keyed by CliToolId. */
+  cliPaths: z.record(z.string(), z.string()).default({}),
 });
 export type StoredState = z.infer<typeof StoredStateSchema>;
 export type { OpenCodexStoredProfile, ProjectGroup };
@@ -122,6 +124,7 @@ export function salvageState(raw: unknown): { state: StoredState; dropped: boole
     .filter((entry): entry is OpenCodexStoredProfile => entry !== undefined);
   const activeOpencodexProfileId =
     typeof source.activeOpencodexProfileId === "string" ? source.activeOpencodexProfileId : null;
+  const cliPaths = records(z.string(), source.cliPaths);
   return {
     state: {
       version: 1,
@@ -135,6 +138,7 @@ export function salvageState(raw: unknown): { state: StoredState; dropped: boole
       importedLegacyIds,
       opencodexProfiles,
       activeOpencodexProfileId,
+      cliPaths,
     },
     dropped,
   };

@@ -1,0 +1,520 @@
+import { EventEmitter } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import type { ChildProcess } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+import { setLinkedCliPaths, clearProviderCommandCache, providerCommand } from "./binaries";
+import {
+  buildInstallOptions,
+  buildUpdateOptions,
+  CliManager,
+  extractSemver,
+  isNewerSemver,
+  resolveInstallCommand,
+  resolveUpdateCommand,
+} from "./cli-manager";
+import { StateStore } from "./state";
+
+const tempDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 1_500): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error("Timed out waiting for async CliManager job completion");
+}
+
+function createFakeChild() {
+  const emitter = new EventEmitter() as ChildProcess & {
+    stdout: PassThrough;
+    stderr: PassThrough;
+    killedSignal: string | null;
+  };
+  emitter.stdout = new PassThrough();
+  emitter.stderr = new PassThrough();
+  emitter.killedSignal = null;
+  emitter.kill = ((signal?: NodeJS.Signals | number) => {
+    emitter.killedSignal = String(signal ?? "SIGTERM");
+    emitter.emit("close", null);
+    return true;
+  }) as ChildProcess["kill"];
+  return emitter;
+}
+
+afterEach(async () => {
+  setLinkedCliPaths({});
+  clearProviderCommandCache();
+  await Promise.all(tempDirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
+});
+
+describe("CliManager detection, allowlist, linking & installation", () => {
+  it("enforces priority config > linked > path > outside_path > missing with augmented PATH", async () => {
+    const execSet = new Set<string>([
+      "/custom/claude-cfg",
+      "/Users/tester/.local/bin/codex",
+      "/usr/local/bin/agy",
+      "/opt/homebrew/bin/ocx",
+      "/opt/homebrew/bin/npm",
+      "/opt/homebrew/bin/brew",
+    ]);
+    let linkedPaths: Record<string, string> = {
+      codex: "/Users/tester/.local/bin/codex",
+    };
+
+    const probes: Array<{ cmd: string; pathEnv: string }> = [];
+    const manager = new CliManager({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: "/Users/tester",
+      env: { PATH: "/usr/bin:/usr/local/bin" },
+      getLinkedPaths: () => linkedPaths,
+      saveLinkedPath: async (id, p) => {
+        if (p === null) delete linkedPaths[id];
+        else linkedPaths[id] = p;
+      },
+      getConfiguredCommand: async (family) =>
+        family === "claude" ? { command: "/custom/claude-cfg", prefix: [] } : null,
+      fetchJson: async () => null,
+      isExecutable: async (p) => execSet.has(p),
+      listSubdirs: async () => [],
+      runProbe: async (cmd, _args, env) => {
+        const pathVal = env.PATH ?? "";
+        probes.push({ cmd, pathEnv: pathVal });
+        if (cmd === "/custom/claude-cfg") return { code: 0, stdout: "2.1.0 (Claude Code)", stderr: "", timedOut: false };
+        if (cmd === "/Users/tester/.local/bin/codex") return { code: 0, stdout: "codex-cli 0.63.0", stderr: "", timedOut: false };
+        if (cmd === "/usr/local/bin/agy") return { code: 0, stdout: "agy 1.2.3", stderr: "", timedOut: false };
+        // Simulate Node shim needing /opt/homebrew/bin in augmented PATH
+        if (cmd === "/opt/homebrew/bin/ocx") {
+          return pathVal.includes("/opt/homebrew/bin")
+            ? { code: 0, stdout: "\u001b[32mocx 2.100.8\u001b[0m", stderr: "", timedOut: false }
+            : { code: 127, stdout: "", stderr: "env: node: No such file or directory", timedOut: false };
+        }
+        return { code: 127, stdout: "", stderr: "not found", timedOut: false };
+      },
+    });
+
+    const summary = await manager.scan();
+    expect(summary.packageManagers).toEqual({ npm: true, brew: true, curl: false });
+
+    const byId = Object.fromEntries(summary.tools.map((t) => [t.id, t]));
+    expect(byId.claude?.status).toBe("ready");
+    expect(byId.claude?.source).toBe("config");
+    expect(byId.claude?.version).toBe("2.1.0 (Claude Code)");
+
+    expect(byId.codex?.status).toBe("ready");
+    expect(byId.codex?.source).toBe("linked");
+
+    expect(byId.agy?.status).toBe("ready");
+    expect(byId.agy?.source).toBe("path");
+    expect(byId.agy?.resolvedPath).toBe("/usr/local/bin/agy");
+
+    expect(byId.ocx?.status).toBe("outside_path");
+    expect(byId.ocx?.source).toBe("discovered");
+    expect(byId.ocx?.version).toBe("ocx 2.100.8");
+
+    expect(byId.grok?.status).toBe("missing");
+    expect(byId.grok?.source).toBe("none");
+    expect(probes.some((p) => p.cmd === "/opt/homebrew/bin/ocx" && p.pathEnv.includes("/opt/homebrew/bin"))).toBe(true);
+  });
+
+  it("builds safe platform recipes and never marks agy/grok/curl installers executable", () => {
+    const macBoth = buildInstallOptions("claude", "darwin", { npm: true, brew: true });
+    expect(macBoth.find((o) => o.method === "brew_cask")?.executable).toBe(true);
+    expect(macBoth.find((o) => o.method === "brew_cask")?.recommended).toBe(true);
+    expect(macBoth.find((o) => o.method === "manual")?.executable).toBe(false);
+    expect(macBoth.find((o) => o.method === "manual")?.command).toContain("curl");
+
+    const linuxNpm = buildInstallOptions("codex", "linux", { npm: true, brew: false });
+    expect(linuxNpm).toHaveLength(1);
+    expect(linuxNpm[0]).toMatchObject({ method: "npm", executable: true, command: "npm install -g @openai/codex" });
+
+    const winClaude = buildInstallOptions("claude", "win32", { npm: false, brew: false });
+    expect(winClaude[0]?.executable).toBe(false);
+    expect(winClaude[0]?.command).toContain("install.ps1");
+
+    const agyOpts = buildInstallOptions("agy", "darwin", { npm: true, brew: true });
+    expect(agyOpts.every((o) => o.executable === false)).toBe(true);
+
+    const grokOpts = buildInstallOptions("grok", "darwin", { npm: true, brew: true });
+    expect(grokOpts.every((o) => o.executable === false)).toBe(true);
+
+    expect(() => resolveInstallCommand("agy", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+    expect(() => resolveInstallCommand("grok", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+    expect(() => resolveInstallCommand("ocx", "brew_cask", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+    expect(() => resolveInstallCommand("claude", "brew_cask", "linux", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+    expect(() => resolveInstallCommand("claude", "manual", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+  });
+
+  it("handles approved install lifecycle, strips ANSI logs, auto-links outside-PATH binaries, and triggers onToolReady", async () => {
+    const execSet = new Set<string>(["/usr/local/bin/npm"]);
+    const linkedPaths: Record<string, string> = {};
+    const readyCalls: string[] = [];
+    const spawned: Array<{ cmd: string; args: readonly string[] }> = [];
+    let child: ReturnType<typeof createFakeChild> | null = null;
+
+    const manager = new CliManager({
+      platform: "linux",
+      arch: "x64",
+      homeDir: "/home/dev",
+      env: { PATH: "/usr/bin:/bin" },
+      getLinkedPaths: () => linkedPaths,
+      saveLinkedPath: async (id, p) => {
+        if (p === null) delete linkedPaths[id];
+        else linkedPaths[id] = p;
+      },
+      onToolReady: async (id) => {
+        readyCalls.push(id);
+      },
+      getConfiguredCommand: async () => null,
+      fetchJson: async () => null,
+      isExecutable: async (p) => execSet.has(p),
+      readRealPath: async (p) => p,
+      listSubdirs: async () => [],
+      runProbe: async (cmd) => {
+        if (cmd === "/home/dev/.npm-global/bin/ocx") {
+          return { code: 0, stdout: "ocx 2.100.8", stderr: "", timedOut: false };
+        }
+        return { code: 127, stdout: "", stderr: "missing", timedOut: false };
+      },
+      spawnInstaller: (cmd, args) => {
+        spawned.push({ cmd, args });
+        child = createFakeChild();
+        return child;
+      },
+    });
+
+    await manager.scan();
+    const job = await manager.startInstall("ocx", "npm");
+    expect(job.status).toBe("running");
+    expect(spawned).toEqual([{ cmd: "/usr/local/bin/npm", args: ["install", "-g", "@bitkyc08/opencodex"] }]);
+
+    // Reject concurrent duplicate install for same tool
+    await expect(manager.startInstall("ocx", "npm")).rejects.toThrow();
+
+    child!.stdout.write("\u001b[36minstalling @bitkyc08/opencodex...\u001b[0m\n");
+    child!.stderr.write("added 42 packages\n");
+    // Binary is placed outside daemon PATH
+    execSet.add("/home/dev/.npm-global/bin/ocx");
+    child!.emit("close", 0);
+
+    await waitForCondition(
+      () => manager.currentSummary().jobs.find((j) => j.id === job.id)?.status === "succeeded",
+    );
+
+    const summary = manager.currentSummary();
+    const finishedJob = summary.jobs.find((j) => j.id === job.id);
+    expect(finishedJob?.status).toBe("succeeded");
+    expect(finishedJob?.logs.some((l) => l.includes("installing @bitkyc08/opencodex") && !l.includes("\u001b"))).toBe(true);
+    expect(linkedPaths.ocx).toBe("/home/dev/.npm-global/bin/ocx");
+    expect(summary.tools.find((t) => t.id === "ocx")?.status).toBe("ready");
+    expect(summary.tools.find((t) => t.id === "ocx")?.source).toBe("linked");
+    expect(readyCalls).toContain("ocx");
+  });
+
+  it("supports failure and cancel lifecycles cleanly", async () => {
+    const children: ReturnType<typeof createFakeChild>[] = [];
+    const manager = new CliManager({
+      platform: "linux",
+      arch: "x64",
+      homeDir: "/home/dev",
+      env: { PATH: "/usr/bin" },
+      getConfiguredCommand: async () => null,
+      isExecutable: async (p) => p === "/usr/bin/npm",
+      listSubdirs: async () => [],
+      runProbe: async () => ({ code: 127, stdout: "", stderr: "missing", timedOut: false }),
+      spawnInstaller: () => {
+        const c = createFakeChild();
+        children.push(c);
+        return c;
+      },
+    });
+
+    const failJob = await manager.startInstall("codex", "npm");
+    children[0]!.stderr.write("EACCES permission denied\n");
+    children[0]!.emit("close", 1);
+    const afterFail = manager.currentSummary().jobs.find((j) => j.id === failJob.id);
+    expect(afterFail?.status).toBe("failed");
+    expect(afterFail?.exitCode).toBe(1);
+    expect(afterFail?.logs.some((l) => l.includes("EACCES"))).toBe(true);
+
+    const cancelJob = await manager.startInstall("claude", "npm");
+    expect(manager.cancelInstall(cancelJob.id)).toBe(true);
+    const afterCancel = manager.currentSummary().jobs.find((j) => j.id === cancelJob.id);
+    expect(afterCancel?.status).toBe("canceled");
+    expect(children[1]!.killedSignal).toBe("SIGTERM");
+  });
+
+  it("validates linkPath, persists cliPaths in StateStore, and resolves providerCommand priority", async () => {
+    const dir = await makeTempDir("pulse-cli-state-");
+    const store = new StateStore(() => join(dir, "state.json"));
+    const linked: Record<string, string> = {};
+
+    const manager = new CliManager({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: "/Users/dev",
+      env: { PATH: "/usr/bin" },
+      getLinkedPaths: () => linked,
+      saveLinkedPath: async (id, p) => {
+        await store.update((draft) => {
+          if (p === null) {
+            delete draft.cliPaths[id];
+            delete linked[id];
+          } else {
+            draft.cliPaths[id] = p;
+            linked[id] = p;
+          }
+        });
+      },
+      getConfiguredCommand: async () => null,
+      isExecutable: async (p) => p === "/opt/homebrew/bin/claude",
+      listSubdirs: async () => [],
+      fetchJson: async () => null,
+      runProbe: async (cmd) =>
+        cmd === "/opt/homebrew/bin/claude"
+          ? { code: 0, stdout: "2.1.332 (Claude Code)", stderr: "", timedOut: false }
+          : { code: 127, stdout: "", stderr: "not found", timedOut: false },
+    });
+
+    // Reject relative/invalid/missing paths
+    await expect(manager.linkPath("claude", "relative/claude")).rejects.toThrow();
+    await expect(manager.linkPath("claude", "/opt/homebrew/bin/missing")).rejects.toThrow();
+    await expect(manager.linkPath("claude", "/opt/homebrew/bin/claude\nrm -rf /")).rejects.toThrow();
+
+    // Link valid discovered path
+    const linkedSummary = await manager.linkPath("claude", "/opt/homebrew/bin/claude");
+    expect(linkedSummary.tools.find((t) => t.id === "claude")?.status).toBe("ready");
+    expect(linkedSummary.tools.find((t) => t.id === "claude")?.source).toBe("linked");
+
+    const saved = await store.read();
+    expect(saved.cliPaths.claude).toBe("/opt/homebrew/bin/claude");
+    expect((await providerCommand("claude")).command).toBe("/opt/homebrew/bin/claude");
+
+    // Unlink cleanly
+    const unlinkedSummary = await manager.linkPath("claude", null);
+    expect(unlinkedSummary.tools.find((t) => t.id === "claude")?.status).toBe("outside_path");
+    expect((await store.read()).cliPaths.claude).toBeUndefined();
+    expect((await providerCommand("claude")).command).toBe("claude");
+  });
+
+  it("builds smart update options based on install origin and enforces resolveUpdateCommand allowlist", () => {
+    expect(buildUpdateOptions("claude", "darwin", { npm: true, brew: true }, null)).toEqual([]);
+
+    const standaloneClaude = buildUpdateOptions(
+      "claude",
+      "darwin",
+      { npm: true, brew: true },
+      "/Users/me/.local/bin/claude",
+      "/Users/me/.local/share/claude/versions/2.1.332",
+    );
+    expect(standaloneClaude[0]).toMatchObject({ method: "self_update", recommended: true, executable: true });
+
+    const npmClaude = buildUpdateOptions(
+      "claude",
+      "darwin",
+      { npm: true, brew: true },
+      "/opt/homebrew/bin/claude",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+    );
+    expect(npmClaude[0]).toMatchObject({ method: "npm", recommended: true, command: "npm install -g @anthropic-ai/claude-code@latest" });
+
+    const brewCodex = buildUpdateOptions(
+      "codex",
+      "darwin",
+      { npm: true, brew: true },
+      "/opt/homebrew/bin/codex",
+      "/opt/homebrew/Caskroom/codex/0.172.0/codex",
+    );
+    expect(brewCodex[0]).toMatchObject({ method: "brew_cask", recommended: true, command: "brew upgrade --cask codex" });
+
+    expect(buildUpdateOptions("agy", "darwin", { npm: true, brew: true }, "/Users/me/.local/bin/agy")[0]).toMatchObject({
+      method: "self_update",
+      command: "agy update",
+      executable: true,
+    });
+    expect(buildUpdateOptions("grok", "darwin", { npm: true, brew: true }, "/Users/me/.local/bin/grok")[0]).toMatchObject({
+      method: "self_update",
+      command: "grok update",
+      executable: true,
+    });
+    expect(buildUpdateOptions("ocx", "darwin", { npm: true, brew: false }, "/opt/homebrew/bin/ocx")[0]).toMatchObject({
+      method: "npm",
+      command: "npm install -g @bitkyc08/opencodex@latest",
+      executable: true,
+    });
+
+    expect(() =>
+      resolveUpdateCommand("ocx", "self_update", "darwin", { npmPath: "/usr/bin/npm", brewPath: null }, "/opt/homebrew/bin/ocx"),
+    ).toThrow();
+    expect(() =>
+      resolveUpdateCommand("agy", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: null }, "/Users/me/.local/bin/agy"),
+    ).toThrow();
+    expect(() =>
+      resolveUpdateCommand("grok", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: null }, "/Users/me/.local/bin/grok"),
+    ).toThrow();
+    expect(() =>
+      resolveUpdateCommand("claude", "self_update", "darwin", { npmPath: null, brewPath: null }, null),
+    ).toThrow();
+    expect(() =>
+      resolveUpdateCommand("claude", "manual", "darwin", { npmPath: "/usr/bin/npm", brewPath: null }, "/usr/bin/claude"),
+    ).toThrow();
+  });
+
+  it("executes approved CLI updates (self_update and npm), strips ANSI logs, and refreshes version on exit 0", async () => {
+    let claudeVersion = "2.1.330 (Claude Code)";
+    let ocxVersion = "opencodex 2.100.7";
+    const execSet = new Set<string>(["/Users/dev/.local/bin/claude", "/opt/homebrew/bin/ocx", "/opt/homebrew/bin/npm"]);
+    const spawned: Array<{ cmd: string; args: readonly string[] }> = [];
+    const children: ReturnType<typeof createFakeChild>[] = [];
+
+    const manager = new CliManager({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: "/Users/dev",
+      env: { PATH: "/Users/dev/.local/bin:/opt/homebrew/bin:/usr/bin" },
+      getConfiguredCommand: async () => null,
+      isExecutable: async (p) => execSet.has(p),
+      readRealPath: async (p) =>
+        p === "/Users/dev/.local/bin/claude"
+          ? "/Users/dev/.local/share/claude/versions/2.1.330"
+          : "/opt/homebrew/lib/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
+      listSubdirs: async () => [],
+      fetchJson: async (url) => {
+        if (url.includes("@bitkyc08/opencodex")) return { version: "2.100.8" };
+        if (url.includes("@anthropic-ai/claude-code")) return { version: "2.1.332" };
+        return null;
+      },
+      runProbe: async (cmd) => {
+        if (cmd === "/Users/dev/.local/bin/claude") return { code: 0, stdout: claudeVersion, stderr: "", timedOut: false };
+        if (cmd === "/opt/homebrew/bin/ocx") return { code: 0, stdout: ocxVersion, stderr: "", timedOut: false };
+        return { code: 127, stdout: "", stderr: "not found", timedOut: false };
+      },
+      spawnInstaller: (cmd, args) => {
+        spawned.push({ cmd, args });
+        const c = createFakeChild();
+        children.push(c);
+        return c;
+      },
+    });
+
+    await manager.scan();
+    const claudeJob = await manager.startUpdate("claude", "self_update");
+    expect(claudeJob.action).toBe("update");
+    expect(spawned[0]).toEqual({ cmd: "/Users/dev/.local/bin/claude", args: ["update"] });
+
+    children[0]!.stdout.write("\u001b[32mUpdated to 2.1.332\u001b[0m\n");
+    claudeVersion = "2.1.332 (Claude Code)";
+    children[0]!.emit("close", 0);
+
+    const ocxJob = await manager.startUpdate("ocx", "npm");
+    expect(ocxJob.action).toBe("update");
+    expect(spawned[1]).toEqual({ cmd: "/opt/homebrew/bin/npm", args: ["install", "-g", "@bitkyc08/opencodex@latest"] });
+    ocxVersion = "opencodex 2.100.8";
+    children[1]!.stdout.write("updated 1 package\n");
+    children[1]!.emit("close", 0);
+
+    await waitForCondition(
+      () =>
+        manager.currentSummary().jobs.find((j) => j.id === claudeJob.id)?.status === "succeeded" &&
+        manager.currentSummary().jobs.find((j) => j.id === ocxJob.id)?.status === "succeeded",
+    );
+
+    const summary = manager.currentSummary();
+    expect(summary.tools.find((t) => t.id === "claude")?.version).toBe("2.1.332 (Claude Code)");
+    expect(summary.tools.find((t) => t.id === "claude")?.updateAvailable).toBe(false);
+    expect(summary.tools.find((t) => t.id === "ocx")?.version).toBe("opencodex 2.100.8");
+    expect(summary.tools.find((t) => t.id === "ocx")?.updateAvailable).toBe(false);
+    const doneClaudeJob = summary.jobs.find((j) => j.id === claudeJob.id);
+    expect(doneClaudeJob?.action).toBe("update");
+    expect(doneClaudeJob?.status).toBe("succeeded");
+    expect(doneClaudeJob?.logs.some((l) => l.includes("Updated to 2.1.332") && !l.includes("\u001b"))).toBe(true);
+  });
+
+  it("extracts semver cleanly and detects which CLIs actually need updates", async () => {
+    expect(extractSemver("2.1.337 (Claude Code)")).toBe("2.1.337");
+    expect(extractSemver("codex-cli 0.174.0")).toBe("0.174.0");
+    expect(extractSemver("grok 1.0.104 (c886b8920efa)")).toBe("1.0.104");
+    expect(isNewerSemver("2.100.15", "opencodex 2.100.8")).toBe(true);
+    expect(isNewerSemver("2.1.337", "2.1.337 (Claude Code)")).toBe(false);
+    expect(isNewerSemver("1.0.0", "1.0.0-alpha.1")).toBe(true);
+    expect(isNewerSemver("1.0.0-alpha.1", "1.0.0")).toBe(false);
+    expect(isNewerSemver("invalid", "1.0.0")).toBeNull();
+
+    let ocxLocal = "opencodex 2.100.8";
+    let failNpm = false;
+    const execSet = new Set<string>([
+      "/Users/dev/.local/bin/claude",
+      "/Users/dev/.local/bin/codex",
+      "/Users/dev/.local/bin/agy",
+      "/Users/dev/.local/bin/grok",
+      "/opt/homebrew/bin/ocx",
+      "/opt/homebrew/bin/npm",
+    ]);
+
+    const manager = new CliManager({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: "/Users/dev",
+      env: { PATH: "/Users/dev/.local/bin:/opt/homebrew/bin:/usr/bin" },
+      getConfiguredCommand: async () => null,
+      isExecutable: async (p) => execSet.has(p),
+      readRealPath: async (p) => p,
+      listSubdirs: async () => [],
+      fetchJson: async (url) => {
+        if (failNpm) throw new Error("network down");
+        if (url.includes("@anthropic-ai/claude-code")) return { version: "2.1.337" };
+        if (url.includes("@openai/codex")) return { version: "0.174.0" };
+        if (url.includes("@bitkyc08/opencodex")) return { version: "2.100.15" };
+        return null;
+      },
+      runProbe: async (cmd, args) => {
+        if (cmd === "/Users/dev/.local/bin/claude") return { code: 0, stdout: "2.1.337 (Claude Code)", stderr: "", timedOut: false };
+        if (cmd === "/Users/dev/.local/bin/codex") return { code: 0, stdout: "codex-cli 0.174.0", stderr: "", timedOut: false };
+        if (cmd === "/Users/dev/.local/bin/agy") return { code: 0, stdout: "1.5.25", stderr: "", timedOut: false };
+        if (cmd === "/opt/homebrew/bin/ocx") return { code: 0, stdout: ocxLocal, stderr: "", timedOut: false };
+        if (cmd === "/Users/dev/.local/bin/grok") {
+          if (args[0] === "update" && args[1] === "--check") {
+            return {
+              code: 0,
+              stdout: JSON.stringify({ currentVersion: "1.0.104", latestVersion: "1.0.104", updateAvailable: false }),
+              stderr: "",
+              timedOut: false,
+            };
+          }
+          return { code: 0, stdout: "grok 1.0.104 (c886b8920efa)", stderr: "", timedOut: false };
+        }
+        return { code: 127, stdout: "", stderr: "missing", timedOut: false };
+      },
+    });
+
+    const first = await manager.scan();
+    const byId = Object.fromEntries(first.tools.map((t) => [t.id, t]));
+    expect(byId.claude?.updateAvailable).toBe(false);
+    expect(byId.codex?.updateAvailable).toBe(false);
+    expect(byId.grok?.updateAvailable).toBe(false);
+    expect(byId.agy?.updateAvailable).toBeNull();
+    expect(byId.ocx?.updateAvailable).toBe(true);
+    expect(byId.ocx?.latestVersion).toBe("2.100.15");
+
+    // Simulate network failure cleanly falling back to null (non-fatal)
+    failNpm = true;
+    ocxLocal = "opencodex 2.100.15";
+    const offline = await manager.scan({ forceUpdateCheck: true });
+    expect(offline.tools.find((t) => t.id === "ocx")?.updateAvailable).toBeNull();
+
+    // When network recovers after upgrading ocx to 2.100.15, updateAvailable turns false
+    failNpm = false;
+    const updated = await manager.scan({ forceUpdateCheck: true });
+    expect(updated.tools.find((t) => t.id === "ocx")?.updateAvailable).toBe(false);
+  });
+});

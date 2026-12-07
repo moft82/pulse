@@ -17,7 +17,9 @@ export default function contribute(client: PluginClientContext) {
   client.addScreen({
     id: "pulse",
     title: "Paseo Pulse",
-    Component: (props) => <AccountsSurface {...props} store={store} />,
+    Component: (props) => (
+      <AccountsSurface {...props} store={store} onOpenSettings={() => client.openSettings("preferences")} />
+    ),
   });
 
   client.addSidebarHeaderItem({

@@ -1,6 +1,7 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { FALLBACK_ORDER, FamilySchema, OperatingModeSchema } from "./model";
+import { OpenCodexConnectionModeSchema } from "./opencodex";
 
 export const DEFAULT_CONTINUE_PROMPT =
   "You were interrupted by a usage limit; that has been sorted out. Continue exactly where you left off.";
@@ -12,6 +13,8 @@ export const preferences = defineSettings({
   schema: z.object({
     /** Operating mode: `direct` handles routing/quotas + telemetry; `opencodex` delegates routing to an OpenCodex gateway. */
     operatingMode: OperatingModeSchema.default("direct"),
+    /** Explicit OpenCodex connection mode: `local` (this device's `ocx` CLI) or `gateway` (remote URL + API key). */
+    opencodexConnection: OpenCodexConnectionModeSchema.optional(),
     /** Optional remote OpenCodex gateway URL (e.g. http://192.168.0.10:10100). Leave empty for local ocx defaults. */
     opencodexUrl: z.string().trim().max(500).default(""),
     /** Optional API key / auth token issued by the OpenCodex gateway. Never exposed in logs, RPC state, or exports. */

@@ -1,20 +1,47 @@
 import { z } from "zod";
+import { CliEnvironmentSummarySchema, EMPTY_CLI_ENVIRONMENT } from "./cli-tools";
 import {
+  OpenCodexAccountStatusSchema,
+  OpenCodexConnectionModeSchema,
+  OpenCodexCreditsSchema,
   OpenCodexModelItemSchema,
   OpenCodexProfileSchema,
+  OpenCodexProviderStatusSchema,
+  OpenCodexQuotaWindowSchema,
+  OpenCodexRuntimeStatusSchema,
   OpenCodexTelemetrySummarySchema,
+  resolveOpenCodexConnectionMode,
+  type OpenCodexAccountStatus,
+  type OpenCodexConnectionMode,
+  type OpenCodexCredits,
   type OpenCodexModelItem,
   type OpenCodexProfile,
+  type OpenCodexProviderStatus,
+  type OpenCodexQuotaWindow,
+  type OpenCodexRuntimeStatus,
   type OpenCodexTelemetrySummary,
 } from "./opencodex";
 import type { Family as PolicyFamily } from "./policy";
 
 export {
+  OpenCodexAccountStatusSchema,
+  OpenCodexConnectionModeSchema,
+  OpenCodexCreditsSchema,
   OpenCodexModelItemSchema,
   OpenCodexProfileSchema,
+  OpenCodexProviderStatusSchema,
+  OpenCodexQuotaWindowSchema,
+  OpenCodexRuntimeStatusSchema,
   OpenCodexTelemetrySummarySchema,
+  resolveOpenCodexConnectionMode,
+  type OpenCodexAccountStatus,
+  type OpenCodexConnectionMode,
+  type OpenCodexCredits,
   type OpenCodexModelItem,
   type OpenCodexProfile,
+  type OpenCodexProviderStatus,
+  type OpenCodexQuotaWindow,
+  type OpenCodexRuntimeStatus,
   type OpenCodexTelemetrySummary,
 };
 
@@ -213,6 +240,8 @@ export const StateViewSchema = z.object({
   projectGroups: z.array(ProjectGroupSchema).default([]),
   /** Active operating mode: direct (multi-account + telemetry) or opencodex (gateway telemetry only). */
   operatingMode: OperatingModeSchema.default("direct"),
+  /** Resolved OpenCodex connection mode: local CLI vs remote HTTP gateway API. */
+  opencodexConnection: OpenCodexConnectionModeSchema.default("local"),
   /** True when operatingMode is opencodex and a remote gateway URL is configured (never exposes raw API key). */
   opencodexConfigured: z.boolean().default(false),
   /** Saved OpenCodex gateway profiles (raw apiKey is stripped; only hasApiKey is returned). */
@@ -223,6 +252,10 @@ export const StateViewSchema = z.object({
   opencodexModels: z.array(OpenCodexModelItemSchema).default([]),
   /** Local `~/.opencodex/usage.jsonl` or remote `/v1/usage` telemetry snapshot. */
   opencodexTelemetry: OpenCodexTelemetrySummarySchema.nullable().default(null),
+  /** Live OpenCodex proxy, configured providers, and pool account/quota status via `ocx` CLI. */
+  opencodexStatus: OpenCodexRuntimeStatusSchema.nullable().default(null),
+  /** Host AI CLI doctor, outside-PATH discovery, and whitelisted installer state. */
+  cliEnvironment: CliEnvironmentSummarySchema.default(EMPTY_CLI_ENVIRONMENT),
   warnings: z.array(z.string()),
 });
 export type StateView = z.infer<typeof StateViewSchema>;

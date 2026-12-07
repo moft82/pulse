@@ -8,6 +8,7 @@ import { ActivityTab } from "./activity-tab";
 import { AgentsTab } from "./agents-tab";
 import { OverviewTab } from "./overview-tab";
 import { ProjectsTab } from "./projects-tab";
+import { QuickSettingsModal } from "./quick-settings-modal";
 import { VISIBLE_POLL_MS, useStore, type AccountsStore } from "./store";
 import { TimeTab } from "./time-tab";
 import { messages } from "./translations";
@@ -17,13 +18,19 @@ type TabId = "accounts" | "overview" | "time" | "projects" | "agents" | "activit
 
 const VALID_TABS: readonly TabId[] = ["accounts", "overview", "time", "projects", "agents", "activity"];
 
-export function AccountsSurface({ theme, params, store }: PluginScreenProps & { store: AccountsStore }) {
+export function AccountsSurface({
+  theme,
+  params,
+  store,
+  onOpenSettings,
+}: PluginScreenProps & { store: AccountsStore; onOpenSettings?: () => void }) {
   const text = useText(theme);
   const { t } = useTranslation(messages);
   const { state, error } = useStore(store);
   const initialTab = VALID_TABS.includes(params.tab as TabId) ? (params.tab as TabId) : "accounts";
   const [tab, setTab] = useState<TabId>(initialTab);
   const [syncing, setSyncing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     return store.watch(VISIBLE_POLL_MS);
@@ -74,25 +81,32 @@ export function AccountsSurface({ theme, params, store }: PluginScreenProps & { 
           <Text style={text.title}>{t("appTitle")}</Text>
           <Text style={text.small}>{t("appSubtitle")}</Text>
         </View>
-        {state ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            {isOpenCodex ? <Badge theme={theme} label={t("opencodexBadge")} tone="warning" /> : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {state && isOpenCodex ? <Badge theme={theme} label={t("opencodexBadge")} tone="warning" /> : null}
+          {state ? (
             <Badge theme={theme} label={`${t("presetToday")}: ${formatDurationMs(state.todayWallClockMs)}`} tone="accent" />
-            {state.activeTurnCount > 0 ? (
-              <Badge theme={theme} label={`${state.activeTurnCount} ${t("liveLabel")}`} tone="ok" />
-            ) : null}
-            {!isOpenCodex ? (
-              <Button
-                theme={theme}
-                size="small"
-                icon="RefreshCw"
-                busy={syncing}
-                label={t("syncAuto")}
-                onPress={() => void syncAll()}
-              />
-            ) : null}
-          </View>
-        ) : null}
+          ) : null}
+          {state && state.activeTurnCount > 0 ? (
+            <Badge theme={theme} label={`${state.activeTurnCount} ${t("liveLabel")}`} tone="ok" />
+          ) : null}
+          {state ? (
+            <Button
+              theme={theme}
+              size="small"
+              icon="RefreshCw"
+              busy={syncing}
+              label={isOpenCodex ? t("refresh") : t("syncAuto")}
+              onPress={() => void syncAll()}
+            />
+          ) : null}
+          <Button
+            theme={theme}
+            size="small"
+            icon="SlidersHorizontal"
+            label={t("settingsBtn")}
+            onPress={() => setSettingsOpen(true)}
+          />
+        </View>
       </View>
 
       <SegmentedTabs<TabId> theme={theme} variant="subtle" value={tab} options={tabs} onChange={setTab} />
@@ -117,6 +131,16 @@ export function AccountsSurface({ theme, params, store }: PluginScreenProps & { 
         ) : (
           <ActivityTab theme={theme} state={state} />
         )
+      ) : null}
+
+      {settingsOpen ? (
+        <QuickSettingsModal
+          theme={theme}
+          state={state}
+          store={store}
+          onClose={() => setSettingsOpen(false)}
+          onOpenAdvanced={onOpenSettings}
+        />
       ) : null}
     </ScrollView>
   );

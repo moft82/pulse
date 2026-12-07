@@ -1,12 +1,19 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import {
+  CliEnvironmentSummarySchema,
+  CliInstallJobSchema,
+  CliInstallMethodIdSchema,
+  CliToolIdSchema,
+} from "./cli-tools";
+import {
   AccountPrioritySchema,
   FamilySchema,
   LoginMethodSchema,
   LoginViewSchema,
   OpenCodexModelItemSchema,
   OpenCodexProfileSchema,
+  OpenCodexRuntimeStatusSchema,
   OpenCodexTelemetrySummarySchema,
   StateViewSchema,
 } from "./model";
@@ -225,6 +232,14 @@ export const refreshOpenCodexTelemetry = defineRpc({
   }),
 });
 
+export const refreshOpenCodexStatus = defineRpc({
+  name: "paseo-pulse.opencodex.status.refresh",
+  input: z.object({
+    forceRefresh: z.boolean().default(false),
+  }),
+  output: OpenCodexRuntimeStatusSchema,
+});
+
 export const getTimeReport = defineRpc({
   name: "paseo-pulse.time.report",
   input: TimeFilterSchema,
@@ -248,5 +263,46 @@ export const sendTimeReportWebhook = defineRpc({
     filter: TimeFilterSchema,
     url: z.string().trim().url().optional(),
   }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const scanCliTools = defineRpc({
+  name: "paseo-pulse.cli.scan",
+  input: z.object({}),
+  output: CliEnvironmentSummarySchema,
+});
+
+export const linkCliPath = defineRpc({
+  name: "paseo-pulse.cli.link",
+  input: z.object({
+    toolId: CliToolIdSchema,
+    path: z.string().trim().min(1).nullable(),
+  }),
+  output: CliEnvironmentSummarySchema,
+});
+
+export const startCliInstall = defineRpc({
+  name: "paseo-pulse.cli.install.start",
+  input: z.object({
+    toolId: CliToolIdSchema,
+    method: CliInstallMethodIdSchema,
+    confirm: z.literal(true),
+  }),
+  output: CliInstallJobSchema,
+});
+
+export const startCliUpdate = defineRpc({
+  name: "paseo-pulse.cli.update.start",
+  input: z.object({
+    toolId: CliToolIdSchema,
+    method: CliInstallMethodIdSchema,
+    confirm: z.literal(true),
+  }),
+  output: CliInstallJobSchema,
+});
+
+export const cancelCliInstall = defineRpc({
+  name: "paseo-pulse.cli.install.cancel",
+  input: z.object({ jobId: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });

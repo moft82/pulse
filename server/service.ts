@@ -10,6 +10,12 @@ import type {
   PluginTurnOutcome,
 } from "@getpaseo/plugin/server";
 import type { UsageAccount, UsageReport, UsageScope } from "@getpaseo/plugin/server/usage";
+import type {
+  CliEnvironmentSummary,
+  CliInstallJob,
+  CliInstallMethodId,
+  CliToolId,
+} from "../shared/cli-tools";
 import { peakUsage } from "../shared/format";
 import {
   ACCOUNT_METADATA_KEY,
@@ -24,13 +30,20 @@ import {
   type Family,
   type LoginMethod,
   type LoginView,
+  type OpenCodexConnectionMode,
   type OpenCodexModelItem,
   type OpenCodexProfile,
+  type OpenCodexRuntimeStatus,
   type OpenCodexTelemetrySummary,
   type StateView,
+  resolveOpenCodexConnectionMode,
   type Usage,
 } from "../shared/model";
-import { normalizeOpenCodexUrl, type OpenCodexRange } from "../shared/opencodex";
+import {
+  mergeRemoteOpenCodexRuntimeStatus,
+  normalizeOpenCodexUrl,
+  type OpenCodexRange,
+} from "../shared/opencodex";
 import { policyOf } from "../shared/policy";
 import { preferences, type Preferences } from "../shared/preferences";
 import type { RedeemResult, ReopenSummary } from "../shared/rpc";
@@ -39,6 +52,8 @@ import { SWITCH_ROW_KIND, SWITCH_ROW_VERSION, type SwitchRow } from "../shared/t
 import { ActivityLog } from "./activity";
 import { applyEnvPatch, type AgentTimelineItem, type FamilyAdapter, type Identity, type LoginHandle } from "./adapters/adapter";
 import { sendAlert } from "./alerts";
+import { setLinkedCliPaths } from "./binaries";
+import { CliManager } from "./cli-manager";
 import { FailoverGuard } from "./failover";
 import { FamilyResolver, paseoProviderId } from "./families";
 import { continueInNewAgent } from "./handoff";
@@ -47,7 +62,14 @@ import { removeHome } from "./homes";
 import { importLegacyStateInto, legacyDataDirs, loadLegacyUsageReadings, migratePriorTimeLedgers } from "./legacy-import";
 import { canSignInWithBrowser } from "./machine";
 import { equivalentMode } from "./modes";
-import { fetchOpenCodexModels, fetchOpenCodexUsage, readLocalOpenCodexTelemetry } from "./opencodex";
+import {
+  fetchOpenCodexModels,
+  fetchOpenCodexUsage,
+  probeOpenCodexRuntime,
+  probeRemoteOpenCodexGateway,
+  readLocalOpenCodexTelemetry,
+  type OpenCodexCliRunner,
+} from "./opencodex";
 import { homesDir, paseoHome } from "./paths";
 import { readJson } from "./json-file";
 import { Reopener } from "./reopen";
@@ -64,6 +86,7 @@ const UPKEEP_MS = 60_000;
 const AUTO_USAGE_MS = 5 * 60_000;
 const IDENTITY_MS = 30 * 60_000;
 const DEFAULT_LIMIT_COOLDOWN_MS = 60 * 60_000;
+const OPENCODEX_STATUS_TTL_MS = 60_000;
 
 interface ActiveLogin {
   view: LoginView;
@@ -106,7 +129,9 @@ export class Service {
   private readonly availability = new Map<Family, { ok: boolean; detail: string | null; at: number }>();
   private readonly logins = new Map<string, ActiveLogin>();
   private readonly deferred = new Map<string, { accountId: string; reason: SwitchRow["reason"] }>();
+  private readonly cliManager: CliManager;
 
+  private linkedCliPaths: Record<string, string> = {};
   private history: History = {};
   private prefs: Preferences = preferences.schema.parse({});
   private paseo: PaseoApi | null = null;
@@ -115,20 +140,71 @@ export class Service {
   private conflictCache: { at: number; warning: string | null } | null = null;
   private opencodexModels: OpenCodexModelItem[] = [];
   private opencodexTelemetry: { at: number; summary: OpenCodexTelemetrySummary | null } | null = null;
+  private opencodexStatus: { at: number; status: OpenCodexRuntimeStatus } | null = null;
+  private opencodexStatusInflight: Promise<OpenCodexRuntimeStatus> | null = null;
+  private readonly cliRunner?: OpenCodexCliRunner;
+  private readonly fetchImpl?: typeof fetch;
   private stopped = false;
 
   constructor(
     private readonly adapters: Record<Family, FamilyAdapter>,
-    options: { store?: StateStore; timeTracker?: TimeTracker; reopener?: Reopener; notifications?: PluginNotifications } = {},
+    options: {
+      store?: StateStore;
+      timeTracker?: TimeTracker;
+      reopener?: Reopener;
+      notifications?: PluginNotifications;
+      cliRunner?: OpenCodexCliRunner;
+      fetchImpl?: typeof fetch;
+    } = {},
   ) {
     this.store = options.store ?? new StateStore();
     this.timeTracker = options.timeTracker ?? new TimeTracker();
     this.reopener = options.reopener ?? new Reopener();
     this.notifications = options.notifications ?? null;
+    this.cliRunner = options.cliRunner;
+    this.fetchImpl = options.fetchImpl;
+    this.cliManager = new CliManager({
+      getLinkedPaths: () => this.linkedCliPaths,
+      saveLinkedPath: async (toolId, resolvedPath) => {
+        const { state } = await this.store.update((draft) => {
+          if (resolvedPath === null) {
+            delete draft.cliPaths[toolId];
+          } else {
+            draft.cliPaths[toolId] = resolvedPath;
+          }
+        });
+        this.linkedCliPaths = { ...state.cliPaths };
+        setLinkedCliPaths(this.linkedCliPaths);
+      },
+      onToolReady: async (toolId) => {
+        if ((FAMILIES as readonly string[]).includes(toolId)) {
+          await this.ensureFamily(toolId as Family);
+        } else if (toolId === "ocx" && this.prefs.operatingMode === "opencodex") {
+          const state = await this.store.read();
+          if (this.resolveOpenCodexConnection(state) === "local") {
+            void this.refreshOpenCodexStatus(false).catch(() => undefined);
+          }
+        }
+      },
+    });
   }
 
   setPreferences(next: Preferences): void {
+    const prev = this.prefs;
     this.prefs = next;
+    const ocxChanged =
+      prev.operatingMode !== next.operatingMode ||
+      prev.opencodexConnection !== next.opencodexConnection ||
+      prev.opencodexUrl !== next.opencodexUrl ||
+      prev.opencodexApiKey !== next.opencodexApiKey;
+    if (ocxChanged) {
+      this.opencodexStatus = null;
+      this.opencodexTelemetry = null;
+      this.opencodexModels = [];
+    }
+    if (next.operatingMode === "opencodex" && !this.opencodexStatus) {
+      void this.refreshOpenCodexStatus(false).catch(() => undefined);
+    }
   }
 
   attach(paseo: PaseoApi): void {
@@ -141,7 +217,16 @@ export class Service {
       if (!this.usage.has(accountId)) this.usage.set(accountId, reading);
     }
     this.history = await loadHistory().catch(() => ({}));
-    await Promise.all(FAMILIES.map((family) => this.ensureFamily(family)));
+    const initialState = await this.store.read();
+    this.linkedCliPaths = { ...initialState.cliPaths };
+    setLinkedCliPaths(this.linkedCliPaths);
+    await Promise.all([
+      Promise.all(FAMILIES.map((family) => this.ensureFamily(family))),
+      this.cliManager.scan().catch(() => undefined),
+    ]);
+    if (this.prefs.operatingMode === "opencodex") {
+      void this.refreshOpenCodexStatus(false).catch(() => undefined);
+    }
 
     // Non-destructively import prior time ledgers & accounts/labels/folders from previous installs if present.
     await migratePriorTimeLedgers().catch(() => 0);
@@ -171,6 +256,7 @@ export class Service {
       clearTimeout(this.usageSave);
       await saveReadings(this.usage).catch(() => undefined);
     }
+    this.cliManager.cancelAll();
     for (const login of this.logins.values()) login.handle?.cancel();
     await this.timeTracker.stop();
   }
@@ -252,9 +338,10 @@ export class Service {
     if (!family) return undefined;
 
     // OpenCodex gateway mode: never inject CLAUDE_CONFIG_DIR / CODEX_HOME / GROK_HOME.
-    // If an active OpenCodex profile or preference gateway URL is configured, inject only gateway URL & API key.
+    // Inject remote gateway URL & API key ONLY when OpenCodex connection mode is "gateway".
     if (this.prefs.operatingMode === "opencodex") {
       const state = await this.store.read();
+      if (this.resolveOpenCodexConnection(state) !== "gateway") return undefined;
       const gw = this.resolveOpenCodexGateway(state);
       if (!gw.url) return undefined;
       const patch = openCodexEnvPatch(family, gw.url, gw.apiKey);
@@ -703,13 +790,20 @@ export class Service {
   async view(paseo: PaseoApi, refreshUsageFlag?: boolean): Promise<StateView> {
     this.attach(paseo);
     if (refreshUsageFlag) {
-      // Refresh only automatic-policy providers on generic state refresh; agy stays manual-only!
-      const state = await this.store.read();
-      await Promise.all(
-        state.accounts
-          .filter((account) => account.signedIn && policyOf(account.family).refreshPolicy === "automatic")
-          .map((account) => this.refreshAccountUsage(account, { force: true }).catch(() => undefined)),
-      );
+      if (this.prefs.operatingMode === "opencodex") {
+        await Promise.all([
+          this.refreshOpenCodexStatus(true).catch(() => undefined),
+          this.refreshOpenCodexTelemetry("7d").catch(() => undefined),
+        ]);
+      } else {
+        // Refresh only automatic-policy providers on generic state refresh; agy stays manual-only!
+        const state = await this.store.read();
+        await Promise.all(
+          state.accounts
+            .filter((account) => account.signedIn && policyOf(account.family).refreshPolicy === "automatic")
+            .map((account) => this.refreshAccountUsage(account, { force: true }).catch(() => undefined)),
+        );
+      }
     }
 
     const state = await this.store.read();
@@ -819,11 +913,22 @@ export class Service {
     const conflictWarn = await this.legacyConflictWarning();
     if (conflictWarn) warnings.push(conflictWarn);
 
-    if (!this.opencodexTelemetry || now - this.opencodexTelemetry.at > 30_000) {
+    const gw = this.resolveOpenCodexGateway(state);
+    const opencodexConnection = this.resolveOpenCodexConnection(state);
+    if (this.prefs.operatingMode === "opencodex" && opencodexConnection === "gateway") {
+      if (gw.url && (!this.opencodexTelemetry || Date.now() - this.opencodexTelemetry.at > OPENCODEX_STATUS_TTL_MS)) {
+        void this.refreshOpenCodexTelemetry("7d").catch(() => undefined);
+      }
+    } else if (!this.opencodexTelemetry || now - this.opencodexTelemetry.at > 30_000) {
       const local = await readLocalOpenCodexTelemetry("7d").catch(() => null);
       this.opencodexTelemetry = { at: now, summary: local?.summary ?? null };
     }
-    const gw = this.resolveOpenCodexGateway(state);
+    if (
+      this.prefs.operatingMode === "opencodex" &&
+      (!this.opencodexStatus || Date.now() - this.opencodexStatus.at > OPENCODEX_STATUS_TTL_MS)
+    ) {
+      void this.refreshOpenCodexStatus(false).catch(() => undefined);
+    }
     const opencodexProfiles: OpenCodexProfile[] = state.opencodexProfiles.map((p) => ({
       id: p.id,
       name: p.name,
@@ -855,11 +960,14 @@ export class Service {
       fallbackOrder: this.prefs.fallbackOrder,
       projectGroups: state.projectGroups,
       operatingMode: this.prefs.operatingMode,
-      opencodexConfigured: this.prefs.operatingMode === "opencodex" && Boolean(gw.url),
+      opencodexConnection,
+      opencodexConfigured: this.prefs.operatingMode === "opencodex" && opencodexConnection === "gateway" && Boolean(gw.url),
       opencodexProfiles,
       activeOpencodexProfileId: gw.profileId,
       opencodexModels: this.opencodexModels,
       opencodexTelemetry: this.opencodexTelemetry?.summary ?? null,
+      opencodexStatus: this.opencodexStatus?.status ?? null,
+      cliEnvironment: this.cliManager.currentSummary(),
       warnings: this.prefs.operatingMode === "opencodex" ? [] : warnings,
     };
   }
@@ -1605,6 +1713,11 @@ export class Service {
     };
   }
 
+  private resolveOpenCodexConnection(state: StoredState): OpenCodexConnectionMode {
+    const gw = this.resolveOpenCodexGateway(state);
+    return resolveOpenCodexConnectionMode(this.prefs.opencodexConnection, Boolean(gw.url));
+  }
+
   async testOpenCodexGateway(
     url: string,
     apiKey?: string,
@@ -1615,7 +1728,7 @@ export class Service {
       const state = await this.store.read();
       key = state.opencodexProfiles.find((p) => p.id === profileId)?.apiKey.trim();
     }
-    const models = await fetchOpenCodexModels(url, key ?? this.prefs.opencodexApiKey);
+    const models = await fetchOpenCodexModels(url, key ?? this.prefs.opencodexApiKey, this.fetchImpl);
     this.opencodexModels = models;
     return { ok: true, modelCount: models.length, models };
   }
@@ -1650,6 +1763,8 @@ export class Service {
       return created;
     });
     this.opencodexModels = [];
+    this.opencodexStatus = null;
+    this.opencodexTelemetry = null;
     return {
       profile: {
         id: stored.id,
@@ -1668,6 +1783,8 @@ export class Service {
       }
     });
     this.opencodexModels = [];
+    this.opencodexStatus = null;
+    this.opencodexTelemetry = null;
   }
 
   async setActiveOpenCodexProfile(profileId: string | null): Promise<void> {
@@ -1681,26 +1798,103 @@ export class Service {
       draft.activeOpencodexProfileId = found.id;
     });
     this.opencodexModels = [];
+    this.opencodexStatus = null;
+    this.opencodexTelemetry = null;
   }
 
   async refreshOpenCodexTelemetry(
     range: OpenCodexRange = "7d",
   ): Promise<{ summary: OpenCodexTelemetrySummary | null; models: OpenCodexModelItem[] }> {
     const state = await this.store.read();
+    const connection = this.resolveOpenCodexConnection(state);
     const gw = this.resolveOpenCodexGateway(state);
-    let remoteSummary: OpenCodexTelemetrySummary | null = null;
-    if (gw.url) {
-      try {
-        this.opencodexModels = await fetchOpenCodexModels(gw.url, gw.apiKey);
-      } catch {
-        // Keep previously cached models or empty list when gateway is unreachable.
+    if (connection === "gateway") {
+      let remoteSummary: OpenCodexTelemetrySummary | null = null;
+      if (gw.url) {
+        try {
+          this.opencodexModels = await fetchOpenCodexModels(gw.url, gw.apiKey, this.fetchImpl);
+        } catch {
+          // Keep previously cached models or empty list when gateway is unreachable.
+        }
+        remoteSummary = await fetchOpenCodexUsage(gw.url, gw.apiKey, range, this.fetchImpl);
       }
-      remoteSummary = await fetchOpenCodexUsage(gw.url, gw.apiKey, range);
+      this.opencodexTelemetry = { at: Date.now(), summary: remoteSummary };
+      return { summary: remoteSummary, models: this.opencodexModels };
     }
-    const local = remoteSummary ? null : await readLocalOpenCodexTelemetry(range).catch(() => null);
-    const summary = remoteSummary ?? local?.summary ?? null;
+    const local = await readLocalOpenCodexTelemetry(range).catch(() => null);
+    const summary = local?.summary ?? null;
     this.opencodexTelemetry = { at: Date.now(), summary };
     return { summary, models: this.opencodexModels };
+  }
+
+  async refreshOpenCodexStatus(forceRefresh = false): Promise<OpenCodexRuntimeStatus> {
+    if (!forceRefresh && this.opencodexStatusInflight) {
+      return this.opencodexStatusInflight;
+    }
+    const task = (async () => {
+      const state = await this.store.read();
+      const connection = this.resolveOpenCodexConnection(state);
+      if (connection === "gateway") {
+        const gw = this.resolveOpenCodexGateway(state);
+        if (!gw.url) {
+          const empty = mergeRemoteOpenCodexRuntimeStatus({
+            url: "",
+            reachable: false,
+            error: null,
+          });
+          this.opencodexStatus = { at: Date.now(), status: empty };
+          return empty;
+        }
+        const probed = await probeRemoteOpenCodexGateway({
+          url: gw.url,
+          apiKey: gw.apiKey,
+          fetchImpl: this.fetchImpl,
+        });
+        if (probed.models !== null) {
+          this.opencodexModels = probed.models;
+        }
+        this.opencodexStatus = { at: Date.now(), status: probed.status };
+        return probed.status;
+      }
+
+      const { command, env } = this.cliManager.resolveToolExecution("ocx");
+      const status = await probeOpenCodexRuntime({
+        command,
+        env,
+        refresh: forceRefresh,
+        ...(this.cliRunner ? { runner: this.cliRunner } : {}),
+      });
+      this.opencodexStatus = { at: Date.now(), status };
+      return status;
+    })().finally(() => {
+      if (this.opencodexStatusInflight === task) {
+        this.opencodexStatusInflight = null;
+      }
+    });
+    this.opencodexStatusInflight = task;
+    return task;
+  }
+
+  async scanCliTools(): Promise<CliEnvironmentSummary> {
+    const summary = await this.cliManager.scan({ forceUpdateCheck: true });
+    await Promise.all(FAMILIES.map((family) => this.ensureFamily(family)));
+    return summary;
+  }
+
+  async linkCliPath(toolId: CliToolId, resolvedPath: string | null): Promise<CliEnvironmentSummary> {
+    return this.cliManager.linkPath(toolId, resolvedPath);
+  }
+
+  async startCliInstall(toolId: CliToolId, method: CliInstallMethodId): Promise<CliInstallJob> {
+    return this.cliManager.startInstall(toolId, method);
+  }
+
+  async startCliUpdate(toolId: CliToolId, method: CliInstallMethodId): Promise<CliInstallJob> {
+    return this.cliManager.startUpdate(toolId, method);
+  }
+
+  cancelCliInstall(jobId: string): boolean {
+    return this.cliManager.cancelInstall(jobId);
   }
 
   private async legacyConflictWarning(): Promise<string | null> {
