@@ -1,6 +1,16 @@
 import { copyFile } from "node:fs/promises";
 import { z } from "zod";
-import { AccountKindSchema, AccountPrioritySchema, FAMILIES, FamilySchema, ProjectGroupSchema, type Family, type ProjectGroup } from "../shared/model";
+import {
+  AccountKindSchema,
+  AccountPrioritySchema,
+  FAMILIES,
+  FamilySchema,
+  ProjectGroupSchema,
+  WorkspaceCollectionRuleSchema,
+  type Family,
+  type ProjectGroup,
+  type WorkspaceCollectionRule,
+} from "../shared/model";
 import { OpenCodexStoredProfileSchema, type OpenCodexStoredProfile } from "../shared/opencodex";
 import { Mutex, readJson, writeJsonAtomic } from "./json-file";
 import { statePath } from "./paths";
@@ -66,6 +76,7 @@ export const StoredStateSchema = z.object({
   sessions: z.record(z.string(), LiveSessionSchema).default({}),
   folders: z.array(FolderRuleSchema).default([]),
   projectGroups: z.array(ProjectGroupSchema).default([]),
+  workspaceSettings: z.array(WorkspaceCollectionRuleSchema).default([]),
   continuations: z.array(ContinuationLinkSchema).default([]),
   /** Account IDs already imported once from legacy `paseo-accounts`, so removed ones aren't resurrected. */
   importedLegacyIds: z.array(z.string()).default([]),
@@ -77,7 +88,7 @@ export const StoredStateSchema = z.object({
   cliPaths: z.record(z.string(), z.string()).default({}),
 });
 export type StoredState = z.infer<typeof StoredStateSchema>;
-export type { OpenCodexStoredProfile, ProjectGroup };
+export type { OpenCodexStoredProfile, ProjectGroup, WorkspaceCollectionRule };
 
 export const MAIN_ACCOUNT_ID = Object.fromEntries(FAMILIES.map((family) => [family, `${family}-main`])) as Record<Family, string>;
 
@@ -113,6 +124,9 @@ export function salvageState(raw: unknown): { state: StoredState; dropped: boole
   const projectGroups = (Array.isArray(source.projectGroups) ? source.projectGroups : [])
     .map((entry) => keep(ProjectGroupSchema, entry))
     .filter((entry): entry is ProjectGroup => entry !== undefined);
+  const workspaceSettings = (Array.isArray(source.workspaceSettings) ? source.workspaceSettings : [])
+    .map((entry) => keep(WorkspaceCollectionRuleSchema, entry))
+    .filter((entry): entry is WorkspaceCollectionRule => entry !== undefined);
   const continuations = (Array.isArray(source.continuations) ? source.continuations : [])
     .map((entry) => keep(ContinuationLinkSchema, entry))
     .filter((entry): entry is ContinuationLink => entry !== undefined);
@@ -134,6 +148,7 @@ export function salvageState(raw: unknown): { state: StoredState; dropped: boole
       sessions: records(LiveSessionSchema, source.sessions),
       folders,
       projectGroups,
+      workspaceSettings,
       continuations,
       importedLegacyIds,
       opencodexProfiles,

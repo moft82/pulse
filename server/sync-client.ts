@@ -2,11 +2,13 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { gzipSync } from "node:zlib";
 import { z } from "zod";
-import { FamilySchema } from "../shared/model";
+import { FamilySchema, type ProjectGroup, type WorkspaceCollectionRule } from "../shared/model";
 import { normalizeSyncUrl, type SyncPrivacyMode, type SyncRunResult, type SyncStatus, type SyncTestResult } from "../shared/sync";
 import { TurnOutcomeSchema, TurnRecordSchema, type TurnRecord } from "../shared/time-model";
 import { Mutex, readJson, writeJsonAtomic } from "./json-file";
 import { syncCachePath, syncDevicePath } from "./paths";
+import { matchProjectGroup } from "./time-tracker";
+import { isWorkspaceUsageEnabled, normalizeAssignedProjectKey } from "./workspace-policy";
 
 const REDIRECT_REJECTED_MESSAGE = "Pulse Sync redirect rejected to protect credentials";
 const SYNC_BATCH_LIMIT = 500;
@@ -205,14 +207,20 @@ export function toSyncTurnPayload(
     privacyMode: SyncPrivacyMode;
     privacySalt: string;
     aliases?: Record<string, { projectName: string; repoKey?: string }>;
+    projectGroups?: readonly ProjectGroup[];
   },
 ): SyncPushTurnWire {
-  const rawKey =
-    turn.repoKey?.trim() ||
-    `local:${createHash("sha256").update(turn.projectName, "utf8").digest("hex").slice(0, 12)}`;
+  const assignedProject = options.projectGroups?.length
+    ? matchProjectGroup(turn.projectRoot, options.projectGroups)
+    : null;
+
+  const rawKey = assignedProject
+    ? normalizeAssignedProjectKey(assignedProject.name)
+    : turn.repoKey?.trim() ||
+      `local:${createHash("sha256").update(turn.projectName, "utf8").digest("hex").slice(0, 12)}`;
 
   let projectKey = rawKey;
-  let projectName = turn.projectName;
+  let projectName = assignedProject ? assignedProject.name : turn.projectName;
 
   if (options.privacyMode === "strict") {
     const digest = createHmac("sha256", options.privacySalt).update(rawKey, "utf8").digest("hex");
@@ -220,7 +228,7 @@ export function toSyncTurnPayload(
     projectName = `Project ${digest.slice(0, 8)}`;
     if (options.aliases) {
       options.aliases[projectKey] = {
-        projectName: turn.projectName,
+        projectName: assignedProject ? assignedProject.name : turn.projectName,
         ...(turn.repoKey ? { repoKey: turn.repoKey } : {}),
       };
     }
@@ -378,6 +386,8 @@ export class SyncClient {
     deviceLabel?: string;
     privacyMode?: SyncPrivacyMode;
     localTurns: readonly TurnRecord[];
+    projectGroups?: readonly ProjectGroup[];
+    workspaceSettings?: readonly WorkspaceCollectionRule[];
   }): Promise<SyncRunResult> {
     return this.mutex.run(async () => {
       try {
@@ -416,7 +426,12 @@ export class SyncClient {
         const pushedSet = new Set(cache.pushedIds);
         const aliasesBefore = JSON.stringify(device.projectAliases);
         const pendingTurns = input.localTurns.filter(
-          (t) => !t.agentId.startsWith("remote:") && (!t.deviceId || t.deviceId === device.deviceId) && !pushedSet.has(t.id),
+          (t) =>
+            !t.agentId.startsWith("remote:") &&
+            (!t.deviceId || t.deviceId === device.deviceId) &&
+            !pushedSet.has(t.id) &&
+            (!input.workspaceSettings?.length ||
+              isWorkspaceUsageEnabled({ workspaceId: t.workspaceId, projectRoot: t.projectRoot }, input.workspaceSettings)),
         );
 
         let totalAccepted = 0;
@@ -437,6 +452,7 @@ export class SyncClient {
               privacyMode,
               privacySalt: device.privacySalt,
               aliases: device.projectAliases,
+              projectGroups: input.projectGroups,
             }),
           );
           const jsonBytes = Buffer.from(

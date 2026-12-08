@@ -451,6 +451,12 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
             if (ocxTel.avgTtftMs !== null) body += '<span class="muted">' + t.ocxTtft + ': <strong>' + ocxTel.avgTtftMs + 'ms</strong></span>';
             if (ocxTel.estimatedCostUsd !== null) body += '<span class="muted">~$' + ocxTel.estimatedCostUsd.toFixed(2) + '</span>';
             body += '</div>';
+            if (ocxTel.providers && ocxTel.providers.length) {
+              for (const p of ocxTel.providers) {
+                body += '<div class="row"><span><span class="badge ok">' + esc(p.provider) + '</span>' + (p.sharePct !== null ? ' <span class="muted num">' + p.sharePct + '%</span>' : '') + '</span>';
+                body += '<span class="num muted">' + fmtTok(p.totalTokens) + ' · ' + p.requests + ' req' + (p.cacheHitRatePct !== null ? ' · ' + p.cacheHitRatePct + '%' : '') + (p.estimatedCostUsd !== null ? ' · ~' + fmtUsd(p.estimatedCostUsd) : '') + '</span></div>';
+              }
+            }
             for (const m of ocxTel.models.slice(0, 4)) {
               body += '<div class="row"><span><span class="badge accent">' + esc(m.provider) + '</span> ' + esc(m.model) + '</span>';
               body += '<span class="num muted">' + fmtTok(m.totalTokens) + ' · ' + m.requests + (m.cacheHitRatePct !== null ? ' · ' + m.cacheHitRatePct + '%' : '') + '</span></div>';
@@ -480,6 +486,25 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
             body += '</div>';
           }
           body += '</div>';
+        } else {
+          const agyAcc = snap.state.accounts.find((a) => a.family === "agy");
+          if (agyAcc) {
+            const u = snap.usage[agyAcc.id];
+            body += '<div class="card"><div class="row"><span class="title">Antigravity (agy) <span class="badge warn">' + t.manualOnly + '</span></span>';
+            body += '<button class="btn primary" data-action="refreshAccount" data-id="' + esc(agyAcc.id) + '">' + t.refresh + '</button></div>';
+            if (u && u.windows && u.windows.length) {
+              for (const win of u.windows) {
+                const wp = Math.round(win.usedPercent);
+                body += '<div><div class="row"><span class="strong">' + esc(win.label) + '</span><span class="muted num">' + wp + '%</span></div>';
+                body += '<div class="bar-track" style="margin-top:4px"><div class="bar-fill" style="width:' + Math.min(100, wp) + '%;background:' + barColor(wp) + '"></div></div></div>';
+              }
+            } else if (u && u.error) {
+              body += '<div class="muted">' + esc(u.error) + '</div>';
+            } else {
+              body += '<div class="muted">' + t.manualOnly + '</div>';
+            }
+            body += '</div>';
+          }
         }
 
         body += '<div class="card"><div class="title">' + t.todayProjects + '</div>';

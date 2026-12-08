@@ -3,12 +3,15 @@ import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { formatAge, formatPercent, formatPlan, formatResetIn } from "../shared/format";
-import type {
-  OpenCodexCredits,
-  OpenCodexProviderStatus,
-  OpenCodexQuotaWindow,
-  StateView,
+import {
+  matchOpenCodexProviderKey,
+  type OpenCodexCredits,
+  type OpenCodexProviderStatus,
+  type OpenCodexQuotaWindow,
+  type StateView,
 } from "../shared/model";
+import { formatTokensCompact } from "../shared/opencodex";
+import { formatUsd } from "../shared/pricing";
 import { refreshOpenCodexStatus } from "../shared/rpc";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
@@ -203,6 +206,9 @@ export function OpenCodexStatusCard({
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
               {ocx.providers.map((provider) => {
                 const providerAccounts = ocx.accounts.filter((a) => a.provider === provider.name);
+                const providerUsage =
+                  state.opencodexTelemetry?.providers.find((u) => matchOpenCodexProviderKey(u.provider, provider.name)) ??
+                  null;
                 return (
                   <View key={provider.name} style={{ flexBasis: "48%", flexGrow: 1, minWidth: 260 }}>
                     <Card theme={theme} padding={12}>
@@ -312,6 +318,36 @@ export function OpenCodexStatusCard({
                         </View>
                       ) : !isGateway && ocx.proxyRunning && provider.windows.length === 0 ? (
                         <Text style={text.small}>{t("opencodexNoAccounts")}</Text>
+                      ) : null}
+
+                      {state.opencodexTelemetry ? (
+                        <View
+                          style={{
+                            paddingTop: 6,
+                            borderTopWidth: 1,
+                            borderTopColor: theme.colors.border,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 6,
+                            flexWrap: "wrap",
+                          }}
+                        >
+                          <Badge theme={theme} label={state.opencodexTelemetry.range} tone="muted" />
+                          {providerUsage ? (
+                            <Text style={[text.small, TABULAR_NUMS, { flex: 1, textAlign: "right" }]}>
+                              {providerUsage.requests} req · {formatTokensCompact(providerUsage.totalTokens)} tok
+                              {providerUsage.cacheHitRatePct !== null ? ` · ${providerUsage.cacheHitRatePct}% cache` : ""}
+                              {providerUsage.estimatedCostUsd !== null
+                                ? ` · ~${formatUsd(providerUsage.estimatedCostUsd)}`
+                                : ""}
+                            </Text>
+                          ) : (
+                            <Text style={[text.small, { flex: 1, textAlign: "right" }]}>
+                              {t("opencodexNoProviderUsage")}
+                            </Text>
+                          )}
+                        </View>
                       ) : null}
                     </Card>
                   </View>

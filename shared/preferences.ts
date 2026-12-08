@@ -63,6 +63,8 @@ export const preferences = defineSettings({
     syncDeviceLabel: z.string().trim().max(80).default(""),
     /** Standard sends repoKey/projectName; strict hashes project identities locally with a random salt. */
     syncPrivacyMode: SyncPrivacyModeSchema.default("standard"),
+    /** Opt-in: automatically query Antigravity (`agy -p /usage`) every 30 minutes alongside manual Refresh. */
+    agyAutoRefresh: z.boolean().default(false),
   }),
 });
 

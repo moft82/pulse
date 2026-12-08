@@ -136,7 +136,7 @@ export const upsertProjectGroup = defineRpc({
   input: z.object({
     id: z.string().optional(),
     name: z.string().trim().min(1).max(60),
-    projectPaths: z.array(z.string().trim().min(1)).max(100),
+    projectPaths: z.array(z.string().trim().min(1)).max(100).default([]),
   }),
   output: z.object({ id: z.string() }),
 });
@@ -144,6 +144,34 @@ export const upsertProjectGroup = defineRpc({
 export const removeProjectGroup = defineRpc({
   name: "paseo-pulse.groups.remove",
   input: z.object({ groupId: z.string() }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const assignWorkspaceProject = defineRpc({
+  name: "paseo-pulse.workspaces.assign",
+  input: z.object({
+    path: z.string().trim().min(1),
+    workspaceId: z.string().nullable().optional(),
+    projectId: z.string().nullable(),
+    label: z.string().trim().max(80).nullable().optional(),
+  }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const setWorkspaceCollection = defineRpc({
+  name: "paseo-pulse.workspaces.collection",
+  input: z.object({
+    path: z.string().trim().min(1),
+    workspaceId: z.string().nullable().optional(),
+    collectUsage: z.boolean(),
+    label: z.string().trim().max(80).nullable().optional(),
+  }),
+  output: z.object({ ok: z.literal(true) }),
+});
+
+export const removeWorkspaceRule = defineRpc({
+  name: "paseo-pulse.workspaces.remove",
+  input: z.object({ path: z.string().trim().min(1) }),
   output: z.object({ ok: z.literal(true) }),
 });
 

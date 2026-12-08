@@ -4,16 +4,17 @@ import { useCallback, useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { formatStandupDigest } from "../shared/digest";
 import { formatDurationMs, formatPercent, peakUsage, roomLeft, roomTone } from "../shared/format";
-import { FAMILY_LABEL, type Family, type StateView } from "../shared/model";
-import { formatTokensCompact } from "../shared/opencodex";
+import { FAMILY_LABEL, matchOpenCodexProviderKey, type Family, type StateView } from "../shared/model";
+import { formatTokensCompact, type OpenCodexRange } from "../shared/opencodex";
 import { policyOf } from "../shared/policy";
 import { formatUsd } from "../shared/pricing";
 import { getTimeReport, refreshOpenCodexTelemetry, setActiveOpenCodexProfile } from "../shared/rpc";
 import type { TimeReport } from "../shared/time-model";
+import { AgyQuotaCard } from "./agy-quota-card";
 import { OpenCodexStatusCard } from "./opencodex-status-card";
 import { describe, visibleFamilies, type AccountsStore } from "./store";
 import { messages } from "./translations";
-import { Badge, Button, Card, Dot, ProgressBar, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
+import { Badge, Button, Card, Dot, ProgressBar, SegmentedTabs, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
 
 export function OverviewTab({
   theme,
@@ -33,6 +34,23 @@ export function OverviewTab({
   const [weekReport, setWeekReport] = useState<TimeReport | null>(null);
   const [copying, setCopying] = useState(false);
   const [refreshingOcx, setRefreshingOcx] = useState(false);
+  const [ocxRange, setOcxRange] = useState<OpenCodexRange>("7d");
+  const [selectedOcxProvider, setSelectedOcxProvider] = useState<string>("all");
+
+  useEffect(() => {
+    if (state.opencodexTelemetry?.range) {
+      setOcxRange(state.opencodexTelemetry.range);
+    }
+  }, [state.opencodexTelemetry?.range]);
+
+  useEffect(() => {
+    if (
+      selectedOcxProvider !== "all" &&
+      !state.opencodexTelemetry?.providers.some((p) => matchOpenCodexProviderKey(p.provider, selectedOcxProvider))
+    ) {
+      setSelectedOcxProvider("all");
+    }
+  }, [selectedOcxProvider, state.opencodexTelemetry?.providers]);
 
   const loadReports = useCallback(async () => {
     try {
@@ -75,15 +93,20 @@ export function OverviewTab({
   const todayTurns = todayReport?.totals.turnCount ?? 0;
   const maxTodayProjectMs = todayReport ? Math.max(1, ...todayReport.projects.map((p) => p.wallClockMs)) : 1;
 
-  const refreshOcx = async () => {
+  const refreshOcx = async (targetRange: OpenCodexRange = ocxRange) => {
     setRefreshingOcx(true);
     try {
-      await store.rpc(refreshOpenCodexTelemetry, { range: "7d" });
+      await store.rpc(refreshOpenCodexTelemetry, { range: targetRange });
     } catch (error) {
       toast.error(describe(error));
     } finally {
       setRefreshingOcx(false);
     }
+  };
+
+  const changeOcxRange = (nextRange: OpenCodexRange) => {
+    setOcxRange(nextRange);
+    void refreshOcx(nextRange);
   };
 
   const ocxTel = state.opencodexTelemetry;
@@ -232,14 +255,28 @@ export function OverviewTab({
                 tone={isOcxGateway && (activeOcxProfile || state.opencodexConfigured) ? "accent" : "muted"}
               />
             </View>
-            <Button
-              theme={theme}
-              size="small"
-              icon="RefreshCw"
-              busy={refreshingOcx}
-              label={t("refresh")}
-              onPress={() => void refreshOcx()}
-            />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <SegmentedTabs<OpenCodexRange>
+                theme={theme}
+                variant="subtle"
+                value={ocxRange}
+                options={[
+                  { id: "today", label: t("presetToday") },
+                  { id: "7d", label: t("preset7d") },
+                  { id: "30d", label: t("preset30d") },
+                  { id: "all", label: t("presetAll") },
+                ]}
+                onChange={changeOcxRange}
+              />
+              <Button
+                theme={theme}
+                size="small"
+                icon="RefreshCw"
+                busy={refreshingOcx}
+                label={t("refresh")}
+                onPress={() => void refreshOcx()}
+              />
+            </View>
           </View>
 
           {isOcxGateway && state.opencodexProfiles.length > 0 ? (
@@ -252,7 +289,7 @@ export function OverviewTab({
                     onPress={() =>
                       void store
                         .rpc(setActiveOpenCodexProfile, { profileId: isAct ? null : prof.id })
-                        .then(() => store.rpc(refreshOpenCodexTelemetry, { range: "7d" }))
+                        .then(() => store.rpc(refreshOpenCodexTelemetry, { range: ocxRange }))
                         .catch((e) => toast.error(describe(e)))
                     }
                   >
@@ -264,7 +301,8 @@ export function OverviewTab({
           ) : null}
 
           {ocxTel && ocxTel.requests > 0 ? (
-            <View style={{ gap: 8 }}>
+            <View style={{ gap: 10 }}>
+              {/* Overall summary */}
               <View style={{ flexDirection: "row", gap: 12, flexWrap: "wrap" }}>
                 <Text style={[text.small, TABULAR_NUMS]}>
                   {t("opencodexRequestsLabel")}: {ocxTel.requests}
@@ -284,23 +322,141 @@ export function OverviewTab({
                   </Text>
                 ) : null}
                 {ocxTel.estimatedCostUsd !== null ? (
-                  <Text style={[text.small, TABULAR_NUMS]}>~${ocxTel.estimatedCostUsd.toFixed(2)}</Text>
+                  <Text style={[text.small, TABULAR_NUMS]}>~{formatUsd(ocxTel.estimatedCostUsd)}</Text>
                 ) : null}
               </View>
-              {ocxTel.models.slice(0, 4).map((m) => (
-                <View key={`${m.provider}:${m.model}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 140 }}>
-                    <Badge theme={theme} label={m.provider} tone="accent" />
-                    <Text style={text.strong} numberOfLines={1}>
-                      {m.model}
-                    </Text>
+
+              {/* Usage by Provider */}
+              {ocxTel.providers.length > 0 ? (
+                <View style={{ gap: 6 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <Text style={text.strong}>{t("opencodexUsageByProviderTitle")}</Text>
+                    <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap" }}>
+                      <Button
+                        theme={theme}
+                        size="small"
+                        tone={selectedOcxProvider === "all" ? "primary" : "secondary"}
+                        label={t("opencodexAllProviders")}
+                        onPress={() => setSelectedOcxProvider("all")}
+                      />
+                      {ocxTel.providers.map((p) => {
+                        const isSel = matchOpenCodexProviderKey(p.provider, selectedOcxProvider);
+                        return (
+                          <Button
+                            key={p.provider}
+                            theme={theme}
+                            size="small"
+                            tone={isSel ? "primary" : "secondary"}
+                            label={p.provider}
+                            onPress={() => setSelectedOcxProvider(isSel ? "all" : p.provider)}
+                          />
+                        );
+                      })}
+                    </View>
                   </View>
-                  <Text style={[text.small, TABULAR_NUMS]}>
-                    {formatTokensCompact(m.totalTokens)} tok · {m.requests} req
-                    {m.cacheHitRatePct !== null ? ` · ${m.cacheHitRatePct}% cache` : ""}
-                  </Text>
+
+                  <View style={{ gap: 6 }}>
+                    {ocxTel.providers.map((p) => {
+                      const selected =
+                        selectedOcxProvider !== "all" && matchOpenCodexProviderKey(p.provider, selectedOcxProvider);
+                      return (
+                        <Pressable
+                          key={p.provider}
+                          onPress={() => setSelectedOcxProvider(selected ? "all" : p.provider)}
+                          style={{
+                            padding: 10,
+                            borderRadius: 8,
+                            borderWidth: 1,
+                            borderColor: selected ? theme.colors.accent : theme.colors.border,
+                            backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface0,
+                            gap: 5,
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <Badge theme={theme} label={p.provider} tone={selected ? "accent" : "ok"} />
+                              {p.modelCount > 0 ? (
+                                <Badge theme={theme} label={`${p.modelCount} ${t("opencodexModelsCountSuffix")}`} tone="muted" />
+                              ) : null}
+                              {p.sharePct !== null ? (
+                                <Badge theme={theme} label={`${p.sharePct}% ${t("opencodexShareSuffix")}`} tone="muted" />
+                              ) : null}
+                            </View>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <Text style={[text.strong, TABULAR_NUMS]}>
+                                {formatTokensCompact(p.totalTokens)} {t("tokensTotalLabel")} · {p.requests} req
+                                {p.failedRequests > 0 ? ` (${p.failedRequests} fail)` : ""}
+                              </Text>
+                              {p.estimatedCostUsd !== null ? (
+                                <Text style={[text.strong, TABULAR_NUMS]}>~{formatUsd(p.estimatedCostUsd)}</Text>
+                              ) : null}
+                            </View>
+                          </View>
+
+                          {p.sharePct !== null ? (
+                            <ProgressBar theme={theme} percent={p.sharePct} color={theme.colors.accent} height={4} />
+                          ) : null}
+
+                          <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
+                            <Text style={[text.small, TABULAR_NUMS]}>
+                              in {formatTokensCompact(p.inputTokens)} · out {formatTokensCompact(p.outputTokens)} · cache{" "}
+                              {formatTokensCompact(p.cachedInputTokens)}
+                            </Text>
+                            {p.cacheHitRatePct !== null ? (
+                              <Text style={[text.small, TABULAR_NUMS]}>
+                                {t("opencodexCacheLabel")}: {p.cacheHitRatePct}%
+                              </Text>
+                            ) : null}
+                            {p.throughputTps !== null ? (
+                              <Text style={[text.small, TABULAR_NUMS]}>
+                                {t("opencodexThroughputLabel")}: {p.throughputTps} tok/s
+                              </Text>
+                            ) : p.avgTtftMs !== null ? (
+                              <Text style={[text.small, TABULAR_NUMS]}>
+                                {t("opencodexTtftLabel")}: {p.avgTtftMs}ms
+                              </Text>
+                            ) : null}
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 </View>
-              ))}
+              ) : null}
+
+              {/* Models breakdown (filtered by selected provider when chosen) */}
+              {(() => {
+                const visibleModels =
+                  selectedOcxProvider === "all"
+                    ? ocxTel.models.slice(0, 6)
+                    : ocxTel.models
+                        .filter((m) => matchOpenCodexProviderKey(m.provider, selectedOcxProvider))
+                        .slice(0, 10);
+                if (visibleModels.length === 0) return null;
+                return (
+                  <View style={{ gap: 4 }}>
+                    <Text style={text.small}>
+                      {t("opencodexModelsBreakdownTitle")}
+                      {selectedOcxProvider !== "all" ? ` · ${selectedOcxProvider}` : ""}
+                    </Text>
+                    {visibleModels.map((m) => (
+                      <View key={`${m.provider}:${m.model}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 140 }}>
+                          <Badge theme={theme} label={m.provider} tone="accent" />
+                          <Text style={text.strong} numberOfLines={1}>
+                            {m.model}
+                          </Text>
+                        </View>
+                        <Text style={[text.small, TABULAR_NUMS]}>
+                          {formatTokensCompact(m.totalTokens)} tok · {m.requests} req
+                          {m.cacheHitRatePct !== null ? ` · ${m.cacheHitRatePct}% cache` : ""}
+                          {m.estimatedCostUsd !== null ? ` · ~${formatUsd(m.estimatedCostUsd)}` : ""}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                );
+              })()}
             </View>
           ) : (
             <Text style={text.small}>{t("opencodexNoData")}</Text>
@@ -326,7 +482,15 @@ export function OverviewTab({
 
       {/* Provider Health & Quota Overview (Direct) or OpenCodex Runtime Status (OpenCodex) */}
       {state.operatingMode === "opencodex" ? (
-        <OpenCodexStatusCard theme={theme} state={state} store={store} />
+        <View style={{ gap: 14 }}>
+          <OpenCodexStatusCard theme={theme} state={state} store={store} />
+          <AgyQuotaCard
+            theme={theme}
+            state={state}
+            store={store}
+            todayAgyMs={todayReport?.byFamily.find((f) => f.family === "agy")?.wallClockMs}
+          />
+        </View>
       ) : (
       <View style={{ gap: 8 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>

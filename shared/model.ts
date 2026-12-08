@@ -9,7 +9,9 @@ import {
   OpenCodexProviderStatusSchema,
   OpenCodexQuotaWindowSchema,
   OpenCodexRuntimeStatusSchema,
+  OpenCodexTelemetryProviderSchema,
   OpenCodexTelemetrySummarySchema,
+  matchOpenCodexProviderKey,
   openCodexGatewayOrigin,
   resolveBoundOpenCodexApiKey,
   resolveOpenCodexConnectionMode,
@@ -21,6 +23,7 @@ import {
   type OpenCodexProviderStatus,
   type OpenCodexQuotaWindow,
   type OpenCodexRuntimeStatus,
+  type OpenCodexTelemetryProvider,
   type OpenCodexTelemetrySummary,
 } from "./opencodex";
 import type { Family as PolicyFamily } from "./policy";
@@ -63,7 +66,9 @@ export {
   OpenCodexProviderStatusSchema,
   OpenCodexQuotaWindowSchema,
   OpenCodexRuntimeStatusSchema,
+  OpenCodexTelemetryProviderSchema,
   OpenCodexTelemetrySummarySchema,
+  matchOpenCodexProviderKey,
   openCodexGatewayOrigin,
   resolveBoundOpenCodexApiKey,
   resolveOpenCodexConnectionMode,
@@ -75,6 +80,7 @@ export {
   type OpenCodexProviderStatus,
   type OpenCodexQuotaWindow,
   type OpenCodexRuntimeStatus,
+  type OpenCodexTelemetryProvider,
   type OpenCodexTelemetrySummary,
 };
 
@@ -210,6 +216,26 @@ export const ProjectGroupSchema = z.object({
 });
 export type ProjectGroup = z.infer<typeof ProjectGroupSchema>;
 
+export const WorkspaceCollectionRuleSchema = z.object({
+  path: z.string().trim().min(1),
+  workspaceId: z.string().nullable().default(null),
+  collectUsage: z.boolean().default(true),
+  label: z.string().trim().max(80).nullable().default(null),
+});
+export type WorkspaceCollectionRule = z.infer<typeof WorkspaceCollectionRuleSchema>;
+
+export const WorkspaceAssignmentViewSchema = z.object({
+  path: z.string(),
+  workspaceId: z.string().nullable().default(null),
+  name: z.string(),
+  projectId: z.string().nullable().default(null),
+  projectName: z.string().nullable().default(null),
+  collectUsage: z.boolean().default(true),
+  source: z.enum(["paseo", "agent", "ledger", "manual"]).default("manual"),
+  todayMs: z.number().nonnegative().default(0),
+});
+export type WorkspaceAssignmentView = z.infer<typeof WorkspaceAssignmentViewSchema>;
+
 export const AgentRouteSchema = z.object({
   agentId: z.string(),
   title: z.string(),
@@ -271,6 +297,8 @@ export const StateViewSchema = z.object({
   fallbackOrder: z.array(FamilySchema).default([...FALLBACK_ORDER]),
   /** User-defined client/task groups combining multiple repositories. */
   projectGroups: z.array(ProjectGroupSchema).default([]),
+  /** Detected and configured workspaces with assigned project & usage collection status. */
+  workspaces: z.array(WorkspaceAssignmentViewSchema).default([]),
   /** Active operating mode: direct (multi-account + telemetry) or opencodex (gateway telemetry only). */
   operatingMode: OperatingModeSchema.default("direct"),
   /** Resolved OpenCodex connection mode: local CLI vs remote HTTP gateway API. */

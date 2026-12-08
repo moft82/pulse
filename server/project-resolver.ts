@@ -16,9 +16,16 @@ export interface ResolvedProject {
 
 const CACHE_TTL_MS = 60_000;
 
+export interface PaseoWorkspaceItem {
+  workspaceId: string;
+  name: string;
+  path: string;
+}
+
 interface WorkspaceCacheEntry {
   at: number;
   byWorkspace: Map<string, ResolvedProject>;
+  workspaces: PaseoWorkspaceItem[];
 }
 
 /**
@@ -51,9 +58,20 @@ export class ProjectResolver {
     };
   }
 
+  async listPaseoWorkspaces(paseo: PaseoApi): Promise<PaseoWorkspaceItem[]> {
+    await this.refreshPaseoWorkspaces(paseo);
+    return [...(this.wsCache?.workspaces ?? [])];
+  }
+
   private async resolveFromPaseo(workspaceId: string, paseo: PaseoApi): Promise<ResolvedProject | null> {
+    await this.refreshPaseoWorkspaces(paseo);
+    return this.wsCache?.byWorkspace.get(workspaceId) ?? null;
+  }
+
+  private async refreshPaseoWorkspaces(paseo: PaseoApi): Promise<void> {
     if (!this.wsCache || Date.now() - this.wsCache.at > CACHE_TTL_MS) {
       const byWorkspace = new Map<string, ResolvedProject>();
+      const workspaces: PaseoWorkspaceItem[] = [];
       try {
         const wsResult = await (
           paseo.workspaces as { list?: () => Promise<{ entries?: Array<Record<string, unknown>>; workspaces?: Array<Record<string, unknown>> }> }
@@ -74,6 +92,11 @@ export class ProjectResolver {
           const cwd = typeof w.cwd === "string" ? normalize(resolve(w.cwd)) : null;
           if (!id) continue;
           const project = projectId ? projectsById.get(projectId) : undefined;
+          const wsPath = cwd ?? project?.rootPath ?? null;
+          if (wsPath) {
+            const wsName = typeof w.name === "string" && w.name.trim() ? w.name.trim() : folderName(wsPath);
+            workspaces.push({ workspaceId: id, name: wsName, path: wsPath });
+          }
           if (project) {
             byWorkspace.set(id, { projectId: project.id, projectName: project.name, projectRoot: project.rootPath });
           } else if (cwd) {
@@ -87,9 +110,8 @@ export class ProjectResolver {
       } catch {
         // Fall through to git/cwd resolution when daemon API shape differs or is unavailable.
       }
-      this.wsCache = { at: Date.now(), byWorkspace };
+      this.wsCache = { at: Date.now(), byWorkspace, workspaces };
     }
-    return this.wsCache.byWorkspace.get(workspaceId) ?? null;
   }
 
   private async resolveGitCommonRoot(cwd: string): Promise<string | null> {

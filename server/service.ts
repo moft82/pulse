@@ -16,7 +16,7 @@ import type {
   CliInstallMethodId,
   CliToolId,
 } from "../shared/cli-tools";
-import { peakUsage } from "../shared/format";
+import { folderName, peakUsage } from "../shared/format";
 import {
   ACCOUNT_METADATA_KEY,
   FAMILIES,
@@ -39,6 +39,7 @@ import {
   type StateView,
   type SyncRunResult,
   type SyncTestResult,
+  type WorkspaceAssignmentView,
   resolveBoundSyncToken,
   resolveOpenCodexConnectionMode,
   syncServerOrigin,
@@ -70,8 +71,10 @@ import { importLegacyStateInto, legacyDataDirs, loadLegacyUsageReadings, migrate
 import { canSignInWithBrowser } from "./machine";
 import { equivalentMode } from "./modes";
 import {
+  fetchLocalOpenCodexCliUsage,
   fetchOpenCodexModels,
   fetchOpenCodexUsage,
+  mergeLocalOpenCodexTelemetry,
   probeOpenCodexRuntime,
   probeRemoteOpenCodexGateway,
   readLocalOpenCodexTelemetry,
@@ -83,8 +86,9 @@ import { Reopener } from "./reopen";
 import { chooseAccount, effectiveAccountId, folderAccount, isLimited, isUsable, mostAvailable, normalizeFolder } from "./routing";
 import { StateStore, accountsOf, defaultAccount, findAccount, mainAccount, newAccount, MAIN_ACCOUNT_ID, type StoredAccount, type StoredState } from "./state";
 import { buildTimeExport, formatTimeMarkdown } from "./time-export";
-import { TimeTracker, filterTurnRecords, mergeRemoteTurnRecords } from "./time-tracker";
+import { TimeTracker, filterTurnRecords, matchProjectGroup, mergeRemoteTurnRecords } from "./time-tracker";
 import { SyncClient } from "./sync-client";
+import { canonicalPathKey, isWorkspaceUsageEnabled, sameWorkspacePath } from "./workspace-policy";
 import { loadReadings, mergeUsage, saveReadings, showLimit } from "./usage";
 import { usageKey, usageReport } from "./usage-source";
 
@@ -95,6 +99,7 @@ const AUTO_USAGE_MS = 5 * 60_000;
 const IDENTITY_MS = 30 * 60_000;
 const DEFAULT_LIMIT_COOLDOWN_MS = 60 * 60_000;
 const OPENCODEX_STATUS_TTL_MS = 60_000;
+export const AGY_AUTO_REFRESH_MS = 30 * 60_000;
 
 interface ActiveLogin {
   view: LoginView;
@@ -147,9 +152,12 @@ export class Service {
   private usageSave: ReturnType<typeof setTimeout> | null = null;
   private conflictCache: { at: number; warning: string | null } | null = null;
   private opencodexModels: OpenCodexModelItem[] = [];
+  private opencodexTelemetryRange: OpenCodexRange = "7d";
   private opencodexTelemetry: { at: number; summary: OpenCodexTelemetrySummary | null } | null = null;
   private opencodexStatus: { at: number; status: OpenCodexRuntimeStatus } | null = null;
   private opencodexStatusInflight: Promise<OpenCodexRuntimeStatus> | null = null;
+  private agyAutoInflight: Promise<boolean> | null = null;
+  private lastAgyAutoRefreshAt = 0;
   private prefsKeyOrigin: string | null = null;
   private prefsSyncTokenOrigin: string | null = null;
   private lastAutoSyncAt = 0;
@@ -243,6 +251,9 @@ export class Service {
     }
     if (next.operatingMode === "opencodex" && !this.opencodexStatus) {
       void this.refreshOpenCodexStatus(false).catch(() => undefined);
+    }
+    if (!prev.agyAutoRefresh && next.agyAutoRefresh) {
+      void this.maybeAutoRefreshAgy(Date.now()).catch(() => undefined);
     }
   }
 
@@ -347,6 +358,9 @@ export class Service {
   }
 
   async refreshUsageExplicit(input: { accountId?: string; family?: Family }): Promise<{ ok: true; refreshed: number; skipped: string[] }> {
+    if (input.family === "agy" || input.accountId === MAIN_ACCOUNT_ID.agy) {
+      await this.ensureFamily("agy");
+    }
     const state = await this.store.read();
     const targets = state.accounts.filter((account) => {
       if (input.accountId) return account.id === input.accountId;
@@ -457,6 +471,7 @@ export class Service {
       accountId: account?.id ?? accountId,
       accountLabel: account?.label ?? null,
       paseo: context.paseo,
+      workspaceSettings: state.workspaceSettings,
     });
   }
 
@@ -832,7 +847,7 @@ export class Service {
       if (this.prefs.operatingMode === "opencodex") {
         await Promise.all([
           this.refreshOpenCodexStatus(true).catch(() => undefined),
-          this.refreshOpenCodexTelemetry("7d").catch(() => undefined),
+          this.refreshOpenCodexTelemetry(this.opencodexTelemetryRange).catch(() => undefined),
         ]);
       } else {
         // Refresh only automatic-policy providers on generic state refresh; agy stays manual-only!
@@ -848,6 +863,9 @@ export class Service {
     const state = await this.store.read();
     const providers = await this.families.resolve(paseo);
     const now = Date.now();
+    if (this.prefs.agyAutoRefresh) {
+      void this.maybeAutoRefreshAgy(now).catch(() => undefined);
+    }
     const tz = hostTimeZone(now);
     const listedAgents = await paseo.agents
       .list({ page: { limit: 200 } })
@@ -947,6 +965,101 @@ export class Service {
     const installed = FAMILIES.filter((family) => this.availability.get(family)?.ok === true);
     const extraRemoteTurns = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
     const today = await this.timeTracker.todaySummary(this.prefs.includeBackgroundAgents, now, undefined, extraRemoteTurns);
+
+    const wsMap = new Map<
+      string,
+      { path: string; workspaceId: string | null; name: string; source: WorkspaceAssignmentView["source"] }
+    >();
+    const addWorkspaceCandidate = (item: {
+      path: string;
+      workspaceId: string | null;
+      name: string;
+      source: WorkspaceAssignmentView["source"];
+      preferLabel?: boolean;
+    }) => {
+      const norm = normalizeFolder(item.path);
+      const key = canonicalPathKey(norm);
+      const existing = wsMap.get(key);
+      if (!existing) {
+        wsMap.set(key, {
+          path: norm,
+          workspaceId: item.workspaceId,
+          name: item.name.trim() || folderName(norm),
+          source: item.source,
+        });
+        return;
+      }
+      if (!existing.workspaceId && item.workspaceId) {
+        existing.workspaceId = item.workspaceId;
+      }
+      if (item.preferLabel && item.name.trim()) {
+        existing.name = item.name.trim();
+      }
+    };
+
+    for (const pw of await this.timeTracker.listPaseoWorkspaces(paseo)) {
+      addWorkspaceCandidate({ path: pw.path, workspaceId: pw.workspaceId, name: pw.name, source: "paseo" });
+    }
+    for (const agent of listedAgents) {
+      if (!agent.cwd) continue;
+      addWorkspaceCandidate({
+        path: agent.cwd,
+        workspaceId: agent.workspaceId ?? null,
+        name: folderName(agent.cwd),
+        source: "agent",
+      });
+    }
+    for (const known of await this.timeTracker.knownWorkspaceRoots(now)) {
+      addWorkspaceCandidate({
+        path: known.path,
+        workspaceId: known.workspaceId,
+        name: known.name,
+        source: "ledger",
+      });
+    }
+    for (const rule of state.workspaceSettings) {
+      addWorkspaceCandidate({
+        path: rule.path,
+        workspaceId: rule.workspaceId,
+        name: rule.label ?? folderName(rule.path),
+        source: "manual",
+        preferLabel: Boolean(rule.label),
+      });
+    }
+    for (const grp of state.projectGroups) {
+      for (const grpPath of grp.projectPaths) {
+        addWorkspaceCandidate({
+          path: grpPath,
+          workspaceId: null,
+          name: folderName(grpPath),
+          source: "manual",
+        });
+      }
+    }
+
+    const workspaces: WorkspaceAssignmentView[] = [...wsMap.values()]
+      .map((ws) => {
+        const assigned = matchProjectGroup(ws.path, state.projectGroups);
+        const collectUsage = isWorkspaceUsageEnabled(
+          { workspaceId: ws.workspaceId, cwd: ws.path, projectRoot: ws.path },
+          state.workspaceSettings,
+        );
+        const rawTodayMs =
+          (ws.workspaceId ? today.byWorkspace[ws.workspaceId] : undefined) ??
+          today.byProjectRoot[canonicalPathKey(ws.path)] ??
+          0;
+        return {
+          path: ws.path,
+          workspaceId: ws.workspaceId,
+          name: ws.name,
+          projectId: assigned?.id ?? null,
+          projectName: assigned?.name ?? null,
+          collectUsage,
+          source: ws.source,
+          todayMs: collectUsage ? rawTodayMs : 0,
+        };
+      })
+      .sort((a, b) => b.todayMs - a.todayMs || a.name.localeCompare(b.name));
     const warnings: string[] = [];
     const storeWarn = this.store.currentWarning();
     if (storeWarn) warnings.push(storeWarn);
@@ -957,10 +1070,14 @@ export class Service {
     const opencodexConnection = this.resolveOpenCodexConnection(state);
     if (this.prefs.operatingMode === "opencodex" && opencodexConnection === "gateway") {
       if (gw.url && (!this.opencodexTelemetry || Date.now() - this.opencodexTelemetry.at > OPENCODEX_STATUS_TTL_MS)) {
-        void this.refreshOpenCodexTelemetry("7d").catch(() => undefined);
+        void this.refreshOpenCodexTelemetry(this.opencodexTelemetryRange).catch(() => undefined);
+      }
+    } else if (this.prefs.operatingMode === "opencodex") {
+      if (!this.opencodexTelemetry || Date.now() - this.opencodexTelemetry.at > OPENCODEX_STATUS_TTL_MS) {
+        void this.refreshOpenCodexTelemetry(this.opencodexTelemetryRange).catch(() => undefined);
       }
     } else if (!this.opencodexTelemetry || now - this.opencodexTelemetry.at > 30_000) {
-      const local = await readLocalOpenCodexTelemetry("7d").catch(() => null);
+      const local = await readLocalOpenCodexTelemetry(this.opencodexTelemetryRange).catch(() => null);
       this.opencodexTelemetry = { at: now, summary: local?.summary ?? null };
     }
     if (
@@ -1006,6 +1123,7 @@ export class Service {
       workspaceTodayMs: today.byWorkspace,
       fallbackOrder: this.prefs.fallbackOrder,
       projectGroups: state.projectGroups,
+      workspaces,
       operatingMode: this.prefs.operatingMode,
       opencodexConnection,
       opencodexConfigured: this.prefs.operatingMode === "opencodex" && opencodexConnection === "gateway" && Boolean(gw.url),
@@ -1209,16 +1327,25 @@ export class Service {
     });
   }
 
-  async upsertProjectGroup(input: { id?: string; name: string; projectPaths: string[] }): Promise<{ id: string }> {
-    const normalizedPaths = [...new Set(input.projectPaths.map((p) => normalizeFolder(p)))];
+  async upsertProjectGroup(input: { id?: string; name: string; projectPaths?: string[] }): Promise<{ id: string }> {
+    const normalizedPaths = [...new Set((input.projectPaths ?? []).map((p) => normalizeFolder(p)))];
     const { result } = await this.store.update((draft) => {
-      const existing = input.id ? draft.projectGroups.find((g) => g.id === input.id) : undefined;
+      const id = input.id
+        ? draft.projectGroups.find((g) => g.id === input.id)?.id ?? input.id
+        : `grp_${randomUUID().slice(0, 8)}`;
+      // Ensure single-project ownership: strip newly claimed paths from all other projects.
+      for (const group of draft.projectGroups) {
+        if (group.id === id) continue;
+        group.projectPaths = group.projectPaths.filter(
+          (existingPath) => !normalizedPaths.some((claimed) => sameWorkspacePath(existingPath, claimed)),
+        );
+      }
+      const existing = draft.projectGroups.find((g) => g.id === id);
       if (existing) {
         existing.name = input.name.trim();
         existing.projectPaths = normalizedPaths;
         return existing.id;
       }
-      const id = `grp_${randomUUID().slice(0, 8)}`;
       draft.projectGroups.push({ id, name: input.name.trim(), projectPaths: normalizedPaths });
       return id;
     });
@@ -1228,6 +1355,79 @@ export class Service {
   async removeProjectGroup(groupId: string): Promise<void> {
     await this.store.update((draft) => {
       draft.projectGroups = draft.projectGroups.filter((g) => g.id !== groupId);
+    });
+  }
+
+  async assignWorkspaceProject(input: {
+    path: string;
+    workspaceId?: string | null;
+    projectId: string | null;
+    label?: string | null;
+  }): Promise<void> {
+    const normalized = normalizeFolder(input.path);
+    await this.store.update((draft) => {
+      for (const group of draft.projectGroups) {
+        group.projectPaths = group.projectPaths.filter((p) => !sameWorkspacePath(p, normalized));
+      }
+      if (input.projectId !== null) {
+        const target = draft.projectGroups.find((g) => g.id === input.projectId);
+        if (!target) throw new Error("Project not found.");
+        target.projectPaths.push(normalized);
+      }
+      const existingRule = draft.workspaceSettings.find(
+        (r) => (input.workspaceId && r.workspaceId === input.workspaceId) || sameWorkspacePath(r.path, normalized),
+      );
+      if (!existingRule) {
+        draft.workspaceSettings.push({
+          path: normalized,
+          workspaceId: input.workspaceId ?? null,
+          collectUsage: true,
+          label: input.label ?? null,
+        });
+      } else {
+        if (!existingRule.workspaceId && input.workspaceId) existingRule.workspaceId = input.workspaceId;
+        if (!existingRule.label && input.label) existingRule.label = input.label;
+      }
+    });
+  }
+
+  async setWorkspaceCollection(input: {
+    path: string;
+    workspaceId?: string | null;
+    collectUsage: boolean;
+    label?: string | null;
+  }): Promise<void> {
+    const normalized = normalizeFolder(input.path);
+    await this.store.update((draft) => {
+      const existing = draft.workspaceSettings.find(
+        (r) => (input.workspaceId && r.workspaceId === input.workspaceId) || sameWorkspacePath(r.path, normalized),
+      );
+      if (existing) {
+        existing.path = normalized;
+        existing.collectUsage = input.collectUsage;
+        if (input.workspaceId !== undefined) existing.workspaceId = input.workspaceId ?? existing.workspaceId;
+        if (input.label !== undefined && input.label !== null) existing.label = input.label;
+      } else {
+        draft.workspaceSettings.push({
+          path: normalized,
+          workspaceId: input.workspaceId ?? null,
+          collectUsage: input.collectUsage,
+          label: input.label ?? null,
+        });
+      }
+    });
+    if (!input.collectUsage) {
+      await this.timeTracker.discardInFlightMatching({ path: normalized, workspaceId: input.workspaceId ?? null });
+    }
+  }
+
+  async removeWorkspaceRule(path: string): Promise<void> {
+    const normalized = normalizeFolder(path);
+    await this.store.update((draft) => {
+      draft.workspaceSettings = draft.workspaceSettings.filter((r) => !sameWorkspacePath(r.path, normalized));
+      for (const group of draft.projectGroups) {
+        group.projectPaths = group.projectPaths.filter((p) => !sameWorkspacePath(p, normalized));
+      }
     });
   }
 
@@ -1680,6 +1880,7 @@ export class Service {
     if (!url || !token) {
       throw new Error("Configure a valid Pulse Sync server URL and API token first.");
     }
+    const state = await this.store.read();
     const localTurns = await this.timeTracker.loadRecords({ preset: "all" });
     return this.syncClient.syncNow({
       url,
@@ -1687,6 +1888,8 @@ export class Service {
       deviceLabel: this.prefs.syncDeviceLabel,
       privacyMode: this.prefs.syncPrivacyMode as SyncPrivacyMode,
       localTurns,
+      projectGroups: state.projectGroups,
+      workspaceSettings: state.workspaceSettings,
     });
   }
 
@@ -1700,6 +1903,9 @@ export class Service {
     ) {
       this.lastAutoSyncAt = Date.now();
       void this.syncNow().catch(() => undefined);
+    }
+    if (this.prefs.agyAutoRefresh) {
+      void this.maybeAutoRefreshAgy(Date.now()).catch(() => undefined);
     }
     if (this.prefs.operatingMode === "opencodex") return;
     const state = await this.store.read();
@@ -1726,12 +1932,37 @@ export class Service {
     }
   }
 
+  /** Opt-in 30-minute Antigravity quota refresh (runs alongside manual Refresh when `prefs.agyAutoRefresh` is true). */
+  async maybeAutoRefreshAgy(nowMs: number = Date.now()): Promise<boolean> {
+    if (this.stopped || !this.prefs.agyAutoRefresh) return false;
+    const lastAt = Math.max(this.lastAgyAutoRefreshAt, this.lastUsageAttempt.get(MAIN_ACCOUNT_ID.agy) ?? 0);
+    if (lastAt > 0 && nowMs - lastAt < AGY_AUTO_REFRESH_MS) {
+      return false;
+    }
+    if (this.agyAutoInflight) return this.agyAutoInflight;
+
+    const task = (async () => {
+      await this.ensureFamily("agy");
+      const state = await this.store.read();
+      const account = findAccount(state, MAIN_ACCOUNT_ID.agy);
+      if (!account || !account.signedIn) return false;
+      this.lastAgyAutoRefreshAt = nowMs;
+      return this.refreshAccountUsage(account, { force: true, manual: true, nowMs });
+    })().finally(() => {
+      if (this.agyAutoInflight === task) {
+        this.agyAutoInflight = null;
+      }
+    });
+    this.agyAutoInflight = task;
+    return task;
+  }
+
   private async refreshAccountUsage(
     account: StoredAccount,
-    options: { force?: boolean; manual?: boolean; renewLogin?: boolean } = {},
+    options: { force?: boolean; manual?: boolean; renewLogin?: boolean; nowMs?: number } = {},
   ): Promise<boolean> {
     const adapter = this.adapters[account.family];
-    const now = Date.now();
+    const now = options.nowMs ?? Date.now();
     const retryAt = this.retryAfter.get(account.id) ?? 0;
     if (retryAt > now) return false;
 
@@ -1956,8 +2187,9 @@ export class Service {
   }
 
   async refreshOpenCodexTelemetry(
-    range: OpenCodexRange = "7d",
+    range: OpenCodexRange = this.opencodexTelemetryRange,
   ): Promise<{ summary: OpenCodexTelemetrySummary | null; models: OpenCodexModelItem[] }> {
+    this.opencodexTelemetryRange = range;
     const state = await this.store.read();
     const connection = this.resolveOpenCodexConnection(state);
     const gw = this.resolveOpenCodexGateway(state);
@@ -1974,7 +2206,23 @@ export class Service {
       this.opencodexTelemetry = { at: Date.now(), summary: remoteSummary };
       return { summary: remoteSummary, models: this.opencodexModels };
     }
-    const local = await readLocalOpenCodexTelemetry(range).catch(() => null);
+    const localPromise = readLocalOpenCodexTelemetry(range).catch(() => null);
+    if (this.prefs.operatingMode === "opencodex") {
+      const { command, env } = this.cliManager.resolveToolExecution("ocx");
+      const [local, cliSummary] = await Promise.all([
+        localPromise,
+        fetchLocalOpenCodexCliUsage({
+          command,
+          env,
+          range,
+          ...(this.cliRunner ? { runner: this.cliRunner } : {}),
+        }).catch(() => null),
+      ]);
+      const summary = mergeLocalOpenCodexTelemetry(cliSummary, local?.summary ?? null);
+      this.opencodexTelemetry = { at: Date.now(), summary };
+      return { summary, models: this.opencodexModels };
+    }
+    const local = await localPromise;
     const summary = local?.summary ?? null;
     this.opencodexTelemetry = { at: Date.now(), summary };
     return { summary, models: this.opencodexModels };

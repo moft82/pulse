@@ -53,6 +53,8 @@ export interface DashboardSnapshot {
   };
 }
 
+const AGY_AUTO_REFRESH_MS = 30 * 60_000;
+
 export class PulseController implements vscode.Disposable {
   private readonly store = new PulseStateStore();
   private readonly scanner = new CliSessionScanner();
@@ -85,6 +87,7 @@ export class PulseController implements vscode.Disposable {
     error: string | null;
   } | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private lastAgyAutoAt = 0;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     const extVersion = typeof context.extension?.packageJSON?.version === "string"
@@ -200,6 +203,14 @@ export class PulseController implements vscode.Disposable {
     const intervalMin = Math.max(2, vscode.workspace.getConfiguration("pulse").get<number>("refreshIntervalMinutes", 5));
     this.pollTimer = setInterval(() => {
       if (this.operatingMode() === "direct") void this.refreshQuotas({ manual: false });
+      if (
+        vscode.workspace.getConfiguration("pulse").get<boolean>("agyAutoRefresh", false) &&
+        this.installed.includes("agy") &&
+        Date.now() - this.lastAgyAutoAt >= AGY_AUTO_REFRESH_MS
+      ) {
+        this.lastAgyAutoAt = Date.now();
+        void this.refreshQuotas({ manual: true, accountId: "agy-main" });
+      }
       void this.refreshStatusAndNotify();
     }, intervalMin * 60_000);
   }
@@ -511,6 +522,9 @@ export class PulseController implements vscode.Disposable {
         const res = await fetchQuotaForAccount(acc, { manual: options.manual });
         if (!res) return;
         this.usage.set(acc.id, res);
+        if (acc.family === "agy" && !res.cached) {
+          this.lastAgyAutoAt = Date.now();
+        }
         if (!res.error) refreshed += 1;
 
         const peak = peakUsage(res.windows);

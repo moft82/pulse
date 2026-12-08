@@ -186,3 +186,8 @@ export function normalizeGitRemoteToRepoKey(rawRemote: string | null | undefined
   if (!hostAndPort || !cleanPath) return null;
   return `repo:${hostAndPort}/${cleanPath}`;
 }
+
+/** Canonicalizes a developer-defined Project name (e.g. "Client Acme" -> "client acme"). */
+export function normalizeAssignedProjectName(name: string): string {
+  return name.trim().normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
+}

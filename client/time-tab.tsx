@@ -32,12 +32,7 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
   const [exporting, setExporting] = useState(false);
   const [expandedProject, setExpandedProject] = useState<string | null>(null);
 
-  const isOpenCodex = state?.operatingMode === "opencodex";
-  const filterFamilies = isOpenCodex ? FAMILIES.filter((f) => f !== "agy") : FAMILIES;
-
-  useEffect(() => {
-    if (isOpenCodex && familyFilter === "agy") setFamilyFilter("all");
-  }, [isOpenCodex, familyFilter]);
+  const filterFamilies = FAMILIES;
 
   const presets: ReadonlyArray<{ id: TimeRangePreset; label: string }> = [
     { id: "today", label: t("presetToday") },

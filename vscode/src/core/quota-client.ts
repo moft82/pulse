@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Family, Usage, UsageWindow } from "../../../shared/model";
+import { parseAgyUsageJson } from "../../../shared/agy";
 import { policyOf } from "../../../shared/policy";
 import { mainAgyHome, mainClaudeDir, mainCodexHome, mainGrokHome } from "./paths";
 import { run as runCommand } from "./process";
@@ -229,20 +230,19 @@ async function fetchAgyUsageManual(account: PulseAccount): Promise<Usage> {
   }
   agyLastQueryAt.set(account.id, Date.now());
   try {
-    const res = await runCommand("agy", ["usage", "--json"], { timeoutMs: 10_000 });
-    if (res.code === 0 && res.stdout.trim().startsWith("{")) {
-      const parsed = JSON.parse(res.stdout.trim()) as { windows?: Array<{ id?: string; label?: string; usedPercent?: number; resetsAt?: string | null }> };
-      const windows: UsageWindow[] = (parsed.windows ?? [])
-        .filter((w) => typeof w.usedPercent === "number")
-        .map((w, idx) => ({
-          id: w.id ?? `win-${idx}`,
-          label: w.label ?? `Quota ${idx + 1}`,
-          usedPercent: Math.round(Math.min(100, Math.max(0, w.usedPercent!)) * 10) / 10,
-          resetsAt: w.resetsAt ?? null,
-        }));
-      return { fetchedAt, windows, error: null, cached: false, resets: null, extra: null };
+    const res = await runCommand("agy", ["-p", "/usage", "--output-format", "json"], { timeoutMs: 18_000 });
+    if (res.timedOut) {
+      return { fetchedAt, windows: [], error: "agy /usage timed out after 18s.", cached: false, resets: null, extra: null };
     }
-    return { fetchedAt, windows: [], error: res.stderr.trim() || "Could not query agy usage.", cached: false, resets: null, extra: null };
+    const parsed = parseAgyUsageJson(res.stdout || res.stderr);
+    return {
+      fetchedAt,
+      windows: parsed.windows,
+      error: parsed.error,
+      cached: false,
+      resets: null,
+      extra: null,
+    };
   } catch (error) {
     return {
       fetchedAt,

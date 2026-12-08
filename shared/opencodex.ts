@@ -58,8 +58,26 @@ export const OpenCodexTelemetryModelSchema = z.object({
 });
 export type OpenCodexTelemetryModel = z.infer<typeof OpenCodexTelemetryModelSchema>;
 
+export const OpenCodexTelemetryProviderSchema = z.object({
+  provider: z.string(),
+  requests: z.number().int().nonnegative(),
+  failedRequests: z.number().int().nonnegative().default(0),
+  totalTokens: z.number().nonnegative(),
+  inputTokens: z.number().nonnegative(),
+  outputTokens: z.number().nonnegative(),
+  cachedInputTokens: z.number().nonnegative(),
+  cacheHitRatePct: z.number().nullable().default(null),
+  avgTtftMs: z.number().nullable().default(null),
+  avgDurationMs: z.number().nullable().default(null),
+  throughputTps: z.number().nullable().default(null),
+  estimatedCostUsd: z.number().nullable().default(null),
+  sharePct: z.number().min(0).max(100).nullable().default(null),
+  modelCount: z.number().int().nonnegative().default(0),
+});
+export type OpenCodexTelemetryProvider = z.infer<typeof OpenCodexTelemetryProviderSchema>;
+
 export const OpenCodexTelemetrySummarySchema = z.object({
-  source: z.enum(["local-jsonl", "gateway-api", "none"]),
+  source: z.enum(["local-jsonl", "local-cli", "gateway-api", "none"]),
   range: OpenCodexRangeSchema,
   requests: z.number().int().nonnegative(),
   failedRequests: z.number().int().nonnegative().default(0),
@@ -72,6 +90,7 @@ export const OpenCodexTelemetrySummarySchema = z.object({
   avgTtftMs: z.number().nullable().default(null),
   avgDurationMs: z.number().nullable().default(null),
   estimatedCostUsd: z.number().nullable().default(null),
+  providers: z.array(OpenCodexTelemetryProviderSchema).default([]),
   models: z.array(OpenCodexTelemetryModelSchema).default([]),
   updatedAt: z.string(),
 });
@@ -241,6 +260,29 @@ export function resolveBoundOpenCodexApiKey(options: {
   return boundOrigin === targetOrigin ? cleanKey : "";
 }
 
+const PROVIDER_ALIAS_GROUPS: ReadonlyArray<readonly string[]> = [
+  ["openai", "chatgpt", "codex"],
+  ["anthropic", "claude"],
+  ["google", "gemini", "antigravity", "agy"],
+  ["xai", "grok"],
+];
+
+function canonicalOpenCodexProviderAlias(name: string): string {
+  const clean = name.trim().toLowerCase();
+  for (const group of PROVIDER_ALIAS_GROUPS) {
+    if (group.includes(clean)) return group[0]!;
+  }
+  return clean;
+}
+
+/** Matches OpenCodex provider names across common aliases (e.g. `openai` <-> `chatgpt`, `anthropic` <-> `claude`). */
+export function matchOpenCodexProviderKey(a: string, b: string): boolean {
+  const cleanA = a.trim().toLowerCase();
+  const cleanB = b.trim().toLowerCase();
+  if (!cleanA || !cleanB) return false;
+  return cleanA === cleanB || canonicalOpenCodexProviderAlias(cleanA) === canonicalOpenCodexProviderAlias(cleanB);
+}
+
 export function mapOpenCodexFamily(
   provider?: string | null,
   client?: string | null,
@@ -388,6 +430,22 @@ export function parseOpenCodexUsageJsonl(
     durCount: number;
   }
   const modelsMap = new Map<string, ModelAcc>();
+  interface ProviderAcc {
+    provider: string;
+    models: Set<string>;
+    requests: number;
+    failedRequests: number;
+    totalTokens: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    costUsd: number;
+    ttftSum: number;
+    ttftCount: number;
+    durSum: number;
+    durCount: number;
+  }
+  const providersMap = new Map<string, ProviderAcc>();
 
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -531,6 +589,43 @@ export function parseOpenCodexUsageJsonl(
       m.durSum += clampedDur;
       m.durCount += 1;
     }
+
+    const provKey = providerStr.toLowerCase();
+    let p = providersMap.get(provKey);
+    if (!p) {
+      p = {
+        provider: providerStr,
+        models: new Set<string>(),
+        requests: 0,
+        failedRequests: 0,
+        totalTokens: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedInputTokens: 0,
+        costUsd: 0,
+        ttftSum: 0,
+        ttftCount: 0,
+        durSum: 0,
+        durCount: 0,
+      };
+      providersMap.set(provKey, p);
+    }
+    p.models.add(modelStr);
+    p.requests += 1;
+    if (isFailed || isInterrupted) p.failedRequests += 1;
+    p.totalTokens += totTok;
+    p.inputTokens += inTok;
+    p.outputTokens += outTok;
+    p.cachedInputTokens += cachedTok;
+    p.costUsd += cost.billableCostUsd;
+    if (firstOut !== null) {
+      p.ttftSum += firstOut;
+      p.ttftCount += 1;
+    }
+    if (clampedDur > 0) {
+      p.durSum += clampedDur;
+      p.durCount += 1;
+    }
   }
 
   const models: OpenCodexTelemetryModel[] = [...modelsMap.values()]
@@ -551,6 +646,33 @@ export function parseOpenCodexUsageJsonl(
     }))
     .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
 
+  const providers: OpenCodexTelemetryProvider[] = [...providersMap.values()]
+    .map((p) => {
+      const shareRaw =
+        totalTokens > 0
+          ? (p.totalTokens / totalTokens) * 100
+          : requests > 0
+            ? (p.requests / requests) * 100
+            : null;
+      return {
+        provider: p.provider,
+        requests: p.requests,
+        failedRequests: p.failedRequests,
+        totalTokens: p.totalTokens,
+        inputTokens: p.inputTokens,
+        outputTokens: p.outputTokens,
+        cachedInputTokens: p.cachedInputTokens,
+        cacheHitRatePct: p.inputTokens > 0 ? Math.min(100, Math.round((p.cachedInputTokens / p.inputTokens) * 1000) / 10) : null,
+        avgTtftMs: p.ttftCount > 0 ? Math.round(p.ttftSum / p.ttftCount) : null,
+        avgDurationMs: p.durCount > 0 ? Math.round(p.durSum / p.durCount) : null,
+        throughputTps: null,
+        estimatedCostUsd: p.costUsd > 0 ? roundUsd(p.costUsd) : null,
+        sharePct: shareRaw !== null ? Math.min(100, Math.max(0, Math.round(shareRaw * 10) / 10)) : null,
+        modelCount: p.models.size,
+      };
+    })
+    .sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
+
   return {
     turns,
     rawEntries,
@@ -568,6 +690,7 @@ export function parseOpenCodexUsageJsonl(
       avgTtftMs: ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null,
       avgDurationMs: durCount > 0 ? Math.round(durSum / durCount) : null,
       estimatedCostUsd: totalCostUsd > 0 ? roundUsd(totalCostUsd) : null,
+      providers,
       models,
       updatedAt: new Date(nowMs).toISOString(),
     },
@@ -577,7 +700,7 @@ export function parseOpenCodexUsageJsonl(
 /** Parses `ocx usage --json` or gateway `GET /v1/usage` JSON responses. */
 export function parseOpenCodexUsageReportJson(
   raw: unknown,
-  source: "local-jsonl" | "gateway-api" = "local-jsonl",
+  source: "local-jsonl" | "local-cli" | "gateway-api" = "local-jsonl",
 ): OpenCodexTelemetrySummary | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -638,11 +761,139 @@ export function parseOpenCodexUsageReportJson(
 
   models.sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
 
+  const sumReqs = Math.max(0, Math.round(num(s.requests)));
+  const modelCountByProv = new Map<string, number>();
+  for (const m of models) {
+    const k = m.provider.toLowerCase();
+    modelCountByProv.set(k, (modelCountByProv.get(k) ?? 0) + 1);
+  }
+
+  const rawProviders = Array.isArray(obj.providers) ? obj.providers : [];
+  const providers: OpenCodexTelemetryProvider[] = [];
+  for (const item of rawProviders) {
+    if (!item || typeof item !== "object") continue;
+    const p = item as Record<string, unknown>;
+    const provName = pickStr(p.provider);
+    if (!provName) continue;
+    const pReqs = Math.max(0, Math.round(num(p.requests)));
+    const pIn = num(p.inputTokens);
+    const pOut = num(p.outputTokens);
+    const pCached = Math.max(num(p.cachedInputTokens), num(p.cacheReadInputTokens));
+    const pTok = Math.max(num(p.totalTokens), pIn + pOut);
+    const pHit =
+      typeof p.cacheHitRate === "number" && Number.isFinite(p.cacheHitRate)
+        ? Math.min(100, Math.max(0, Math.round(p.cacheHitRate * 1000) / 10))
+        : pIn > 0
+          ? Math.min(100, Math.round((pCached / pIn) * 1000) / 10)
+          : null;
+    const pShare =
+      typeof p.shareRatio === "number" && Number.isFinite(p.shareRatio)
+        ? Math.min(100, Math.max(0, Math.round(p.shareRatio * 1000) / 10))
+        : totTok > 0
+          ? Math.min(100, Math.round((pTok / totTok) * 1000) / 10)
+          : sumReqs > 0
+            ? Math.min(100, Math.round((pReqs / sumReqs) * 1000) / 10)
+            : null;
+    providers.push({
+      provider: provName,
+      requests: pReqs,
+      failedRequests: 0,
+      totalTokens: pTok,
+      inputTokens: pIn,
+      outputTokens: pOut,
+      cachedInputTokens: pCached,
+      cacheHitRatePct: pHit,
+      avgTtftMs: null,
+      avgDurationMs: null,
+      throughputTps:
+        typeof p.throughputTokensPerSec === "number" && Number.isFinite(p.throughputTokensPerSec)
+          ? Math.round(p.throughputTokensPerSec * 10) / 10
+          : null,
+      estimatedCostUsd:
+        typeof p.estimatedCostUsd === "number" && Number.isFinite(p.estimatedCostUsd) ? p.estimatedCostUsd : null,
+      sharePct: pShare,
+      modelCount: modelCountByProv.get(provName.toLowerCase()) ?? 0,
+    });
+  }
+
+  // Synthesize per-provider rollup from `models[]` when older gateways omit `providers[]`.
+  if (providers.length === 0 && models.length > 0) {
+    const rollup = new Map<
+      string,
+      {
+        provider: string;
+        requests: number;
+        totalTokens: number;
+        inputTokens: number;
+        outputTokens: number;
+        cachedInputTokens: number;
+        cost: number;
+        hasCost: boolean;
+        modelCount: number;
+      }
+    >();
+    for (const m of models) {
+      const k = m.provider.toLowerCase();
+      let acc = rollup.get(k);
+      if (!acc) {
+        acc = {
+          provider: m.provider,
+          requests: 0,
+          totalTokens: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedInputTokens: 0,
+          cost: 0,
+          hasCost: false,
+          modelCount: 0,
+        };
+        rollup.set(k, acc);
+      }
+      acc.requests += m.requests;
+      acc.totalTokens += m.totalTokens;
+      acc.inputTokens += m.inputTokens;
+      acc.outputTokens += m.outputTokens;
+      acc.cachedInputTokens += m.cachedInputTokens;
+      if (m.estimatedCostUsd !== null) {
+        acc.cost += m.estimatedCostUsd;
+        acc.hasCost = true;
+      }
+      acc.modelCount += 1;
+    }
+    for (const acc of rollup.values()) {
+      const shareRaw =
+        totTok > 0
+          ? (acc.totalTokens / totTok) * 100
+          : sumReqs > 0
+            ? (acc.requests / sumReqs) * 100
+            : null;
+      providers.push({
+        provider: acc.provider,
+        requests: acc.requests,
+        failedRequests: 0,
+        totalTokens: acc.totalTokens,
+        inputTokens: acc.inputTokens,
+        outputTokens: acc.outputTokens,
+        cachedInputTokens: acc.cachedInputTokens,
+        cacheHitRatePct:
+          acc.inputTokens > 0 ? Math.min(100, Math.round((acc.cachedInputTokens / acc.inputTokens) * 1000) / 10) : null,
+        avgTtftMs: null,
+        avgDurationMs: null,
+        throughputTps: null,
+        estimatedCostUsd: acc.hasCost ? roundUsd(acc.cost) : null,
+        sharePct: shareRaw !== null ? Math.min(100, Math.max(0, Math.round(shareRaw * 10) / 10)) : null,
+        modelCount: acc.modelCount,
+      });
+    }
+  }
+
+  providers.sort((a, b) => b.totalTokens - a.totalTokens || b.requests - a.requests);
+
   const generatedMs = typeof obj.generatedAt === "number" && Number.isFinite(obj.generatedAt) ? obj.generatedAt : Date.now();
   return {
     source,
     range,
-    requests: Math.max(0, Math.round(num(s.requests))),
+    requests: sumReqs,
     failedRequests: 0,
     totalTokens: totTok,
     inputTokens: inTok,
@@ -653,6 +904,7 @@ export function parseOpenCodexUsageReportJson(
     avgTtftMs: null,
     avgDurationMs: null,
     estimatedCostUsd: estCost,
+    providers,
     models,
     updatedAt: new Date(generatedMs).toISOString(),
   };
@@ -891,7 +1143,24 @@ export function parseOpenCodexProviderQuotasJson(raw: unknown): ParsedOpenCodexP
     const r = asRecord(item);
     const provider = pickStr(r?.provider);
     if (!r || !provider) continue;
-    const extracted = extractOpenCodexQuota(r.quota);
+    const rawQuota = asRecord(r.quota);
+    const agg = asRecord(r.aggregation);
+    const currentAcct = asRecord(agg?.currentAccount);
+    const currentAcctQuota = asRecord(currentAcct?.quota);
+    const aggWeekly = asRecord(agg?.weekly);
+    const aggShort = asRecord(agg?.short);
+    const enrichedQuota = rawQuota
+      ? {
+          ...rawQuota,
+          weeklyResetAt:
+            rawQuota.weeklyResetAt ?? currentAcctQuota?.weeklyResetAt ?? aggWeekly?.nextRecoveryAt,
+          fiveHourResetAt:
+            rawQuota.fiveHourResetAt ?? currentAcctQuota?.fiveHourResetAt ?? currentAcctQuota?.shortResetAt ?? aggShort?.nextRecoveryAt,
+          shortResetAt:
+            rawQuota.shortResetAt ?? currentAcctQuota?.shortResetAt ?? aggShort?.nextRecoveryAt,
+        }
+      : r.quota;
+    const extracted = extractOpenCodexQuota(enrichedQuota);
     out.push({
       provider,
       label: pickStr(r.label),

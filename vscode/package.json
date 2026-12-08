@@ -154,7 +154,12 @@
           "default": 5,
           "minimum": 2,
           "maximum": 60,
-          "description": "Automatic quota refresh interval in minutes for Claude, Codex, and Grok (Antigravity is always manual-only)."
+          "description": "Automatic quota refresh interval in minutes for Claude, Codex, and Grok."
+        },
+        "pulse.agyAutoRefresh": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt-in: automatically query Antigravity (`agy -p /usage`) every 30 minutes alongside manual Refresh (works in direct & opencodex modes)."
         },
         "pulse.alertThresholdPercent": {
           "type": "number",

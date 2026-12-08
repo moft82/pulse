@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import {
+  matchOpenCodexProviderKey,
   mergeOpenCodexRuntimeStatus,
   mergeRemoteOpenCodexRuntimeStatus,
   normalizeOpenCodexUrl,
@@ -95,6 +96,7 @@ export async function fetchOpenCodexUsage(
   apiKey: string | undefined,
   range: OpenCodexRange = "7d",
   fetchImpl: typeof fetch = fetch,
+  provider?: string,
 ): Promise<OpenCodexTelemetrySummary | null> {
   let normalized: { root: string; v1: string; origin: string };
   try {
@@ -102,7 +104,11 @@ export async function fetchOpenCodexUsage(
   } catch {
     return null;
   }
-  const candidates = [`${normalized.v1}/usage?range=${encodeURIComponent(range)}`, `${normalized.root}/api/usage?range=${encodeURIComponent(range)}`];
+  const provParam = provider?.trim() ? `&provider=${encodeURIComponent(provider.trim())}` : "";
+  const candidates = [
+    `${normalized.v1}/usage?range=${encodeURIComponent(range)}${provParam}`,
+    `${normalized.root}/api/usage?range=${encodeURIComponent(range)}${provParam}`,
+  ];
   const headers = buildGatewayHeaders(apiKey);
   for (const endpoint of candidates) {
     try {
@@ -222,6 +228,84 @@ function summarizeCliFailure(label: string, res: RunResult): string {
   const detail = stripAnsi(res.stderr).trim().split("\n")[0]?.trim();
   if (detail) return `${label}: ${detail}`;
   return `${label} failed${res.code === null ? "" : ` (exit ${res.code})`}`;
+}
+
+/** Executes read-only `ocx usage --range <range> --json` locally to fetch catalog-priced per-provider totals. */
+export async function fetchLocalOpenCodexCliUsage(options: {
+  command: string;
+  env?: NodeJS.ProcessEnv;
+  range?: OpenCodexRange;
+  provider?: string;
+  runner?: OpenCodexCliRunner;
+}): Promise<OpenCodexTelemetrySummary | null> {
+  const runCli: OpenCodexCliRunner =
+    options.runner ?? ((cmd, args, opts) => run(cmd, args, { env: opts.env, timeoutMs: opts.timeoutMs }));
+  const range = options.range ?? "7d";
+  const args = ["usage", "--range", range];
+  if (options.provider?.trim()) {
+    args.push("--provider", options.provider.trim());
+  }
+  args.push("--json");
+  try {
+    const res = await runCli(options.command, args, { env: options.env, timeoutMs: OCX_FAST_TIMEOUT_MS });
+    if (res.timedOut || res.code !== 0) return null;
+    const parsedJson = parseCliJson(res.stdout);
+    return parseOpenCodexUsageReportJson(parsedJson, "local-cli");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Combines `ocx usage --json` (authoritative pricing catalog, throughput, and per-provider totals)
+ * with local `usage.jsonl` metrics (TTFT, duration, and failure counts).
+ */
+export function mergeLocalOpenCodexTelemetry(
+  cliSummary: OpenCodexTelemetrySummary | null,
+  jsonlSummary: OpenCodexTelemetrySummary | null,
+): OpenCodexTelemetrySummary | null {
+  if (!cliSummary) return jsonlSummary;
+  if (!jsonlSummary) return cliSummary;
+  if (cliSummary.requests === 0 && jsonlSummary.requests > 0) return jsonlSummary;
+
+  const baseProviders = cliSummary.providers.length > 0 ? cliSummary.providers : jsonlSummary.providers;
+  const providers = baseProviders.map((p) => {
+    const j = jsonlSummary.providers.find((cand) => matchOpenCodexProviderKey(cand.provider, p.provider));
+    if (!j) return p;
+    return {
+      ...p,
+      failedRequests: Math.max(p.failedRequests, j.failedRequests),
+      avgTtftMs: p.avgTtftMs ?? j.avgTtftMs,
+      avgDurationMs: p.avgDurationMs ?? j.avgDurationMs,
+      estimatedCostUsd: p.estimatedCostUsd ?? j.estimatedCostUsd,
+    };
+  });
+
+  const models = cliSummary.models.map((m) => {
+    const j = jsonlSummary.models.find(
+      (cand) =>
+        cand.model.toLowerCase() === m.model.toLowerCase() &&
+        matchOpenCodexProviderKey(cand.provider, m.provider),
+    );
+    if (!j) return m;
+    return {
+      ...m,
+      failedRequests: Math.max(m.failedRequests, j.failedRequests),
+      avgTtftMs: m.avgTtftMs ?? j.avgTtftMs,
+      avgDurationMs: m.avgDurationMs ?? j.avgDurationMs,
+      estimatedCostUsd: m.estimatedCostUsd ?? j.estimatedCostUsd,
+    };
+  });
+
+  return {
+    ...cliSummary,
+    failedRequests: Math.max(cliSummary.failedRequests, jsonlSummary.failedRequests),
+    avgTtftMs: cliSummary.avgTtftMs ?? jsonlSummary.avgTtftMs,
+    avgDurationMs: cliSummary.avgDurationMs ?? jsonlSummary.avgDurationMs,
+    estimatedCostUsd: cliSummary.estimatedCostUsd ?? jsonlSummary.estimatedCostUsd,
+    providers,
+    models,
+  };
 }
 
 /**

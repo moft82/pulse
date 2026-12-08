@@ -3,7 +3,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { PluginHandlerContext, PluginHookAgent } from "@getpaseo/plugin/server";
-import type { Family, ProjectGroup } from "../shared/model";
+import type { Family, ProjectGroup, WorkspaceCollectionRule } from "../shared/model";
+import { folderName } from "../shared/format";
 import { estimateTokenCostUsd, roundUsd } from "../shared/pricing";
 import {
   EditorActivityRecordSchema,
@@ -22,8 +23,9 @@ import {
 } from "../shared/time-model";
 import { appendJsonLine, Mutex, readJson, writeJsonAtomic } from "./json-file";
 import { inflightTurnsPath, timeLedgerDir } from "./paths";
-import { ProjectResolver } from "./project-resolver";
+import { ProjectResolver, type PaseoWorkspaceItem } from "./project-resolver";
 import { folderMatches, normalizeFolder } from "./routing";
+import { canonicalPathKey, isWorkspaceUsageEnabled, normalizeAssignedProjectKey, sameWorkspacePath } from "./workspace-policy";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -189,12 +191,17 @@ export function resolveTimeRange(filter: TimeFilter, nowMs: number = Date.now(),
 
 export function matchProjectGroup(projectRoot: string, groups: readonly ProjectGroup[]): ProjectGroup | null {
   let best: { length: number; group: ProjectGroup } | null = null;
-  for (const group of groups) {
-    for (const path of group.projectPaths) {
-      if (!folderMatches(path, projectRoot)) continue;
-      const len = normalizeFolder(path).length;
-      if (!best || len > best.length) best = { length: len, group };
+  if (!/^(repo|project|local|priv):/.test(projectRoot)) {
+    for (const group of groups) {
+      for (const path of group.projectPaths) {
+        if (!folderMatches(path, projectRoot)) continue;
+        const len = normalizeFolder(path).length;
+        if (!best || len > best.length) best = { length: len, group };
+      }
     }
+  }
+  if (!best && projectRoot.startsWith("project:")) {
+    return groups.find((group) => normalizeAssignedProjectKey(group.name) === projectRoot) ?? null;
   }
   return best?.group ?? null;
 }
@@ -949,6 +956,7 @@ export class TimeTracker {
     accountId: string | null;
     accountLabel: string | null;
     paseo?: PaseoApi;
+    workspaceSettings?: readonly WorkspaceCollectionRule[];
     nowMs?: number;
   }): Promise<void> {
     const now = input.nowMs ?? Date.now();
@@ -956,6 +964,15 @@ export class TimeTracker {
       await this.finishTurn(input.agent.id, "interrupted", now);
     }
     const project = await this.resolver.resolve({ workspaceId: input.agent.workspaceId, cwd: input.agent.cwd }, input.paseo);
+    if (
+      input.workspaceSettings &&
+      !isWorkspaceUsageEnabled(
+        { workspaceId: input.agent.workspaceId, cwd: input.agent.cwd, projectRoot: project.projectRoot },
+        input.workspaceSettings,
+      )
+    ) {
+      return;
+    }
     let model = input.model ?? null;
     if (!model && input.paseo) {
       const refreshed = await input.paseo.agents.ref(input.agent.id).refresh().catch(() => null);
@@ -989,6 +1006,45 @@ export class TimeTracker {
 
   async onAgentEnded(agentId: string, nowMs: number = Date.now()): Promise<TurnRecord | null> {
     return this.finishTurn(agentId, "interrupted", nowMs);
+  }
+
+  async discardInFlightMatching(target: { path: string; workspaceId?: string | null }): Promise<number> {
+    let removed = 0;
+    for (const [agentId, live] of this.inFlight.entries()) {
+      const idMatch = Boolean(target.workspaceId && live.workspaceId === target.workspaceId);
+      const pathMatch = sameWorkspacePath(live.projectRoot, target.path) || folderMatches(target.path, live.projectRoot);
+      if (idMatch || pathMatch) {
+        this.inFlight.delete(agentId);
+        removed += 1;
+      }
+    }
+    if (removed > 0) {
+      await this.persistInFlight().catch(() => undefined);
+    }
+    return removed;
+  }
+
+  async listPaseoWorkspaces(paseo: PaseoApi): Promise<PaseoWorkspaceItem[]> {
+    return this.resolver.listPaseoWorkspaces(paseo);
+  }
+
+  async knownWorkspaceRoots(nowMs: number = Date.now()): Promise<Array<{ path: string; name: string; workspaceId: string | null }>> {
+    const records = await this.loadRecords({ preset: "30d" }, nowMs);
+    const byKey = new Map<string, { path: string; name: string; workspaceId: string | null }>();
+    for (let i = records.length - 1; i >= 0; i -= 1) {
+      const rec = records[i]!;
+      const root = rec.projectRoot.trim();
+      if (!root || /^(repo|project|local|priv):/.test(root)) continue;
+      const norm = normalizeFolder(root);
+      const key = canonicalPathKey(norm);
+      if (byKey.has(key)) continue;
+      byKey.set(key, {
+        path: norm,
+        name: rec.projectName?.trim() || folderName(norm),
+        workspaceId: rec.workspaceId ?? null,
+      });
+    }
+    return [...byKey.values()];
   }
 
   async loadRecords(filter: TimeFilter, nowMs: number = Date.now(), timeZone?: string): Promise<TurnRecord[]> {
@@ -1055,23 +1111,43 @@ export class TimeTracker {
     nowMs: number = Date.now(),
     timeZone?: string,
     extraRecords?: readonly TurnRecord[],
-  ): Promise<{ wallClockMs: number; activeTurnMs: number; activeTurnCount: number; byWorkspace: Record<string, number> }> {
+  ): Promise<{
+    wallClockMs: number;
+    activeTurnMs: number;
+    activeTurnCount: number;
+    byWorkspace: Record<string, number>;
+    byProjectRoot: Record<string, number>;
+  }> {
     const localRecords = await this.loadRecords({ preset: "today" }, nowMs, timeZone);
     const records = extraRecords?.length ? mergeRemoteTurnRecords(localRecords, extraRecords) : localRecords;
     const { matched } = filterTurnRecords(records, { preset: "today" }, nowMs, timeZone, defaultIncludeBackground);
     const rep = aggregateTimeReport(matched, { preset: "today" }, { nowMs, timeZone, inFlightCount: this.inFlight.size, defaultIncludeBackground });
 
     const wsIntervals = new Map<string, Array<[number, number]>>();
+    const rootIntervals = new Map<string, Array<[number, number]>>();
     for (const rec of matched) {
-      if (!rec.workspaceId) continue;
-      let list = wsIntervals.get(rec.workspaceId);
-      if (!list) wsIntervals.set(rec.workspaceId, (list = []));
-      list.push([rec.startedAtMs, rec.endedAtMs]);
+      if (rec.workspaceId) {
+        let list = wsIntervals.get(rec.workspaceId);
+        if (!list) wsIntervals.set(rec.workspaceId, (list = []));
+        list.push([rec.startedAtMs, rec.endedAtMs]);
+      }
+      const root = rec.projectRoot.trim();
+      if (root && !/^(repo|project|local|priv):/.test(root)) {
+        const key = canonicalPathKey(root);
+        let rList = rootIntervals.get(key);
+        if (!rList) rootIntervals.set(key, (rList = []));
+        rList.push([rec.startedAtMs, rec.endedAtMs]);
+      }
     }
     const byWorkspace: Record<string, number> = {};
     for (const [wsId, intervals] of wsIntervals) {
       const ms = mergeIntervalsMs(intervals);
       if (ms > 0) byWorkspace[wsId] = ms;
+    }
+    const byProjectRoot: Record<string, number> = {};
+    for (const [rootKey, intervals] of rootIntervals) {
+      const ms = mergeIntervalsMs(intervals);
+      if (ms > 0) byProjectRoot[rootKey] = ms;
     }
 
     return {
@@ -1079,6 +1155,7 @@ export class TimeTracker {
       activeTurnMs: rep.totals.activeTurnMs,
       activeTurnCount: this.inFlight.size,
       byWorkspace,
+      byProjectRoot,
     };
   }
 

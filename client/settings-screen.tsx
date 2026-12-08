@@ -423,6 +423,12 @@ export function PreferencesScreen({
             value={values.showComposerPill}
             onValueChange={(showComposerPill) => update({ showComposerPill })}
           />
+          <SettingsSwitch
+            label={t("settingsAgyAutoRefresh")}
+            hint={t("settingsAgyAutoRefreshHint")}
+            value={values.agyAutoRefresh}
+            onValueChange={(agyAutoRefresh) => update({ agyAutoRefresh })}
+          />
           <SettingsAction
             label={t("settingsOpenDashboard")}
             hint={t("settingsOpenDashboardHint")}

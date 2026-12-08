@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Family } from "../shared/model";
 import {
   extractOpenCodexQuota,
+  matchOpenCodexProviderKey,
   mergeOpenCodexRuntimeStatus,
   mergeRemoteOpenCodexRuntimeStatus,
   normalizeOpenCodexResetAt,
@@ -16,6 +17,8 @@ import {
   parseOpenCodexProviderListJson,
   parseOpenCodexProviderQuotasJson,
   parseOpenCodexStatusJson,
+  parseOpenCodexUsageJsonl,
+  parseOpenCodexUsageReportJson,
   resolveBoundOpenCodexApiKey,
   resolveOpenCodexConnectionMode,
 } from "../shared/opencodex";
@@ -24,8 +27,10 @@ import type { FamilyAdapter } from "./adapters/adapter";
 import { CliManager } from "./cli-manager";
 import {
   GatewayRedirectError,
+  fetchLocalOpenCodexCliUsage,
   fetchOpenCodexModels,
   fetchOpenCodexUsage,
+  mergeLocalOpenCodexTelemetry,
   parseCliJson,
   probeOpenCodexRuntime,
   probeRemoteOpenCodexGateway,
@@ -1075,5 +1080,191 @@ describe("OpenCodex runtime status & account integration", () => {
     recordedRequests.length = 0;
     await service.testOpenCodexGateway("https://gw-e.example", undefined, profB.profile.id);
     expect(recordedRequests[0]?.auth).toBe("Bearer secret-e");
+  });
+
+  it("aggregates per-provider usage from JSONL logs, ocx usage --json, and gateway model fallbacks", () => {
+    const now = Date.UTC(2026, 11, 8, 12, 0, 0);
+    const jsonl = [
+      JSON.stringify({
+        timestamp: now - 3_600_000,
+        durationMs: 1200,
+        firstOutputMs: 250,
+        provider: "openai",
+        model: "gpt-5.4",
+        status: 200,
+        usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 600 },
+      }),
+      JSON.stringify({
+        timestamp: now - 1_800_000,
+        durationMs: 2400,
+        firstOutputMs: 420,
+        provider: "anthropic",
+        model: "claude-sonnet-4-6",
+        status: 200,
+        usage: { inputTokens: 800, outputTokens: 300, cachedInputTokens: 400 },
+      }),
+      JSON.stringify({
+        timestamp: now - 900_000,
+        durationMs: 900,
+        provider: "anthropic",
+        model: "claude-opus-4-6",
+        status: 500,
+        usage: { inputTokens: 200, outputTokens: 0, cachedInputTokens: 0 },
+      }),
+    ].join("\n");
+
+    const parsedJsonl = parseOpenCodexUsageJsonl(jsonl, { range: "7d", nowMs: now, timeZone: "UTC" });
+    expect(parsedJsonl.summary.providers).toHaveLength(2);
+    const anthropicProv = parsedJsonl.summary.providers.find((p) => p.provider === "anthropic")!;
+    const openaiProv = parsedJsonl.summary.providers.find((p) => p.provider === "openai")!;
+    expect(anthropicProv.requests).toBe(2);
+    expect(anthropicProv.failedRequests).toBe(1);
+    expect(anthropicProv.modelCount).toBe(2);
+    expect(anthropicProv.totalTokens).toBe(1300);
+    expect(openaiProv.requests).toBe(1);
+    expect(openaiProv.avgTtftMs).toBe(250);
+    expect(Math.round((anthropicProv.sharePct ?? 0) + (openaiProv.sharePct ?? 0))).toBe(100);
+
+    // Direct ocx 2.100.15 `providers[]` format
+    const cliParsed = parseOpenCodexUsageReportJson(
+      {
+        range: "30d",
+        generatedAt: now,
+        summary: { requests: 10, inputTokens: 1000, outputTokens: 200, cachedInputTokens: 500, totalTokens: 1200, estimatedCostUsd: 1.5 },
+        providers: [
+          { provider: "openai", requests: 7, inputTokens: 700, outputTokens: 100, totalTokens: 800, cachedInputTokens: 400, cacheHitRate: 0.571, shareRatio: 0.667, throughputTokensPerSec: 25.5, estimatedCostUsd: 1.1 },
+          { provider: "anthropic", requests: 3, inputTokens: 300, outputTokens: 100, totalTokens: 400, cachedInputTokens: 100, cacheHitRate: 0.333, shareRatio: 0.333, estimatedCostUsd: 0.4 },
+        ],
+        models: [
+          { provider: "openai", model: "gpt-6.2-astra", requests: 7, inputTokens: 700, outputTokens: 100, cachedInputTokens: 400, totalTokens: 800 },
+          { provider: "anthropic", model: "claude-sonnet-4-6", requests: 3, inputTokens: 300, outputTokens: 100, cachedInputTokens: 100, totalTokens: 400 },
+        ],
+      },
+      "local-cli",
+    )!;
+    expect(cliParsed.source).toBe("local-cli");
+    expect(cliParsed.providers.map((p) => p.provider)).toEqual(["openai", "anthropic"]);
+    expect(cliParsed.providers[0]?.throughputTps).toBe(25.5);
+    expect(cliParsed.providers[0]?.modelCount).toBe(1);
+
+    // Legacy gateway payload without `providers[]` synthesizes providers from `models[]`
+    const legacyGateway = parseOpenCodexUsageReportJson(
+      {
+        range: "7d",
+        summary: { requests: 5, inputTokens: 500, outputTokens: 100, totalTokens: 600 },
+        models: [
+          { provider: "anthropic", model: "claude-sonnet-4-6", requests: 3, inputTokens: 300, outputTokens: 60, cachedInputTokens: 150, totalTokens: 360, estimatedCostUsd: 0.3 },
+          { provider: "google", model: "gemini-2.5-pro", requests: 2, inputTokens: 200, outputTokens: 40, cachedInputTokens: 50, totalTokens: 240, estimatedCostUsd: 0.1 },
+        ],
+      },
+      "gateway-api",
+    )!;
+    expect(legacyGateway.providers).toHaveLength(2);
+    expect(legacyGateway.providers[0]?.provider).toBe("anthropic");
+    expect(legacyGateway.providers[0]?.sharePct).toBe(60);
+    expect(legacyGateway.providers[1]?.provider).toBe("google");
+
+    expect(matchOpenCodexProviderKey("openai", "chatgpt")).toBe(true);
+    expect(matchOpenCodexProviderKey("anthropic", "Claude")).toBe(true);
+    expect(matchOpenCodexProviderKey("openai", "anthropic")).toBe(false);
+  });
+
+  it("extracts fallback weeklyResetAt from aggregation metadata in ocx provider quota JSON", () => {
+    const resetMs = 1796894730000;
+    const reports = parseOpenCodexProviderQuotasJson({
+      reports: [
+        {
+          provider: "openai",
+          label: "OpenAI (Codex login)",
+          quota: { weeklyPercent: 35 },
+          aggregation: {
+            weekly: { usedPercent: 35, nextRecoveryAt: resetMs },
+            currentAccount: { quota: { weeklyPercent: 35, weeklyResetAt: 1796894730 } },
+          },
+        },
+      ],
+    });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.windows[0]?.resetsAt).toBe(new Date(1796894730 * 1000).toISOString());
+  });
+
+  it("probes local ocx usage CLI, enriches with JSONL latency/failures, and preserves chosen range in Service", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "paseo-ocx-usage-range-"));
+    tempDirs.push(dir);
+    const store = new StateStore(() => join(dir, "state.json"));
+    const stubAdapter = (family: Family): FamilyAdapter => ({
+      family,
+      portable: true,
+      usageSpacingMs: 60_000,
+      available: async () => ({ ok: true, detail: null }),
+      prepareHome: async () => undefined,
+      env: async () => ({}),
+      identity: async () => ({ signedIn: true, email: null, plan: null, organization: null, identity: null }),
+      usage: async () => ({ fetchedAt: new Date().toISOString(), windows: [], error: null, cached: false, resets: null, extra: null }),
+      redeemReset: async () => ({ outcome: "none" as const, message: "", left: null }),
+      login: async () => { throw new Error("unused"); },
+      logout: async () => undefined,
+      detectLimit: () => null,
+      detectSignOut: () => null,
+    });
+
+    const recordedRanges: string[] = [];
+    const cliRunner: OpenCodexCliRunner = vi.fn(async (_cmd, args) => {
+      if (args[0] === "usage") {
+        const rangeIdx = args.indexOf("--range");
+        const range = rangeIdx >= 0 ? args[rangeIdx + 1] : "7d";
+        recordedRanges.push(String(range));
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            range,
+            summary: { requests: 12, inputTokens: 2000, outputTokens: 500, cachedInputTokens: 1200, totalTokens: 2500, estimatedCostUsd: 0.42 },
+            providers: [
+              { provider: "openai", requests: 8, inputTokens: 1400, outputTokens: 300, cachedInputTokens: 900, totalTokens: 1700, estimatedCostUsd: 0.3, shareRatio: 0.68, throughputTokensPerSec: 28.4 },
+              { provider: "anthropic", requests: 4, inputTokens: 600, outputTokens: 200, cachedInputTokens: 300, totalTokens: 800, estimatedCostUsd: 0.12, shareRatio: 0.32, throughputTokensPerSec: 19.2 },
+            ],
+            models: [],
+          }),
+          stderr: "",
+          timedOut: false,
+        };
+      }
+      if (args[0] === "status") {
+        return { code: 0, stdout: JSON.stringify({ proxy: { running: true } }), stderr: "", timedOut: false };
+      }
+      if (args[0] === "provider" && args[1] === "list") {
+        return { code: 0, stdout: JSON.stringify({ configured: [{ name: "openai", models: [] }, { name: "anthropic", models: [] }] }), stderr: "", timedOut: false };
+      }
+      return { code: 0, stdout: JSON.stringify({ reports: [], accounts: [], notes: [] }), stderr: "", timedOut: false };
+    });
+
+    const directCli = await fetchLocalOpenCodexCliUsage({ command: "ocx", range: "30d", runner: cliRunner });
+    const jsonlMock = parseOpenCodexUsageJsonl(
+      JSON.stringify({ timestamp: Date.now(), durationMs: 1500, firstOutputMs: 310, provider: "openai", model: "gpt-5.4", status: 500, usage: { inputTokens: 100, outputTokens: 10 } }),
+      { range: "30d" },
+    ).summary;
+    const merged = mergeLocalOpenCodexTelemetry(directCli, jsonlMock)!;
+    expect(merged.providers.find((p) => p.provider === "openai")?.failedRequests).toBe(1);
+    expect(merged.providers.find((p) => p.provider === "openai")?.avgTtftMs).toBe(310);
+
+    const service = new Service(
+      { claude: stubAdapter("claude"), codex: stubAdapter("codex"), agy: stubAdapter("agy"), grok: stubAdapter("grok") },
+      { store, cliRunner },
+    );
+    service.setPreferences(preferences.schema.parse({ operatingMode: "opencodex", opencodexConnection: "local" }));
+
+    recordedRanges.length = 0;
+    const refreshed = await service.refreshOpenCodexTelemetry("30d");
+    expect(refreshed.summary?.range).toBe("30d");
+    expect(refreshed.summary?.providers).toHaveLength(2);
+    expect(recordedRanges).toEqual(["30d"]);
+
+    const fakePaseo = {
+      config: { get: async () => ({ config: { providers: {} } }) },
+      agents: { list: async () => ({ entries: [] }) },
+    } as never;
+    await service.view(fakePaseo, true);
+    // Refresh triggered from view preserves user's selected "30d" window rather than resetting to "7d".
+    expect(recordedRanges).toEqual(["30d", "30d"]);
   });
 });

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Family } from "./shared/model";
 import { preferences } from "./shared/preferences";
 import {
+  assignWorkspaceProject,
   cancelCliInstall,
   cancelLogin,
   clearAccountLimit,
@@ -19,6 +20,7 @@ import {
   removeAccount,
   removeOpenCodexProfile,
   removeProjectGroup,
+  removeWorkspaceRule,
   renameAccount,
   scanCliTools,
   sendTimeReportWebhook,
@@ -29,6 +31,7 @@ import {
   setAgentAccount,
   setAgentsAccount,
   setDefaultAccount,
+  setWorkspaceCollection,
   signOutAccount,
   startCliInstall,
   startCliUpdate,
@@ -173,6 +176,18 @@ export default function contribute(server: PluginServerContext) {
   server.handle(upsertProjectGroup, (input) => service.upsertProjectGroup(input));
   server.handle(removeProjectGroup, async ({ groupId }) => {
     await service.removeProjectGroup(groupId);
+    return { ok: true as const };
+  });
+  server.handle(assignWorkspaceProject, async (input) => {
+    await service.assignWorkspaceProject(input);
+    return { ok: true as const };
+  });
+  server.handle(setWorkspaceCollection, async (input) => {
+    await service.setWorkspaceCollection(input);
+    return { ok: true as const };
+  });
+  server.handle(removeWorkspaceRule, async ({ path }) => {
+    await service.removeWorkspaceRule(path);
     return { ok: true as const };
   });
   server.handle(setAccountFolders, ({ accountId, paths }, { paseo }) => service.setFolders(paseo, accountId, paths));
