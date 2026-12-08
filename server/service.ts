@@ -30,13 +30,18 @@ import {
   type Family,
   type LoginMethod,
   type LoginView,
+  SyncPrivacyMode,
   type OpenCodexConnectionMode,
   type OpenCodexModelItem,
   type OpenCodexProfile,
   type OpenCodexRuntimeStatus,
   type OpenCodexTelemetrySummary,
   type StateView,
+  type SyncRunResult,
+  type SyncTestResult,
+  resolveBoundSyncToken,
   resolveOpenCodexConnectionMode,
+  syncServerOrigin,
   type Usage,
 } from "../shared/model";
 import {
@@ -78,7 +83,8 @@ import { Reopener } from "./reopen";
 import { chooseAccount, effectiveAccountId, folderAccount, isLimited, isUsable, mostAvailable, normalizeFolder } from "./routing";
 import { StateStore, accountsOf, defaultAccount, findAccount, mainAccount, newAccount, MAIN_ACCOUNT_ID, type StoredAccount, type StoredState } from "./state";
 import { buildTimeExport, formatTimeMarkdown } from "./time-export";
-import { TimeTracker, filterTurnRecords } from "./time-tracker";
+import { TimeTracker, filterTurnRecords, mergeRemoteTurnRecords } from "./time-tracker";
+import { SyncClient } from "./sync-client";
 import { loadReadings, mergeUsage, saveReadings, showLimit } from "./usage";
 import { usageKey, usageReport } from "./usage-source";
 
@@ -145,6 +151,9 @@ export class Service {
   private opencodexStatus: { at: number; status: OpenCodexRuntimeStatus } | null = null;
   private opencodexStatusInflight: Promise<OpenCodexRuntimeStatus> | null = null;
   private prefsKeyOrigin: string | null = null;
+  private prefsSyncTokenOrigin: string | null = null;
+  private lastAutoSyncAt = 0;
+  private readonly syncClient: SyncClient;
   private readonly cliRunner?: OpenCodexCliRunner;
   private readonly fetchImpl?: typeof fetch;
   private stopped = false;
@@ -158,6 +167,7 @@ export class Service {
       notifications?: PluginNotifications;
       cliRunner?: OpenCodexCliRunner;
       fetchImpl?: typeof fetch;
+      syncClient?: SyncClient;
     } = {},
   ) {
     this.store = options.store ?? new StateStore();
@@ -166,6 +176,7 @@ export class Service {
     this.notifications = options.notifications ?? null;
     this.cliRunner = options.cliRunner;
     this.fetchImpl = options.fetchImpl;
+    this.syncClient = options.syncClient ?? new SyncClient({ fetchImpl: options.fetchImpl });
     this.cliManager = new CliManager({
       getLinkedPaths: () => this.linkedCliPaths,
       saveLinkedPath: async (toolId, resolvedPath) => {
@@ -205,6 +216,18 @@ export class Service {
       this.prefsKeyOrigin = openCodexGatewayOrigin(next.opencodexUrl);
     } else if (this.prefsKeyOrigin === null) {
       this.prefsKeyOrigin = openCodexGatewayOrigin(prev.opencodexUrl) ?? openCodexGatewayOrigin(next.opencodexUrl);
+    }
+    const prevSyncTok = prev.syncApiToken.trim();
+    const nextSyncTok = next.syncApiToken.trim();
+    const explicitSyncOrigin = syncServerOrigin(next.syncApiTokenOrigin);
+    if (!nextSyncTok) {
+      this.prefsSyncTokenOrigin = null;
+    } else if (explicitSyncOrigin) {
+      this.prefsSyncTokenOrigin = explicitSyncOrigin;
+    } else if (nextSyncTok !== prevSyncTok) {
+      this.prefsSyncTokenOrigin = syncServerOrigin(next.syncUrl);
+    } else if (this.prefsSyncTokenOrigin === null) {
+      this.prefsSyncTokenOrigin = syncServerOrigin(prev.syncUrl) ?? syncServerOrigin(next.syncUrl);
     }
     this.prefs = next;
     const ocxChanged =
@@ -922,7 +945,8 @@ export class Service {
     }
 
     const installed = FAMILIES.filter((family) => this.availability.get(family)?.ok === true);
-    const today = await this.timeTracker.todaySummary(this.prefs.includeBackgroundAgents, now);
+    const extraRemoteTurns = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
+    const today = await this.timeTracker.todaySummary(this.prefs.includeBackgroundAgents, now, undefined, extraRemoteTurns);
     const warnings: string[] = [];
     const storeWarn = this.store.currentWarning();
     if (storeWarn) warnings.push(storeWarn);
@@ -991,6 +1015,11 @@ export class Service {
       opencodexTelemetry: this.opencodexTelemetry?.summary ?? null,
       opencodexStatus: this.opencodexStatus?.status ?? null,
       cliEnvironment: this.cliManager.currentSummary(),
+      syncStatus: this.syncClient.currentStatus({
+        enabled: this.prefs.syncEnabled,
+        configured: Boolean(this.prefs.syncUrl.trim() && this.effectiveSyncToken(this.prefs.syncUrl)),
+        deviceLabel: this.prefs.syncDeviceLabel,
+      }),
       warnings: this.prefs.operatingMode === "opencodex" ? [] : warnings,
     };
   }
@@ -1521,9 +1550,11 @@ export class Service {
 
   async timeReport(filter: TimeFilter): Promise<TimeReport> {
     const projectGroups = await this.projectGroups();
+    const extraRecords = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
     return this.timeTracker.report(filter, {
       defaultIncludeBackground: this.prefs.includeBackgroundAgents,
       projectGroups,
+      extraRecords,
     });
   }
 
@@ -1535,11 +1566,14 @@ export class Service {
   }): Promise<TimeExportResult> {
     const nowMs = Date.now();
     const projectGroups = await this.projectGroups();
-    const allRecords = await this.timeTracker.loadRecords(input.filter, nowMs);
+    const extraRecords = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
+    const localRecords = await this.timeTracker.loadRecords(input.filter, nowMs);
+    const allRecords = extraRecords?.length ? mergeRemoteTurnRecords(localRecords, extraRecords) : localRecords;
     const report = await this.timeTracker.report(input.filter, {
       nowMs,
       defaultIncludeBackground: this.prefs.includeBackgroundAgents,
       projectGroups,
+      extraRecords,
     });
     const { matched } = filterTurnRecords(
       allRecords,
@@ -1623,8 +1657,51 @@ export class Service {
     return result;
   }
 
+  private effectiveSyncToken(targetUrl: string): string {
+    const tok = this.prefs.syncApiToken.trim();
+    if (!tok) return "";
+    const targetOrigin = syncServerOrigin(targetUrl);
+    if (!targetOrigin) return "";
+    const boundOrigin = syncServerOrigin(this.prefs.syncApiTokenOrigin) ?? this.prefsSyncTokenOrigin;
+    return boundOrigin === targetOrigin ? tok : "";
+  }
+
+  async testSyncConnection(url: string, apiToken?: string): Promise<SyncTestResult> {
+    const token = apiToken !== undefined ? apiToken.trim() : this.effectiveSyncToken(url);
+    return this.syncClient.testConnection({ url, token });
+  }
+
+  async syncNow(): Promise<SyncRunResult> {
+    if (!this.prefs.syncEnabled) {
+      throw new Error("Multi-device sync is disabled in Preferences.");
+    }
+    const url = this.prefs.syncUrl.trim();
+    const token = this.effectiveSyncToken(url);
+    if (!url || !token) {
+      throw new Error("Configure a valid Pulse Sync server URL and API token first.");
+    }
+    const localTurns = await this.timeTracker.loadRecords({ preset: "all" });
+    return this.syncClient.syncNow({
+      url,
+      token,
+      deviceLabel: this.prefs.syncDeviceLabel,
+      privacyMode: this.prefs.syncPrivacyMode as SyncPrivacyMode,
+      localTurns,
+    });
+  }
+
   private async tick(): Promise<void> {
-    if (this.stopped || this.prefs.operatingMode === "opencodex") return;
+    if (this.stopped) return;
+    if (
+      this.prefs.syncEnabled &&
+      this.prefs.syncUrl.trim() &&
+      this.effectiveSyncToken(this.prefs.syncUrl) &&
+      Date.now() - this.lastAutoSyncAt >= 5 * 60_000
+    ) {
+      this.lastAutoSyncAt = Date.now();
+      void this.syncNow().catch(() => undefined);
+    }
+    if (this.prefs.operatingMode === "opencodex") return;
     const state = await this.store.read();
     const now = Date.now();
     for (const account of state.accounts) {

@@ -6,6 +6,7 @@ All-in-one AI developer telemetry, per-project time tracking, token/cache API co
 
 - **Overview, Token Cost & Standup Digests**: Track today's deduplicated project time, active turns, provider readiness, API-equivalent USD cost & prompt cache savings, and 7-day model reliability at a glance. Copy a Markdown standup digest for Slack or Notion in one click, or adjust frequent toggles and modes from the **Quick Settings** modal.
 - **Per-Project Time Ledger**: Automatically records agent turns in a local monthly JSONL ledger, merges Git worktrees under one project, groups multi-repo clients/tasks, and exports Markdown, UTF-8 BOM CSV, or JSON reports.
+- **Opt-In Multi-Device Sync (Pulse Sync v1)**: Optionally sync allowlisted turn duration, token cost, and normalized Git `repoKey` metadata across devices with a SaaS or self-hosted `pulse-cloud` endpoint (disabled by default; `standard` or local HMAC `strict` project privacy; enforces `redirect: "error"` and origin-bound `Bearer` tokens).
 - **Model Efficiency Comparison**: Compare average turn duration, token usage, success rate, and wasted failure time across models and providers.
 - **Policy-Safe Multi-Account Routing**:
   - **Claude & Codex**: Isolated credential homes share conversation history, skills, and MCP configuration with automatic failover, priority tiers, and early turn-end switching.
@@ -27,4 +28,5 @@ All-in-one AI developer telemetry, per-project time tracking, token/cache API co
 - All state, isolated credential homes, saved gateway profiles, time ledgers, and exports remain local under `$PASEO_HOME/paseo-pulse/` (`0700` directories, `0600` files).
 - OAuth tokens and API keys are never returned via RPC, logged, or written into time ledgers or exported reports.
 - Saved OpenCodex API keys (in both preferences and gateway profiles) stay strictly bound to the gateway origin they were configured for, and OpenCodex HTTP requests reject redirects rather than forwarding credentials to another host.
+- When opt-in **Multi-Device Sync** is enabled, Pulse Sync requests send only allowlisted turn timing/token/repoKey metadata over HTTPS (or local/intranet HTTP), reject HTTP redirects (`redirect: "error"`), keep the `syncApiToken` strictly bound to its configured server origin, and never transmit local file paths, credentials, or prompts. When disabled (default), zero sync requests are sent.
 - Optional alert webhooks, `registry.npmjs.org` latest-version lookups, and user-configured OpenCodex gateway HTTP requests are the only outbound network connections beyond provider usage endpoints.

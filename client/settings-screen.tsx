@@ -16,15 +16,19 @@ import { Text, View } from "react-native";
 import {
   openCodexGatewayOrigin,
   resolveBoundOpenCodexApiKey,
+  resolveBoundSyncToken,
   resolveOpenCodexConnectionMode,
+  syncServerOrigin,
   type Family,
 } from "../shared/model";
 import { preferences } from "../shared/preferences";
 import {
   removeOpenCodexProfile,
   setActiveOpenCodexProfile,
+  syncNow,
   testAlert,
   testOpenCodexGateway,
+  testSyncConnection,
   upsertOpenCodexProfile,
 } from "../shared/rpc";
 import { describe, useStore, type AccountsStore } from "./store";
@@ -90,6 +94,14 @@ export function PreferencesScreen({
     fallbackUrl: values.opencodexUrl,
   });
   const displayedApiKey = !values.opencodexApiKeyOrigin && !currentUrlOrigin ? values.opencodexApiKey : effectivePrefsApiKey;
+  const currentSyncOrigin = syncServerOrigin(values.syncUrl);
+  const effectiveSyncToken = resolveBoundSyncToken({
+    targetUrl: values.syncUrl,
+    token: values.syncApiToken,
+    tokenOrigin: values.syncApiTokenOrigin,
+    fallbackUrl: values.syncUrl,
+  });
+  const displayedSyncToken = !values.syncApiTokenOrigin && !currentSyncOrigin ? values.syncApiToken : effectiveSyncToken;
   const localOcxStatus = state?.opencodexStatus?.source === "local-cli" ? state.opencodexStatus : null;
 
   return (
@@ -447,6 +459,134 @@ export function PreferencesScreen({
                 .catch((error: unknown) => toast.error(describe(error)))
             }
           />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t("settingsSectionSync")}>
+        <SettingsCard>
+          <SettingsSwitch
+            label={t("settingsSyncEnabled")}
+            hint={t("settingsSyncEnabledHint")}
+            value={values.syncEnabled}
+            onValueChange={(syncEnabled) => update({ syncEnabled })}
+          />
+          {values.syncEnabled ? (
+            <>
+              <SettingsInput
+                label={t("settingsSyncUrl")}
+                hint={t("settingsSyncUrlHint")}
+                initialValue={values.syncUrl}
+                placeholder="https://sync.example.com"
+                onChangeText={(syncUrl) =>
+                  update({
+                    syncUrl,
+                    syncApiTokenOrigin:
+                      values.syncApiTokenOrigin ||
+                      (values.syncApiToken.trim() ? (syncServerOrigin(values.syncUrl) ?? "") : ""),
+                  })
+                }
+              />
+              <SettingsInput
+                key={currentSyncOrigin ?? "no-sync-origin"}
+                label={t("settingsSyncToken")}
+                hint={t("settingsSyncTokenHint")}
+                initialValue={displayedSyncToken}
+                placeholder="pls_live_..."
+                secureTextEntry
+                onChangeText={(syncApiToken) =>
+                  update({
+                    syncApiToken,
+                    syncApiTokenOrigin: syncApiToken.trim() ? (syncServerOrigin(values.syncUrl) ?? "") : "",
+                  })
+                }
+              />
+              <SettingsInput
+                label={t("settingsSyncDeviceLabel")}
+                hint={t("settingsSyncDeviceLabelHint")}
+                initialValue={values.syncDeviceLabel}
+                placeholder="MacBook Pro"
+                onChangeText={(syncDeviceLabel) => update({ syncDeviceLabel })}
+              />
+              <SettingsSelect
+                label={t("settingsSyncPrivacy")}
+                hint={t("settingsSyncPrivacyHint")}
+                value={values.syncPrivacyMode}
+                options={[
+                  { label: t("settingsSyncPrivacyStandard"), value: "standard" },
+                  { label: t("settingsSyncPrivacyStrict"), value: "strict" },
+                ]}
+                onValueChange={(val) => update({ syncPrivacyMode: val === "strict" ? "strict" : "standard" })}
+              />
+              <SettingsAction
+                label={t("settingsSyncTest")}
+                hint={t("settingsSyncTestHint")}
+                actionLabel={t("settingsOpencodexTestAction")}
+                disabled={!values.syncUrl.trim() || !effectiveSyncToken}
+                onPress={() =>
+                  void store
+                    .rpc(
+                      testSyncConnection,
+                      { url: values.syncUrl.trim(), apiToken: effectiveSyncToken },
+                      { skipStateRefresh: true },
+                    )
+                    .then((res) =>
+                      toast.show(
+                        `${res.plan}${res.licensedOrg ? ` (${res.licensedOrg})` : ""} · ${res.userEmail}`,
+                        { variant: "success" },
+                      ),
+                    )
+                    .catch((error: unknown) => toast.error(describe(error)))
+                }
+              />
+              <SettingsAction
+                label={t("settingsSyncRun")}
+                hint={t("settingsSyncRunHint")}
+                actionLabel={t("settingsSyncRunAction")}
+                disabled={!values.syncUrl.trim() || !effectiveSyncToken}
+                onPress={() =>
+                  void store
+                    .rpc(syncNow, {})
+                    .then((res) =>
+                      toast.show(
+                        `Synced +${res.pushedAccepted} / pulled ${res.pulledTurns} (${res.remoteDeviceCount} devices)`,
+                        { variant: "success" },
+                      ),
+                    )
+                    .catch((error: unknown) => toast.error(describe(error)))
+                }
+              />
+              <View
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
+                <Text style={[text.small, { flex: 1, minWidth: 180 }]}>
+                  {`${t("settingsSyncLastLabel")}: ${
+                    state?.syncStatus?.lastSyncAt
+                      ? `${state.syncStatus.lastSyncAt} · ${state.syncStatus.remoteTurnCount} remote turns`
+                      : t("settingsSyncNever")
+                  }${state?.syncStatus?.error ? ` (${state.syncStatus.error})` : ""}`}
+                </Text>
+                {state?.syncStatus?.plan ? (
+                  <Badge
+                    theme={theme}
+                    label={
+                      state.syncStatus.licensedOrg
+                        ? `${state.syncStatus.plan} · ${state.syncStatus.licensedOrg}`
+                        : state.syncStatus.plan
+                    }
+                    tone={state.syncStatus.error ? "danger" : "ok"}
+                  />
+                ) : null}
+              </View>
+            </>
+          ) : null}
         </SettingsCard>
       </SettingsSection>
     </ScrollView>

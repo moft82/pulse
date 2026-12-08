@@ -31,6 +31,14 @@ export function exportsDir(): string {
   return join(dataDir(), "exports");
 }
 
+export function syncDevicePath(): string {
+  return join(dataDir(), "sync-device.json");
+}
+
+export function syncCachePath(): string {
+  return join(dataDir(), "sync-remote.json");
+}
+
 export function mainClaudeDir(): string {
   const configured = process.env.CLAUDE_CONFIG_DIR?.trim();
   return configured ? resolve(configured) : join(homedir(), ".claude");

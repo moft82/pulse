@@ -34,8 +34,10 @@ import {
   startCliUpdate,
   startLogin,
   submitLoginCode,
+  syncNow,
   testAlert,
   testOpenCodexGateway,
+  testSyncConnection,
   upsertOpenCodexProfile,
   upsertProjectGroup,
 } from "./shared/rpc";
@@ -209,6 +211,10 @@ export default function contribute(server: PluginServerContext) {
     service.cancelCliInstall(jobId);
     return { ok: true as const };
   });
+
+  // Opt-in Pulse Sync v1 RPCs
+  server.handle(testSyncConnection, ({ url, apiToken }) => service.testSyncConnection(url, apiToken));
+  server.handle(syncNow, () => service.syncNow());
 
   return async () => {
     removeOpenHook();

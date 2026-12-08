@@ -37,6 +37,7 @@ const InFlightTurnSchema = z.object({
   projectId: z.string(),
   projectName: z.string(),
   projectRoot: z.string(),
+  repoKey: z.string().nullable().optional(),
   workspaceId: z.string().nullable(),
   provider: z.string(),
   family: z.enum(["claude", "codex", "agy", "grok"]),
@@ -244,6 +245,46 @@ export interface AggregateOptions {
   projectGroups?: readonly ProjectGroup[];
   /** Optional privacy-safe keyboard/editor coding heartbeat sessions. */
   editorRecords?: readonly EditorActivityRecord[];
+  /** Optional synced remote-device turn records to merge cleanly by id and repoKey. */
+  extraRecords?: readonly TurnRecord[];
+}
+
+/**
+ * Merges synced remote-device turn records with local turns:
+ * - Deduplicates by `id` (local record takes precedence).
+ * - Maps remote turns sharing a canonical `repoKey` onto the matching local project identity.
+ */
+export function mergeRemoteTurnRecords(local: readonly TurnRecord[], remote: readonly TurnRecord[]): TurnRecord[] {
+  if (remote.length === 0) return [...local];
+  const seenIds = new Set<string>();
+  const localByRepo = new Map<string, { projectId: string; projectName: string; projectRoot: string }>();
+  for (const r of local) {
+    seenIds.add(r.id);
+    if (r.repoKey && !localByRepo.has(r.repoKey)) {
+      localByRepo.set(r.repoKey, {
+        projectId: r.projectId,
+        projectName: r.projectName,
+        projectRoot: r.projectRoot,
+      });
+    }
+  }
+  const merged: TurnRecord[] = [...local];
+  for (const rem of remote) {
+    if (seenIds.has(rem.id)) continue;
+    seenIds.add(rem.id);
+    const localProj = rem.repoKey ? localByRepo.get(rem.repoKey) : undefined;
+    merged.push(
+      localProj
+        ? {
+            ...rem,
+            projectId: localProj.projectId,
+            projectName: localProj.projectName,
+            projectRoot: localProj.projectRoot,
+          }
+        : rem,
+    );
+  }
+  return merged;
 }
 
 function clipEditorRecordToRange(record: EditorActivityRecord, range: ResolvedRange): EditorActivityRecord | null {
@@ -927,6 +968,7 @@ export class TimeTracker {
       projectId: project.projectId,
       projectName: project.projectName,
       projectRoot: project.projectRoot,
+      ...(project.repoKey ? { repoKey: project.repoKey } : {}),
       workspaceId: input.agent.workspaceId,
       provider: input.agent.provider,
       family: input.family,
@@ -976,6 +1018,7 @@ export class TimeTracker {
           projectId: live.projectId,
           projectName: live.projectName,
           projectRoot: live.projectRoot,
+          ...(live.repoKey ? { repoKey: live.repoKey } : {}),
           workspaceId: live.workspaceId,
           agentId: live.agentId,
           provider: live.provider,
@@ -996,7 +1039,10 @@ export class TimeTracker {
 
   async report(filter: TimeFilter, options: AggregateOptions = {}): Promise<TimeReport> {
     const nowMs = options.nowMs ?? Date.now();
-    const records = await this.loadRecords(filter, nowMs, options.timeZone);
+    const localRecords = await this.loadRecords(filter, nowMs, options.timeZone);
+    const records = options.extraRecords?.length
+      ? mergeRemoteTurnRecords(localRecords, options.extraRecords)
+      : localRecords;
     return aggregateTimeReport(records, filter, {
       ...options,
       nowMs,
@@ -1008,8 +1054,10 @@ export class TimeTracker {
     defaultIncludeBackground = false,
     nowMs: number = Date.now(),
     timeZone?: string,
+    extraRecords?: readonly TurnRecord[],
   ): Promise<{ wallClockMs: number; activeTurnMs: number; activeTurnCount: number; byWorkspace: Record<string, number> }> {
-    const records = await this.loadRecords({ preset: "today" }, nowMs, timeZone);
+    const localRecords = await this.loadRecords({ preset: "today" }, nowMs, timeZone);
+    const records = extraRecords?.length ? mergeRemoteTurnRecords(localRecords, extraRecords) : localRecords;
     const { matched } = filterTurnRecords(records, { preset: "today" }, nowMs, timeZone, defaultIncludeBackground);
     const rep = aggregateTimeReport(matched, { preset: "today" }, { nowMs, timeZone, inFlightCount: this.inFlight.size, defaultIncludeBackground });
 
@@ -1067,6 +1115,7 @@ export class TimeTracker {
       projectId: live.projectId,
       projectName: live.projectName,
       projectRoot: live.projectRoot,
+      ...(live.repoKey ? { repoKey: live.repoKey } : {}),
       workspaceId: live.workspaceId,
       agentId: live.agentId,
       provider: live.provider,
@@ -1109,6 +1158,7 @@ export class TimeTracker {
         projectId: stale.projectId,
         projectName: stale.projectName,
         projectRoot: stale.projectRoot,
+        ...(stale.repoKey ? { repoKey: stale.repoKey } : {}),
         workspaceId: stale.workspaceId,
         agentId: stale.agentId,
         provider: stale.provider,

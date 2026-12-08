@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { dirname, isAbsolute, normalize, resolve } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { folderName } from "../shared/format";
+import { normalizeGitRemoteToRepoKey } from "../shared/sync";
 import { run } from "./process";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -10,6 +11,7 @@ export interface ResolvedProject {
   projectId: string;
   projectName: string;
   projectRoot: string;
+  repoKey?: string | null;
 }
 
 const CACHE_TTL_MS = 60_000;
@@ -26,20 +28,26 @@ interface WorkspaceCacheEntry {
 export class ProjectResolver {
   private wsCache: WorkspaceCacheEntry | null = null;
   private readonly gitRootCache = new Map<string, { at: number; root: string | null }>();
+  private readonly gitRepoCache = new Map<string, { at: number; repoKey: string | null }>();
 
   async resolve(input: { workspaceId: string | null; cwd: string }, paseo?: PaseoApi): Promise<ResolvedProject> {
     if (input.workspaceId && paseo) {
       const fromPaseo = await this.resolveFromPaseo(input.workspaceId, paseo);
-      if (fromPaseo) return fromPaseo;
+      if (fromPaseo) {
+        const repoKey = await this.resolveGitRepoKey(fromPaseo.projectRoot);
+        return { ...fromPaseo, ...(repoKey ? { repoKey } : {}) };
+      }
     }
 
     const cleanCwd = normalize(resolve(input.cwd || "."));
     const gitRoot = await this.resolveGitCommonRoot(cleanCwd);
     const projectRoot = gitRoot ?? cleanCwd;
+    const repoKey = await this.resolveGitRepoKey(projectRoot);
     return {
       projectId: stableProjectId(projectRoot),
       projectName: folderName(projectRoot),
       projectRoot,
+      ...(repoKey ? { repoKey } : {}),
     };
   }
 
@@ -103,6 +111,22 @@ export class ProjectResolver {
     }
     this.gitRootCache.set(cwd, { at: Date.now(), root });
     return root;
+  }
+
+  async resolveGitRepoKey(cwd: string): Promise<string | null> {
+    const cached = this.gitRepoCache.get(cwd);
+    if (cached && Date.now() - cached.at < CACHE_TTL_MS * 5) return cached.repoKey;
+    let repoKey: string | null = null;
+    try {
+      const result = await run("git", ["config", "--get", "remote.origin.url"], { cwd, timeoutMs: 3_000 });
+      if (result.code === 0) {
+        repoKey = normalizeGitRemoteToRepoKey(result.stdout);
+      }
+    } catch {
+      repoKey = null;
+    }
+    this.gitRepoCache.set(cwd, { at: Date.now(), repoKey });
+    return repoKey;
   }
 }
 

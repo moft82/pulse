@@ -16,6 +16,8 @@ import {
   OpenCodexRuntimeStatusSchema,
   OpenCodexTelemetrySummarySchema,
   StateViewSchema,
+  SyncRunResultSchema,
+  SyncTestResultSchema,
 } from "./model";
 import { OpenCodexRangeSchema } from "./opencodex";
 import {
@@ -305,4 +307,19 @@ export const cancelCliInstall = defineRpc({
   name: "paseo-pulse.cli.install.cancel",
   input: z.object({ jobId: z.string() }),
   output: z.object({ ok: z.literal(true) }),
+});
+
+export const testSyncConnection = defineRpc({
+  name: "paseo-pulse.sync.test",
+  input: z.object({
+    url: z.string().trim().min(1).max(500),
+    apiToken: z.string().trim().max(500).optional(),
+  }),
+  output: SyncTestResultSchema,
+});
+
+export const syncNow = defineRpc({
+  name: "paseo-pulse.sync.now",
+  input: z.object({}),
+  output: SyncRunResultSchema,
 });

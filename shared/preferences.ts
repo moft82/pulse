@@ -2,6 +2,7 @@ import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import { FALLBACK_ORDER, FamilySchema, OperatingModeSchema } from "./model";
 import { OpenCodexConnectionModeSchema } from "./opencodex";
+import { SyncPrivacyModeSchema } from "./sync";
 
 export const DEFAULT_CONTINUE_PROMPT =
   "You were interrupted by a usage limit; that has been sorted out. Continue exactly where you left off.";
@@ -50,6 +51,18 @@ export const preferences = defineSettings({
     nativeNotifications: z.boolean().default(true),
     /** Webhook or ntfy topic URL receiving POSTed text alerts. Empty disables external webhooks. */
     alertUrl: z.string().trim().max(500).default(""),
+    /** Opt-in multi-device ledger synchronization with a Pulse Cloud (SaaS or self-hosted) server. */
+    syncEnabled: z.boolean().default(false),
+    /** Configured Pulse Cloud server base URL. Public hosts require https://. */
+    syncUrl: z.string().trim().max(500).default(""),
+    /** Scoped Bearer API token issued by Pulse Cloud (`pls_live_...`). Never exposed in RPC state or exports. */
+    syncApiToken: z.string().trim().max(500).default(""),
+    /** Normalized server origin (scheme + host + port) that `syncApiToken` is bound to. */
+    syncApiTokenOrigin: z.string().trim().max(500).default(""),
+    /** Optional human-readable device label shown in remote reports (e.g. MacBook Pro). */
+    syncDeviceLabel: z.string().trim().max(80).default(""),
+    /** Standard sends repoKey/projectName; strict hashes project identities locally with a random salt. */
+    syncPrivacyMode: SyncPrivacyModeSchema.default("standard"),
   }),
 });
 

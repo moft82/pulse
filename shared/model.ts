@@ -24,6 +24,35 @@ import {
   type OpenCodexTelemetrySummary,
 } from "./opencodex";
 import type { Family as PolicyFamily } from "./policy";
+import {
+  SyncPrivacyModeSchema,
+  SyncRunResultSchema,
+  SyncStatusSchema,
+  SyncTestResultSchema,
+  normalizeGitRemoteToRepoKey,
+  normalizeSyncUrl,
+  resolveBoundSyncToken,
+  syncServerOrigin,
+  type SyncPrivacyMode,
+  type SyncRunResult,
+  type SyncStatus,
+  type SyncTestResult,
+} from "./sync";
+
+export {
+  SyncPrivacyModeSchema,
+  SyncRunResultSchema,
+  SyncStatusSchema,
+  SyncTestResultSchema,
+  normalizeGitRemoteToRepoKey,
+  normalizeSyncUrl,
+  resolveBoundSyncToken,
+  syncServerOrigin,
+  type SyncPrivacyMode,
+  type SyncRunResult,
+  type SyncStatus,
+  type SyncTestResult,
+};
 
 export {
   OpenCodexAccountStatusSchema,
@@ -260,6 +289,8 @@ export const StateViewSchema = z.object({
   opencodexStatus: OpenCodexRuntimeStatusSchema.nullable().default(null),
   /** Host AI CLI doctor, outside-PATH discovery, and whitelisted installer state. */
   cliEnvironment: CliEnvironmentSummarySchema.default(EMPTY_CLI_ENVIRONMENT),
+  /** Opt-in Pulse Sync v1 multi-device sync status (never exposes API tokens). */
+  syncStatus: SyncStatusSchema.nullable().default(null),
   warnings: z.array(z.string()),
 });
 export type StateView = z.infer<typeof StateViewSchema>;
