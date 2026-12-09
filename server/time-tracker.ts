@@ -7,7 +7,6 @@ import type { Family, ProjectGroup, WorkspaceCollectionRule } from "../shared/mo
 import { folderName } from "../shared/format";
 import { estimateTokenCostUsd, roundUsd } from "../shared/pricing";
 import {
-  EditorActivityRecordSchema,
   TurnRecordSchema,
   type AccountTimeSlice,
   type DayTimeSlice,

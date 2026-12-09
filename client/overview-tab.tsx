@@ -3,18 +3,17 @@ import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { formatStandupDigest } from "../shared/digest";
-import { formatDurationMs, formatPercent, peakUsage, roomLeft, roomTone } from "../shared/format";
-import { FAMILY_LABEL, matchOpenCodexProviderKey, type Family, type StateView } from "../shared/model";
+import { formatDurationMs } from "../shared/format";
+import { FAMILY_LABEL, matchOpenCodexProviderKey, type StateView } from "../shared/model";
 import { formatTokensCompact, type OpenCodexRange } from "../shared/opencodex";
-import { policyOf } from "../shared/policy";
 import { formatUsd } from "../shared/pricing";
 import { getTimeReport, refreshOpenCodexTelemetry, setActiveOpenCodexProfile } from "../shared/rpc";
 import type { TimeReport } from "../shared/time-model";
 import { AgyQuotaCard } from "./agy-quota-card";
 import { OpenCodexStatusCard } from "./opencodex-status-card";
-import { describe, visibleFamilies, type AccountsStore } from "./store";
+import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
-import { Badge, Button, Card, Dot, ProgressBar, SegmentedTabs, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
+import { Badge, Button, Card, ProgressBar, SegmentedTabs, TABULAR_NUMS, useText, type Theme } from "./ui";
 
 export function OverviewTab({
   theme,
@@ -25,7 +24,7 @@ export function OverviewTab({
   theme: Theme;
   state: StateView;
   store: AccountsStore;
-  onNavigate(tab: "accounts" | "time" | "projects" | "agents"): void;
+  onNavigate(tab: "time" | "projects"): void;
 }) {
   const text = useText(theme);
   const toast = useToast();
@@ -83,11 +82,6 @@ export function OverviewTab({
     }
   };
 
-  const activeFamilies: Family[] = visibleFamilies(state).filter(
-    (f) => state.installed.includes(f) || state.accounts.some((a) => a.family === f),
-  );
-  const readyAccounts = state.accounts.filter((a) => a.status === "ready").length;
-  const totalAccounts = state.accounts.length;
   const todayWall = todayReport?.totals.wallClockMs ?? state.todayWallClockMs;
   const todayActive = todayReport?.totals.activeTurnMs ?? 0;
   const todayTurns = todayReport?.totals.turnCount ?? 0;
@@ -120,7 +114,6 @@ export function OverviewTab({
       (a) => !a.paused && !a.needsReauth && !a.validationPending && (a.peakUsedPercent === null || a.peakUsedPercent < 100),
     ).length ?? 0;
   const activeOcxProfile = state.opencodexProfiles.find((p) => p.id === state.activeOpencodexProfileId) ?? null;
-  const showOcxCard = state.operatingMode === "opencodex" || (ocxTel !== null && ocxTel.requests > 0);
 
   return (
     <View style={{ gap: 14 }}>
@@ -149,56 +142,44 @@ export function OverviewTab({
         </View>
         <View style={{ flex: 1, minWidth: 150 }}>
           <Card theme={theme} padding={12}>
-            {state.operatingMode === "opencodex" ? (
-              isOcxGateway ? (
-                <>
-                  <Text style={text.small}>{t("opencodexKpiTitle")}</Text>
-                  <Text style={[text.title, TABULAR_NUMS]}>
-                    {!state.opencodexConfigured || !ocxStatus
-                      ? "—"
-                      : ocxProvidersCount > 0
-                        ? `${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`
-                        : `${state.opencodexModels.length} ${t("opencodexModelsCountSuffix")}`}
-                  </Text>
-                  <Text style={[text.small, TABULAR_NUMS]} numberOfLines={1}>
-                    {!state.opencodexConfigured
-                      ? t("opencodexGatewayNotConfigured")
-                      : !ocxStatus
-                        ? t("opencodexStatusLoading")
-                        : ocxStatus.proxyRunning
-                          ? t("opencodexGatewayConnected")
-                          : t("opencodexGatewayDisconnected")}
-                  </Text>
-                </>
-              ) : (
-                <>
-                  <Text style={text.small}>{t("opencodexKpiTitle")}</Text>
-                  <Text style={[text.title, TABULAR_NUMS]}>
-                    {!ocxStatus
-                      ? "—"
-                      : ocxAccountsCount > 0
-                        ? `${ocxReadyAccounts} / ${ocxAccountsCount}`
-                        : `${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`}
-                  </Text>
-                  <Text style={[text.small, TABULAR_NUMS]} numberOfLines={1}>
-                    {!ocxStatus
+            {isOcxGateway ? (
+              <>
+                <Text style={text.small}>{t("opencodexKpiTitle")}</Text>
+                <Text style={[text.title, TABULAR_NUMS]}>
+                  {!state.opencodexConfigured || !ocxStatus
+                    ? "—"
+                    : ocxProvidersCount > 0
+                      ? `${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`
+                      : `${state.opencodexModels.length} ${t("opencodexModelsCountSuffix")}`}
+                </Text>
+                <Text style={[text.small, TABULAR_NUMS]} numberOfLines={1}>
+                  {!state.opencodexConfigured
+                    ? t("opencodexGatewayNotConfigured")
+                    : !ocxStatus
                       ? t("opencodexStatusLoading")
-                      : !ocxStatus.available
-                        ? t("cliNotFound")
-                        : ocxStatus.proxyRunning
-                          ? `${t("opencodexProxyRunning")} · ${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`
-                          : t("opencodexProxyStopped")}
-                  </Text>
-                </>
-              )
+                      : ocxStatus.proxyRunning
+                        ? t("opencodexGatewayConnected")
+                        : t("opencodexGatewayDisconnected")}
+                </Text>
+              </>
             ) : (
               <>
-                <Text style={text.small}>{t("overviewProvidersReady")}</Text>
+                <Text style={text.small}>{t("opencodexKpiTitle")}</Text>
                 <Text style={[text.title, TABULAR_NUMS]}>
-                  {readyAccounts} / {totalAccounts}
+                  {!ocxStatus
+                    ? "—"
+                    : ocxAccountsCount > 0
+                      ? `${ocxReadyAccounts} / ${ocxAccountsCount}`
+                      : `${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`}
                 </Text>
-                <Text style={[text.small, TABULAR_NUMS]}>
-                  {state.agents.length} {t("tabAgents")}
+                <Text style={[text.small, TABULAR_NUMS]} numberOfLines={1}>
+                  {!ocxStatus
+                    ? t("opencodexStatusLoading")
+                    : !ocxStatus.available
+                      ? t("cliNotFound")
+                      : ocxStatus.proxyRunning
+                        ? `${t("opencodexProxyRunning")} · ${ocxProvidersCount} ${t("opencodexProvidersCountSuffix")}`
+                        : t("opencodexProxyStopped")}
                 </Text>
               </>
             )}
@@ -238,8 +219,7 @@ export function OverviewTab({
       </Card>
 
       {/* OpenCodex Gateway & Telemetry Card */}
-      {showOcxCard ? (
-        <Card theme={theme}>
+      <Card theme={theme}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <Text style={text.heading}>{t("opencodexCardTitle")}</Text>
@@ -478,80 +458,17 @@ export function OverviewTab({
             </View>
           ) : null}
         </Card>
-      ) : null}
 
-      {/* Provider Health & Quota Overview (Direct) or OpenCodex Runtime Status (OpenCodex) */}
-      {state.operatingMode === "opencodex" ? (
-        <View style={{ gap: 14 }}>
-          <OpenCodexStatusCard theme={theme} state={state} store={store} />
-          <AgyQuotaCard
-            theme={theme}
-            state={state}
-            store={store}
-            todayAgyMs={todayReport?.byFamily.find((f) => f.family === "agy")?.wallClockMs}
-          />
-        </View>
-      ) : (
-      <View style={{ gap: 8 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={text.heading}>{t("overviewProviderHealth")}</Text>
-          <Pressable onPress={() => onNavigate("accounts")}>
-            <Text style={[text.small, { color: theme.colors.accent }]}>{t("viewAllAccounts")}</Text>
-          </Pressable>
-        </View>
-        <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
-          {activeFamilies.map((family) => {
-            const accounts = state.accounts.filter((a) => a.family === family);
-            const policy = policyOf(family);
-            const ready = accounts.filter((a) => a.status === "ready");
-            const nextId = state.nextUp[family];
-            const best =
-              accounts.find((a) => a.id === nextId) ??
-              ready.sort((a, b) => (roomLeft(b) ?? 50) - (roomLeft(a) ?? 50))[0] ??
-              accounts[0];
-            const peak = best?.usage ? peakUsage(best.usage.windows) : null;
-            const tone = best ? roomTone(best) : "unknown";
-            const usedPct = peak ? peak.usedPercent : 0;
-
-            return (
-              <Pressable key={family} onPress={() => onNavigate("accounts")} style={{ flexBasis: "48%", flexGrow: 1, minWidth: 260 }}>
-                <Card theme={theme} padding={12}>
-                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      <Dot color={toneColor(theme, tone)} />
-                      <Text style={text.strong}>{FAMILY_LABEL[family]}</Text>
-                    </View>
-                    <Badge theme={theme} label={`${ready.length}/${accounts.length}`} tone={ready.length > 0 ? "ok" : "warning"} />
-                  </View>
-                  {best ? (
-                    <View style={{ gap: 4 }}>
-                      <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 6 }}>
-                        <Text style={text.small} numberOfLines={1}>
-                          {best.label}
-                        </Text>
-                        <Text style={[text.small, TABULAR_NUMS]}>
-                          {peak ? `${formatPercent(peak.usedPercent)} ${t("composerUsedSuffix")}` : policy.refreshPolicy === "manual" ? t("manualRefresh") : "-"}
-                        </Text>
-                      </View>
-                      {peak ? (
-                        <ProgressBar
-                          theme={theme}
-                          percent={usedPct}
-                          color={toneColor(theme, usedPct >= 90 ? "danger" : usedPct >= 70 ? "warning" : "ok")}
-                          height={5}
-                        />
-                      ) : null}
-                    </View>
-                  ) : (
-                    <Text style={text.small}>{t("cliNotFound")}</Text>
-                  )}
-                </Card>
-              </Pressable>
-            );
-          })}
-        </View>
+      {/* OpenCodex Runtime Status + Manual Antigravity Quota */}
+      <View style={{ gap: 14 }}>
+        <OpenCodexStatusCard theme={theme} state={state} store={store} />
+        <AgyQuotaCard
+          theme={theme}
+          state={state}
+          store={store}
+          todayAgyMs={todayReport?.byFamily.find((f) => f.family === "agy")?.wallClockMs}
+        />
       </View>
-      )}
 
       {/* Today's Projects */}
       <Card theme={theme}>

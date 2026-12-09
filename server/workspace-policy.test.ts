@@ -328,4 +328,122 @@ describe("Workspace collection policy, project assignment, and Cloud Sync attrib
     expect(pushedPayloads[0]!.turns.map((t) => t.id)).toEqual(["turn-pay-1"]);
     expect(pushedPayloads[0]!.turns[0]!.projectName).toBe("결제 플랫폼");
   });
+
+  it("discovers real @getpaseo/protocol projects & workspaces, filters internal/archiving entries, sorts Paseo first, and avoids stale unassign rules", async () => {
+    const dir = await makeTempDir();
+    const store = new StateStore(() => join(dir, "state.json"));
+    const resolver = new ProjectResolver();
+    const tracker = new TimeTracker({
+      resolver,
+      ledgerDir: () => join(dir, "ledger"),
+      inflightPath: () => join(dir, "inflight.json"),
+    });
+    const service = new Service(
+      { claude: stubAdapter("claude"), codex: stubAdapter("codex"), agy: stubAdapter("agy"), grok: stubAdapter("grok") },
+      { store, timeTracker: tracker },
+    );
+
+    const protocolPaseo = {
+      projects: {
+        list: async () => ({
+          projects: [
+            {
+              projectId: "p-pulse",
+              projectDisplayName: "pulse",
+              projectCustomName: "Pulse Core",
+              projectRootPath: "/work/pulse",
+            },
+            {
+              projectId: "p-idle",
+              projectDisplayName: "idle-docs",
+              projectRootPath: "/work/idle-docs",
+            },
+          ],
+        }),
+      },
+      workspaces: {
+        list: async () => ({
+          entries: [
+            {
+              id: "ws-pulse-wt",
+              projectId: "p-pulse",
+              projectDisplayName: "pulse",
+              projectCustomName: "Pulse Core",
+              projectRootPath: "/work/pulse",
+              workspaceDirectory: "/work/pulse/.worktrees/feat-ui",
+              name: "feat-ui",
+              title: "Feat UI",
+            },
+            {
+              workspace: {
+                id: "ws-wrapped",
+                projectId: "p-wrapped",
+                projectDisplayName: "wrapped-repo",
+                workspaceDirectory: "/work/wrapped-repo",
+                name: "wrapped-repo",
+              },
+            },
+            {
+              id: "ws-internal",
+              projectId: "p-pulse",
+              projectRootPath: "/work/pulse",
+              workspaceDirectory: "/work/pulse/.internal",
+              name: "internal",
+              internal: true,
+            },
+            {
+              id: "ws-archiving",
+              projectId: "p-pulse",
+              projectRootPath: "/work/pulse",
+              workspaceDirectory: "/work/pulse/.archiving",
+              name: "archiving",
+              archivingAt: "2026-01-01T00:00:00Z",
+            },
+          ],
+        }),
+      },
+      agents: {
+        list: async () => ({ entries: [] }),
+        ref: () => ({
+          refresh: async () => null,
+          timeline: async () => ({ entries: [] }),
+        }),
+      },
+      providers: {
+        list: async () => ({ entries: [{ id: "claude", family: "claude" }] }),
+      },
+    } as unknown as PaseoApi;
+
+    const discovered = await resolver.listPaseoWorkspaces(protocolPaseo);
+    expect(discovered).toEqual([
+      { workspaceId: "ws-pulse-wt", name: "Feat UI", path: "/work/pulse/.worktrees/feat-ui" },
+      { workspaceId: "ws-wrapped", name: "wrapped-repo", path: "/work/wrapped-repo" },
+      { workspaceId: null, name: "Pulse Core", path: "/work/pulse" },
+      { workspaceId: null, name: "idle-docs", path: "/work/idle-docs" },
+    ]);
+
+    const resolvedWorktree = await resolver.resolve({ workspaceId: "ws-pulse-wt", cwd: "/work/pulse/.worktrees/feat-ui" }, protocolPaseo);
+    expect(resolvedWorktree).toMatchObject({
+      projectId: "p-pulse",
+      projectName: "Pulse Core",
+      projectRoot: "/work/pulse",
+    });
+
+    // Add a manual rule that would normally sort alphabetically before "idle-docs"
+    await service.setWorkspaceCollection({ path: "/work/aaa-manual", collectUsage: true, label: "aaa-manual" });
+
+    // Unassigning a workspace that has no prior workspaceSettings rule must not create a stale rule
+    await service.assignWorkspaceProject({ path: "/work/idle-docs", workspaceId: null, projectId: null, label: "idle-docs" });
+    const rawState = await store.read();
+    expect(rawState.workspaceSettings.some((r) => r.path === "/work/idle-docs")).toBe(false);
+
+    const view = await service.view(protocolPaseo);
+    expect(view.workspaces.map((w) => [w.name, w.source])).toEqual([
+      ["Feat UI", "paseo"],
+      ["idle-docs", "paseo"],
+      ["Pulse Core", "paseo"],
+      ["wrapped-repo", "paseo"],
+      ["aaa-manual", "manual"],
+    ]);
+  });
 });

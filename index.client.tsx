@@ -62,10 +62,10 @@ export default function contribute(client: PluginClientContext) {
 
   client.addCommandCenterItem({
     id: "open-pulse",
-    title: "Open Paseo Pulse Overview",
+    title: "Open Paseo Pulse",
     icon: "Activity",
     context: "global",
-    onSelect: () => client.openScreen({ screenId: "pulse", params: { tab: "overview" } }),
+    onSelect: () => client.openScreen({ screenId: "pulse", params: {} }),
   });
 
   client.addCommandCenterItem({

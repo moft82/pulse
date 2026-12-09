@@ -187,12 +187,6 @@ export const setAccountEnabled = defineRpc({
   output: ReopenSummarySchema.extend({ stayed: z.number() }),
 });
 
-export const setAgentsAccount = defineRpc({
-  name: "paseo-pulse.agents.accounts",
-  input: z.object({ agentIds: z.array(z.string()).min(1).max(200), accountId: z.string().nullable() }),
-  output: ReopenSummarySchema.extend({ skipped: z.array(z.object({ agentId: z.string(), reason: z.string() })) }),
-});
-
 export const setAgentAccount = defineRpc({
   name: "paseo-pulse.agents.account",
   input: z.object({ agentId: z.string(), accountId: z.string().nullable() }),

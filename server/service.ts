@@ -16,14 +16,12 @@ import type {
   CliInstallMethodId,
   CliToolId,
 } from "../shared/cli-tools";
-import { folderName, peakUsage } from "../shared/format";
+import { peakUsage } from "../shared/format";
 import {
   ACCOUNT_METADATA_KEY,
   FAMILIES,
   FAMILY_LABEL,
   FamilySchema,
-  fallbackFamilies,
-  familyLabel,
   type AccountPriority,
   type AccountView,
   type AgentRoute,
@@ -31,66 +29,49 @@ import {
   type LoginMethod,
   type LoginView,
   SyncPrivacyMode,
-  type OpenCodexConnectionMode,
-  type OpenCodexModelItem,
-  type OpenCodexProfile,
-  type OpenCodexRuntimeStatus,
-  type OpenCodexTelemetrySummary,
   type StateView,
   type SyncRunResult,
   type SyncTestResult,
-  type WorkspaceAssignmentView,
-  resolveBoundSyncToken,
-  resolveOpenCodexConnectionMode,
   syncServerOrigin,
   type Usage,
 } from "../shared/model";
-import {
-  mergeRemoteOpenCodexRuntimeStatus,
-  normalizeOpenCodexUrl,
-  openCodexGatewayOrigin,
-  resolveBoundOpenCodexApiKey,
-  type OpenCodexRange,
-} from "../shared/opencodex";
+import type { OpenCodexRange } from "../shared/opencodex";
 import { policyOf } from "../shared/policy";
 import { preferences, type Preferences } from "../shared/preferences";
 import type { RedeemResult, ReopenSummary } from "../shared/rpc";
 import type { TimeExportFormat, TimeExportGranularity, TimeExportResult, TimeFilter, TimeReport } from "../shared/time-model";
-import { SWITCH_ROW_KIND, SWITCH_ROW_VERSION, type SwitchRow } from "../shared/timeline";
+import type { SwitchRow } from "../shared/timeline";
 import { ActivityLog } from "./activity";
 import { applyEnvPatch, type AgentTimelineItem, type FamilyAdapter, type Identity, type LoginHandle } from "./adapters/adapter";
 import { sendAlert } from "./alerts";
 import { setLinkedCliPaths } from "./binaries";
 import { CliManager } from "./cli-manager";
-import { FailoverGuard } from "./failover";
+import { FailoverController } from "./failover-controller";
 import { FamilyResolver, paseoProviderId } from "./families";
-import { continueInNewAgent } from "./handoff";
 import { accountForecast, hostTimeZone, hostWhen, loadHistory, record as recordHistory, saveHistory, trend, type History } from "./history";
 import { removeHome } from "./homes";
 import { importLegacyStateInto, legacyDataDirs, loadLegacyUsageReadings, migratePriorTimeLedgers } from "./legacy-import";
 import { canSignInWithBrowser } from "./machine";
-import { equivalentMode } from "./modes";
-import {
-  fetchLocalOpenCodexCliUsage,
-  fetchOpenCodexModels,
-  fetchOpenCodexUsage,
-  mergeLocalOpenCodexTelemetry,
-  probeOpenCodexRuntime,
-  probeRemoteOpenCodexGateway,
-  readLocalOpenCodexTelemetry,
-  type OpenCodexCliRunner,
-} from "./opencodex";
+import type { OpenCodexCliRunner } from "./opencodex";
+import { OpenCodexController } from "./opencodex-controller";
 import { homesDir, paseoHome } from "./paths";
 import { readJson } from "./json-file";
 import { Reopener } from "./reopen";
-import { chooseAccount, effectiveAccountId, folderAccount, isLimited, isUsable, mostAvailable, normalizeFolder } from "./routing";
-import { StateStore, accountsOf, defaultAccount, findAccount, mainAccount, newAccount, MAIN_ACCOUNT_ID, type StoredAccount, type StoredState } from "./state";
+import { chooseAccount, effectiveAccountId, folderAccount, isLimited, mostAvailable, normalizeFolder } from "./routing";
+import { StateStore, accountsOf, defaultAccount, findAccount, newAccount, MAIN_ACCOUNT_ID, type StoredAccount, type StoredState } from "./state";
 import { buildTimeExport, formatTimeMarkdown } from "./time-export";
-import { TimeTracker, filterTurnRecords, matchProjectGroup, mergeRemoteTurnRecords } from "./time-tracker";
+import { TimeTracker, filterTurnRecords, mergeRemoteTurnRecords } from "./time-tracker";
 import { SyncClient } from "./sync-client";
-import { canonicalPathKey, isWorkspaceUsageEnabled, sameWorkspacePath } from "./workspace-policy";
 import { loadReadings, mergeUsage, saveReadings, showLimit } from "./usage";
 import { usageKey, usageReport } from "./usage-source";
+import {
+  assignWorkspaceProject,
+  buildWorkspaceViews,
+  removeProjectGroup,
+  removeWorkspaceRule,
+  setWorkspaceCollection,
+  upsertProjectGroup,
+} from "./workspace-service";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -98,7 +79,6 @@ const UPKEEP_MS = 60_000;
 const AUTO_USAGE_MS = 5 * 60_000;
 const IDENTITY_MS = 30 * 60_000;
 const DEFAULT_LIMIT_COOLDOWN_MS = 60 * 60_000;
-const OPENCODEX_STATUS_TTL_MS = 60_000;
 export const AGY_AUTO_REFRESH_MS = 30 * 60_000;
 
 interface ActiveLogin {
@@ -131,7 +111,6 @@ export class Service {
   private readonly families = new FamilyResolver();
   private readonly reopener: Reopener;
   private readonly activity = new ActivityLog();
-  private readonly failoverGuard = new FailoverGuard();
   private readonly notifications: PluginNotifications | null;
   readonly timeTracker: TimeTracker;
 
@@ -143,6 +122,8 @@ export class Service {
   private readonly logins = new Map<string, ActiveLogin>();
   private readonly deferred = new Map<string, { accountId: string; reason: SwitchRow["reason"] }>();
   private readonly cliManager: CliManager;
+  private readonly opencodex: OpenCodexController;
+  private readonly failover: FailoverController;
 
   private linkedCliPaths: Record<string, string> = {};
   private history: History = {};
@@ -151,19 +132,11 @@ export class Service {
   private timer: ReturnType<typeof setInterval> | null = null;
   private usageSave: ReturnType<typeof setTimeout> | null = null;
   private conflictCache: { at: number; warning: string | null } | null = null;
-  private opencodexModels: OpenCodexModelItem[] = [];
-  private opencodexTelemetryRange: OpenCodexRange = "7d";
-  private opencodexTelemetry: { at: number; summary: OpenCodexTelemetrySummary | null } | null = null;
-  private opencodexStatus: { at: number; status: OpenCodexRuntimeStatus } | null = null;
-  private opencodexStatusInflight: Promise<OpenCodexRuntimeStatus> | null = null;
   private agyAutoInflight: Promise<boolean> | null = null;
   private lastAgyAutoRefreshAt = 0;
-  private prefsKeyOrigin: string | null = null;
   private prefsSyncTokenOrigin: string | null = null;
   private lastAutoSyncAt = 0;
   private readonly syncClient: SyncClient;
-  private readonly cliRunner?: OpenCodexCliRunner;
-  private readonly fetchImpl?: typeof fetch;
   private stopped = false;
 
   constructor(
@@ -182,8 +155,6 @@ export class Service {
     this.timeTracker = options.timeTracker ?? new TimeTracker();
     this.reopener = options.reopener ?? new Reopener();
     this.notifications = options.notifications ?? null;
-    this.cliRunner = options.cliRunner;
-    this.fetchImpl = options.fetchImpl;
     this.syncClient = options.syncClient ?? new SyncClient({ fetchImpl: options.fetchImpl });
     this.cliManager = new CliManager({
       getLinkedPaths: () => this.linkedCliPaths,
@@ -201,30 +172,35 @@ export class Service {
       onToolReady: async (toolId) => {
         if ((FAMILIES as readonly string[]).includes(toolId)) {
           await this.ensureFamily(toolId as Family);
-        } else if (toolId === "ocx" && this.prefs.operatingMode === "opencodex") {
+        } else if (toolId === "ocx") {
           const state = await this.store.read();
-          if (this.resolveOpenCodexConnection(state) === "local") {
-            void this.refreshOpenCodexStatus(false).catch(() => undefined);
-          }
+          this.opencodex.onOcxToolReady(state);
         }
       },
+    });
+    this.opencodex = new OpenCodexController({
+      store: this.store,
+      cliManager: this.cliManager,
+      getPrefs: () => this.prefs,
+      cliRunner: options.cliRunner,
+      fetchImpl: options.fetchImpl,
+    });
+    this.failover = new FailoverController({
+      store: this.store,
+      adapters: this.adapters,
+      families: this.families,
+      reopener: this.reopener,
+      activity: this.activity,
+      getPrefs: () => this.prefs,
+      getUsage: (accountId) => this.usage.get(accountId),
+      clearLimitState: (accountId) => this.clearLimitState(accountId),
+      notifyAlert: (title, message, opts) => this.notifyAlert(title, message, opts),
+      attach: (paseo) => this.attach(paseo),
     });
   }
 
   setPreferences(next: Preferences): void {
     const prev = this.prefs;
-    const prevKey = prev.opencodexApiKey.trim();
-    const nextKey = next.opencodexApiKey.trim();
-    const explicitKeyOrigin = openCodexGatewayOrigin(next.opencodexApiKeyOrigin);
-    if (!nextKey) {
-      this.prefsKeyOrigin = null;
-    } else if (explicitKeyOrigin) {
-      this.prefsKeyOrigin = explicitKeyOrigin;
-    } else if (nextKey !== prevKey) {
-      this.prefsKeyOrigin = openCodexGatewayOrigin(next.opencodexUrl);
-    } else if (this.prefsKeyOrigin === null) {
-      this.prefsKeyOrigin = openCodexGatewayOrigin(prev.opencodexUrl) ?? openCodexGatewayOrigin(next.opencodexUrl);
-    }
     const prevSyncTok = prev.syncApiToken.trim();
     const nextSyncTok = next.syncApiToken.trim();
     const explicitSyncOrigin = syncServerOrigin(next.syncApiTokenOrigin);
@@ -238,20 +214,7 @@ export class Service {
       this.prefsSyncTokenOrigin = syncServerOrigin(prev.syncUrl) ?? syncServerOrigin(next.syncUrl);
     }
     this.prefs = next;
-    const ocxChanged =
-      prev.operatingMode !== next.operatingMode ||
-      prev.opencodexConnection !== next.opencodexConnection ||
-      prev.opencodexUrl !== next.opencodexUrl ||
-      prev.opencodexApiKey !== next.opencodexApiKey ||
-      prev.opencodexApiKeyOrigin !== next.opencodexApiKeyOrigin;
-    if (ocxChanged) {
-      this.opencodexStatus = null;
-      this.opencodexTelemetry = null;
-      this.opencodexModels = [];
-    }
-    if (next.operatingMode === "opencodex" && !this.opencodexStatus) {
-      void this.refreshOpenCodexStatus(false).catch(() => undefined);
-    }
+    this.opencodex.onPreferencesChanged(prev, next);
     if (!prev.agyAutoRefresh && next.agyAutoRefresh) {
       void this.maybeAutoRefreshAgy(Date.now()).catch(() => undefined);
     }
@@ -394,12 +357,8 @@ export class Service {
     // Inject remote gateway URL & API key ONLY when OpenCodex connection mode is "gateway".
     if (this.prefs.operatingMode === "opencodex") {
       const state = await this.store.read();
-      if (this.resolveOpenCodexConnection(state) !== "gateway") return undefined;
-      const gw = this.resolveOpenCodexGateway(state);
-      if (!gw.url) return undefined;
-      const patch = openCodexEnvPatch(family, gw.url, gw.apiKey);
-      if (Object.keys(patch).length === 0) return undefined;
-      return { ...request, env: applyEnvPatch(request.env, patch) };
+      const patch = this.opencodex.sessionEnvPatch(family, state);
+      return patch ? { ...request, env: applyEnvPatch(request.env, patch) } : undefined;
     }
 
     await this.ensureFamily(family);
@@ -513,7 +472,7 @@ export class Service {
         const target = findAccount(draft, current.id);
         if (target) target.signedIn = false;
       });
-      await this.handleAccountUnusable(context.paseo, agent, current, "signed_out", null, signOut, timeline, turnId, now);
+      await this.failover.handleAccountUnusable(context.paseo, agent, current, "signed_out", null, signOut, timeline, turnId, now);
       return;
     }
 
@@ -532,7 +491,7 @@ export class Service {
         this.usage.set(current.id, showLimit(existingUsage, resetsAt));
         this.scheduleUsageSave();
       }
-      await this.handleAccountUnusable(context.paseo, agent, current, "limit", resetsAt, limitHit.message, timeline, turnId, now);
+      await this.failover.handleAccountUnusable(context.paseo, agent, current, "limit", resetsAt, limitHit.message, timeline, turnId, now);
       return;
     }
 
@@ -546,7 +505,7 @@ export class Service {
     ) {
       const peak = peakUsage(this.usage.get(current.id)?.windows ?? []);
       if (peak && peak.usedPercent >= this.prefs.switchAt) {
-        await this.handleAccountUnusable(context.paseo, agent, current, "early", peak.resetsAt, `${peak.label} reached ${Math.round(peak.usedPercent)}%`, timeline, turnId, now);
+        await this.failover.handleAccountUnusable(context.paseo, agent, current, "early", peak.resetsAt, `${peak.label} reached ${Math.round(peak.usedPercent)}%`, timeline, turnId, now);
       }
     }
   }
@@ -557,285 +516,12 @@ export class Service {
 
   async onAgentArchived(agentId: string): Promise<void> {
     await this.timeTracker.onAgentEnded(agentId);
-    this.failoverGuard.forget(agentId);
+    this.failover.forget(agentId);
     this.deferred.delete(agentId);
     await this.store.update((draft) => {
       delete draft.bindings[agentId];
       delete draft.sessions[agentId];
       draft.continuations = draft.continuations.filter((link) => link.agentId !== agentId);
-    });
-  }
-
-  // ------------------------------------------------------------------ Failover orchestration
-
-  private async handleAccountUnusable(
-    paseo: PaseoApi,
-    agent: PluginHookAgent,
-    current: StoredAccount,
-    reason: "limit" | "early" | "signed_out",
-    resetsAt: string | null,
-    detail: string,
-    timeline: readonly AgentTimelineItem[],
-    turnId: string | null,
-    now: number,
-  ): Promise<void> {
-    const family = current.family;
-    const policy = policyOf(family);
-    const adapter = this.adapters[family];
-
-    // Policy check: for agy & grok, NEVER auto-switch to another account in the same family.
-    if (!policy.supportsSameFamilyFailover) {
-      if (reason === "limit" && this.prefs.forkOtherProvider && policy.supportsCrossProviderFork) {
-        await this.tryCrossProviderFork(paseo, agent, current, resetsAt, detail, timeline, now);
-        return;
-      }
-      await this.recordSwitchRow(paseo, agent, {
-        family,
-        from: current.label,
-        to: current.label,
-        reason: "policy_blocked",
-        resetsAt,
-        continued: false,
-        continuedIn: null,
-        toFamily: null,
-        outcome: "stayed",
-        detail: `${detail} · ${policy.policyNote ?? "Same-provider rotation disabled by policy. Fork to another provider to continue."}`,
-        at: new Date(now).toISOString(),
-      });
-      await this.notifyAlert(`${FAMILY_LABEL[family]} limit on ${current.label}`, detail, {
-        key: `limit:${current.id}`,
-        open: { type: "agent", agentId: agent.id },
-      });
-      return;
-    }
-
-    if (!this.prefs.autoSwitch) {
-      await this.recordSwitchRow(paseo, agent, {
-        family,
-        from: current.label,
-        to: current.label,
-        reason: "exhausted",
-        resetsAt,
-        continued: false,
-        continuedIn: null,
-        toFamily: null,
-        outcome: "stayed",
-        detail: `${detail} · Auto-switch is turned off in preferences.`,
-        at: new Date(now).toISOString(),
-      });
-      return;
-    }
-
-    if (!this.failoverGuard.claim(agent.id)) return;
-    try {
-      const state = await this.store.read();
-      const alternative = mostAvailable(state, family, (id) => this.usage.get(id), now, new Set([current.id]), {
-        spendExtraUsage: this.prefs.spendExtraUsage,
-        pacing: this.prefs.pacing,
-      });
-
-      if (!alternative) {
-        // Optional auto-redeem banked reset (Claude / Codex).
-        if (reason === "limit" && this.prefs.autoRedeem) {
-          const reply = await adapter.redeemReset(current.home, { onlyAtLimit: true });
-          if (reply.outcome === "reset") {
-            await this.clearLimitState(current.id);
-            const continued = this.prefs.autoContinue;
-            if (continued) await paseo.agents.ref(agent.id).send(this.prefs.continuePrompt).catch(() => undefined);
-            await this.recordSwitchRow(paseo, agent, {
-              family,
-              from: current.label,
-              to: current.label,
-              reason: "limit",
-              resetsAt: null,
-              continued,
-              continuedIn: null,
-              toFamily: null,
-              outcome: "reset",
-              detail: reply.message,
-              at: new Date(now).toISOString(),
-            });
-            return;
-          }
-        }
-
-        // Cross-provider fork fallback when every account in the family is exhausted.
-        if (reason === "limit" && this.prefs.forkOtherProvider && policy.supportsCrossProviderFork) {
-          await this.tryCrossProviderFork(paseo, agent, current, resetsAt, detail, timeline, now);
-          return;
-        }
-
-        await this.recordSwitchRow(paseo, agent, {
-          family,
-          from: current.label,
-          to: current.label,
-          reason: "exhausted",
-          resetsAt,
-          continued: false,
-          continuedIn: null,
-          toFamily: null,
-          outcome: "stayed",
-          detail: `${detail} · No other usable ${FAMILY_LABEL[family]} account available.`,
-          at: new Date(now).toISOString(),
-        });
-        await this.notifyAlert(`All ${FAMILY_LABEL[family]} accounts exhausted`, detail, {
-          key: `exhausted:${family}`,
-          open: { type: "agent", agentId: agent.id },
-        });
-        return;
-      }
-
-      if (!this.failoverGuard.allows(agent.id, alternative.id, turnId, now)) {
-        await this.recordSwitchRow(paseo, agent, {
-          family,
-          from: current.label,
-          to: current.label,
-          reason: "exhausted",
-          resetsAt,
-          continued: false,
-          continuedIn: null,
-          toFamily: null,
-          outcome: "stayed",
-          detail: "Automatic failover paused to prevent a switch loop.",
-          at: new Date(now).toISOString(),
-        });
-        return;
-      }
-
-      this.failoverGuard.note(agent.id, current.id, turnId, now);
-
-      if (adapter.portable) {
-        await this.store.update((draft) => {
-          draft.bindings[agent.id] = { accountId: alternative.id, source: "auto", at: new Date(now).toISOString() };
-        });
-        const reopened = await this.reopener.reopen(agent.id);
-        const continued = reopened.ok && reason !== "early" && this.prefs.autoContinue;
-        if (continued) {
-          await paseo.agents.ref(agent.id).send(this.prefs.continuePrompt).catch(() => undefined);
-        }
-        await this.recordSwitchRow(paseo, agent, {
-          family,
-          from: current.label,
-          to: alternative.label,
-          reason,
-          resetsAt,
-          continued,
-          continuedIn: null,
-          toFamily: null,
-          outcome: reopened.ok ? "switched" : "pending",
-          detail: reopened.ok ? detail : reopened.error,
-          at: new Date(now).toISOString(),
-        });
-        await this.notifyAlert(
-          `${FAMILY_LABEL[family]} switched to ${alternative.label}`,
-          `${agent.title ?? agent.id}: ${current.label} → ${alternative.label}`,
-          { key: `switch:${agent.id}:${alternative.id}`, open: { type: "agent", agentId: agent.id } },
-        );
-      } else {
-        // Non-portable provider (Codex): reuse existing sibling tab if available, else create one.
-        const continuation = await this.continueWithReuse({
-          paseo,
-          sourceAgentId: agent.id,
-          sourceAccountId: current.id,
-          sourceProvider: agent.provider,
-          targetAccountId: alternative.id,
-          timeline,
-          why: `${current.label} hit its usage limit`,
-          previous: FAMILY_LABEL[family],
-          bind: async (newAgentId) => {
-            await this.store.update((draft) => {
-              draft.bindings[newAgentId] = { accountId: alternative.id, source: "thread", at: new Date(now).toISOString() };
-            });
-          },
-        });
-        await this.recordSwitchRow(paseo, agent, {
-          family,
-          from: current.label,
-          to: alternative.label,
-          reason,
-          resetsAt,
-          continued: true,
-          continuedIn: { agentId: continuation.agentId, title: continuation.title },
-          toFamily: null,
-          outcome: "continued",
-          detail: continuation.reused ? `${detail} (reused existing continuation tab)` : detail,
-          at: new Date(now).toISOString(),
-        });
-      }
-    } finally {
-      this.failoverGuard.release(agent.id);
-    }
-  }
-
-  private async tryCrossProviderFork(
-    paseo: PaseoApi,
-    agent: PluginHookAgent,
-    current: StoredAccount,
-    resetsAt: string | null,
-    detail: string,
-    timeline: readonly AgentTimelineItem[],
-    now: number,
-  ): Promise<void> {
-    const state = await this.store.read();
-    for (const targetFamily of fallbackFamilies(current.family, this.prefs.fallbackOrder)) {
-      const targetAccount = mostAvailable(state, targetFamily, (id) => this.usage.get(id), now, new Set(), {
-        spendExtraUsage: this.prefs.spendExtraUsage,
-        pacing: this.prefs.pacing,
-      });
-      if (!targetAccount) continue;
-      const targetProvider = paseoProviderId(targetFamily);
-      try {
-        const sourceModes = await paseo.providers.listModes(agent.provider).then((r) => r.modes ?? []).catch(() => []);
-        const targetModes = await paseo.providers.listModes(targetProvider).then((r) => r.modes ?? []).catch(() => []);
-        const refreshed = await paseo.agents.ref(agent.id).refresh().catch(() => null);
-        const modeId = equivalentMode(sourceModes, refreshed?.agent?.currentModeId, targetModes) ?? undefined;
-        const continuation = await this.continueWithReuse({
-          paseo,
-          sourceAgentId: agent.id,
-          sourceAccountId: current.id,
-          sourceProvider: agent.provider,
-          targetAccountId: targetAccount.id,
-          timeline,
-          why: `${FAMILY_LABEL[current.family]} (${current.label}) reached its limit`,
-          previous: FAMILY_LABEL[current.family],
-          target: { provider: targetProvider, label: FAMILY_LABEL[targetFamily], modeId },
-          bind: async (newAgentId) => {
-            await this.store.update((draft) => {
-              draft.bindings[newAgentId] = { accountId: targetAccount.id, source: "auto", at: new Date(now).toISOString() };
-            });
-          },
-        });
-        await this.recordSwitchRow(paseo, agent, {
-          family: current.family,
-          from: current.label,
-          to: targetAccount.label,
-          reason: "limit",
-          resetsAt,
-          continued: true,
-          continuedIn: { agentId: continuation.agentId, title: continuation.title },
-          toFamily: targetFamily,
-          outcome: "continued",
-          detail: continuation.reused ? `${detail} (reused existing continuation tab)` : detail,
-          at: new Date(now).toISOString(),
-        });
-        return;
-      } catch (error) {
-        console.warn(`[paseo-pulse] cross-provider fork to ${targetFamily} failed:`, describe(error));
-      }
-    }
-
-    await this.recordSwitchRow(paseo, agent, {
-      family: current.family,
-      from: current.label,
-      to: current.label,
-      reason: "exhausted",
-      resetsAt,
-      continued: false,
-      continuedIn: null,
-      toFamily: null,
-      outcome: "stayed",
-      detail: `${detail} · No alternate provider available for cross-provider fork.`,
-      at: new Date(now).toISOString(),
     });
   }
 
@@ -845,10 +531,7 @@ export class Service {
     this.attach(paseo);
     if (refreshUsageFlag) {
       if (this.prefs.operatingMode === "opencodex") {
-        await Promise.all([
-          this.refreshOpenCodexStatus(true).catch(() => undefined),
-          this.refreshOpenCodexTelemetry(this.opencodexTelemetryRange).catch(() => undefined),
-        ]);
+        await this.opencodex.refreshAll();
       } else {
         // Refresh only automatic-policy providers on generic state refresh; agy stays manual-only!
         const state = await this.store.read();
@@ -966,139 +649,20 @@ export class Service {
     const extraRemoteTurns = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
     const today = await this.timeTracker.todaySummary(this.prefs.includeBackgroundAgents, now, undefined, extraRemoteTurns);
 
-    const wsMap = new Map<
-      string,
-      { path: string; workspaceId: string | null; name: string; source: WorkspaceAssignmentView["source"] }
-    >();
-    const addWorkspaceCandidate = (item: {
-      path: string;
-      workspaceId: string | null;
-      name: string;
-      source: WorkspaceAssignmentView["source"];
-      preferLabel?: boolean;
-    }) => {
-      const norm = normalizeFolder(item.path);
-      const key = canonicalPathKey(norm);
-      const existing = wsMap.get(key);
-      if (!existing) {
-        wsMap.set(key, {
-          path: norm,
-          workspaceId: item.workspaceId,
-          name: item.name.trim() || folderName(norm),
-          source: item.source,
-        });
-        return;
-      }
-      if (!existing.workspaceId && item.workspaceId) {
-        existing.workspaceId = item.workspaceId;
-      }
-      if (item.preferLabel && item.name.trim()) {
-        existing.name = item.name.trim();
-      }
-    };
-
-    for (const pw of await this.timeTracker.listPaseoWorkspaces(paseo)) {
-      addWorkspaceCandidate({ path: pw.path, workspaceId: pw.workspaceId, name: pw.name, source: "paseo" });
-    }
-    for (const agent of listedAgents) {
-      if (!agent.cwd) continue;
-      addWorkspaceCandidate({
-        path: agent.cwd,
-        workspaceId: agent.workspaceId ?? null,
-        name: folderName(agent.cwd),
-        source: "agent",
-      });
-    }
-    for (const known of await this.timeTracker.knownWorkspaceRoots(now)) {
-      addWorkspaceCandidate({
-        path: known.path,
-        workspaceId: known.workspaceId,
-        name: known.name,
-        source: "ledger",
-      });
-    }
-    for (const rule of state.workspaceSettings) {
-      addWorkspaceCandidate({
-        path: rule.path,
-        workspaceId: rule.workspaceId,
-        name: rule.label ?? folderName(rule.path),
-        source: "manual",
-        preferLabel: Boolean(rule.label),
-      });
-    }
-    for (const grp of state.projectGroups) {
-      for (const grpPath of grp.projectPaths) {
-        addWorkspaceCandidate({
-          path: grpPath,
-          workspaceId: null,
-          name: folderName(grpPath),
-          source: "manual",
-        });
-      }
-    }
-
-    const workspaces: WorkspaceAssignmentView[] = [...wsMap.values()]
-      .map((ws) => {
-        const assigned = matchProjectGroup(ws.path, state.projectGroups);
-        const collectUsage = isWorkspaceUsageEnabled(
-          { workspaceId: ws.workspaceId, cwd: ws.path, projectRoot: ws.path },
-          state.workspaceSettings,
-        );
-        const rawTodayMs =
-          (ws.workspaceId ? today.byWorkspace[ws.workspaceId] : undefined) ??
-          today.byProjectRoot[canonicalPathKey(ws.path)] ??
-          0;
-        return {
-          path: ws.path,
-          workspaceId: ws.workspaceId,
-          name: ws.name,
-          projectId: assigned?.id ?? null,
-          projectName: assigned?.name ?? null,
-          collectUsage,
-          source: ws.source,
-          todayMs: collectUsage ? rawTodayMs : 0,
-        };
-      })
-      .sort((a, b) => b.todayMs - a.todayMs || a.name.localeCompare(b.name));
+    const workspaces = await buildWorkspaceViews({
+      paseo,
+      state,
+      listedAgents,
+      today,
+      now,
+      timeTracker: this.timeTracker,
+    });
     const warnings: string[] = [];
     const storeWarn = this.store.currentWarning();
     if (storeWarn) warnings.push(storeWarn);
     const conflictWarn = await this.legacyConflictWarning();
     if (conflictWarn) warnings.push(conflictWarn);
-
-    const gw = this.resolveOpenCodexGateway(state);
-    const opencodexConnection = this.resolveOpenCodexConnection(state);
-    if (this.prefs.operatingMode === "opencodex" && opencodexConnection === "gateway") {
-      if (gw.url && (!this.opencodexTelemetry || Date.now() - this.opencodexTelemetry.at > OPENCODEX_STATUS_TTL_MS)) {
-        void this.refreshOpenCodexTelemetry(this.opencodexTelemetryRange).catch(() => undefined);
-      }
-    } else if (this.prefs.operatingMode === "opencodex") {
-      if (!this.opencodexTelemetry || Date.now() - this.opencodexTelemetry.at > OPENCODEX_STATUS_TTL_MS) {
-        void this.refreshOpenCodexTelemetry(this.opencodexTelemetryRange).catch(() => undefined);
-      }
-    } else if (!this.opencodexTelemetry || now - this.opencodexTelemetry.at > 30_000) {
-      const local = await readLocalOpenCodexTelemetry(this.opencodexTelemetryRange).catch(() => null);
-      this.opencodexTelemetry = { at: now, summary: local?.summary ?? null };
-    }
-    if (
-      this.prefs.operatingMode === "opencodex" &&
-      (!this.opencodexStatus || Date.now() - this.opencodexStatus.at > OPENCODEX_STATUS_TTL_MS)
-    ) {
-      void this.refreshOpenCodexStatus(false).catch(() => undefined);
-    }
-    const opencodexProfiles: OpenCodexProfile[] = state.opencodexProfiles.map((p) => ({
-      id: p.id,
-      name: p.name,
-      url: p.url,
-      hasApiKey: Boolean(
-        resolveBoundOpenCodexApiKey({
-          targetUrl: p.url,
-          key: p.apiKey,
-          keyOrigin: p.apiKeyOrigin,
-          fallbackUrl: p.url,
-        }),
-      ),
-    }));
+    const opencodexSlice = await this.opencodex.buildViewSlice(state, now);
 
     return {
       accounts,
@@ -1125,13 +689,7 @@ export class Service {
       projectGroups: state.projectGroups,
       workspaces,
       operatingMode: this.prefs.operatingMode,
-      opencodexConnection,
-      opencodexConfigured: this.prefs.operatingMode === "opencodex" && opencodexConnection === "gateway" && Boolean(gw.url),
-      opencodexProfiles,
-      activeOpencodexProfileId: gw.profileId,
-      opencodexModels: this.opencodexModels,
-      opencodexTelemetry: this.opencodexTelemetry?.summary ?? null,
-      opencodexStatus: this.opencodexStatus?.status ?? null,
+      ...opencodexSlice,
       cliEnvironment: this.cliManager.currentSummary(),
       syncStatus: this.syncClient.currentStatus({
         enabled: this.prefs.syncEnabled,
@@ -1327,108 +885,34 @@ export class Service {
     });
   }
 
-  async upsertProjectGroup(input: { id?: string; name: string; projectPaths?: string[] }): Promise<{ id: string }> {
-    const normalizedPaths = [...new Set((input.projectPaths ?? []).map((p) => normalizeFolder(p)))];
-    const { result } = await this.store.update((draft) => {
-      const id = input.id
-        ? draft.projectGroups.find((g) => g.id === input.id)?.id ?? input.id
-        : `grp_${randomUUID().slice(0, 8)}`;
-      // Ensure single-project ownership: strip newly claimed paths from all other projects.
-      for (const group of draft.projectGroups) {
-        if (group.id === id) continue;
-        group.projectPaths = group.projectPaths.filter(
-          (existingPath) => !normalizedPaths.some((claimed) => sameWorkspacePath(existingPath, claimed)),
-        );
-      }
-      const existing = draft.projectGroups.find((g) => g.id === id);
-      if (existing) {
-        existing.name = input.name.trim();
-        existing.projectPaths = normalizedPaths;
-        return existing.id;
-      }
-      draft.projectGroups.push({ id, name: input.name.trim(), projectPaths: normalizedPaths });
-      return id;
-    });
-    return { id: result };
+  upsertProjectGroup(input: { id?: string; name: string; projectPaths?: string[] }): Promise<{ id: string }> {
+    return upsertProjectGroup(this.store, input);
   }
 
-  async removeProjectGroup(groupId: string): Promise<void> {
-    await this.store.update((draft) => {
-      draft.projectGroups = draft.projectGroups.filter((g) => g.id !== groupId);
-    });
+  removeProjectGroup(groupId: string): Promise<void> {
+    return removeProjectGroup(this.store, groupId);
   }
 
-  async assignWorkspaceProject(input: {
+  assignWorkspaceProject(input: {
     path: string;
     workspaceId?: string | null;
     projectId: string | null;
     label?: string | null;
   }): Promise<void> {
-    const normalized = normalizeFolder(input.path);
-    await this.store.update((draft) => {
-      for (const group of draft.projectGroups) {
-        group.projectPaths = group.projectPaths.filter((p) => !sameWorkspacePath(p, normalized));
-      }
-      if (input.projectId !== null) {
-        const target = draft.projectGroups.find((g) => g.id === input.projectId);
-        if (!target) throw new Error("Project not found.");
-        target.projectPaths.push(normalized);
-      }
-      const existingRule = draft.workspaceSettings.find(
-        (r) => (input.workspaceId && r.workspaceId === input.workspaceId) || sameWorkspacePath(r.path, normalized),
-      );
-      if (!existingRule) {
-        draft.workspaceSettings.push({
-          path: normalized,
-          workspaceId: input.workspaceId ?? null,
-          collectUsage: true,
-          label: input.label ?? null,
-        });
-      } else {
-        if (!existingRule.workspaceId && input.workspaceId) existingRule.workspaceId = input.workspaceId;
-        if (!existingRule.label && input.label) existingRule.label = input.label;
-      }
-    });
+    return assignWorkspaceProject(this.store, input);
   }
 
-  async setWorkspaceCollection(input: {
+  setWorkspaceCollection(input: {
     path: string;
     workspaceId?: string | null;
     collectUsage: boolean;
     label?: string | null;
   }): Promise<void> {
-    const normalized = normalizeFolder(input.path);
-    await this.store.update((draft) => {
-      const existing = draft.workspaceSettings.find(
-        (r) => (input.workspaceId && r.workspaceId === input.workspaceId) || sameWorkspacePath(r.path, normalized),
-      );
-      if (existing) {
-        existing.path = normalized;
-        existing.collectUsage = input.collectUsage;
-        if (input.workspaceId !== undefined) existing.workspaceId = input.workspaceId ?? existing.workspaceId;
-        if (input.label !== undefined && input.label !== null) existing.label = input.label;
-      } else {
-        draft.workspaceSettings.push({
-          path: normalized,
-          workspaceId: input.workspaceId ?? null,
-          collectUsage: input.collectUsage,
-          label: input.label ?? null,
-        });
-      }
-    });
-    if (!input.collectUsage) {
-      await this.timeTracker.discardInFlightMatching({ path: normalized, workspaceId: input.workspaceId ?? null });
-    }
+    return setWorkspaceCollection(this.store, this.timeTracker, input);
   }
 
-  async removeWorkspaceRule(path: string): Promise<void> {
-    const normalized = normalizeFolder(path);
-    await this.store.update((draft) => {
-      draft.workspaceSettings = draft.workspaceSettings.filter((r) => !sameWorkspacePath(r.path, normalized));
-      for (const group of draft.projectGroups) {
-        group.projectPaths = group.projectPaths.filter((p) => !sameWorkspacePath(p, normalized));
-      }
-    });
+  removeWorkspaceRule(path: string): Promise<void> {
+    return removeWorkspaceRule(this.store, path);
   }
 
   async setFolders(paseo: PaseoApi, accountId: string, paths: string[]): Promise<ReopenSummary> {
@@ -1576,7 +1060,7 @@ export class Service {
       else summary.failed.push({ agentId, error: result.error });
     } else {
       const sourceAccountId = state.sessions[agentId]?.accountId ?? state.bindings[agentId]?.accountId ?? null;
-      const continuation = await this.continueWithReuse({
+      const continuation = await this.failover.continueWithReuse({
         paseo,
         sourceAgentId: agentId,
         sourceAccountId,
@@ -1595,150 +1079,8 @@ export class Service {
     return summary;
   }
 
-  async setAgentsAccount(
-    paseo: PaseoApi,
-    agentIds: string[],
-    accountId: string | null,
-  ): Promise<ReopenSummary & { skipped: Array<{ agentId: string; reason: string }> }> {
-    const out: ReopenSummary & { skipped: Array<{ agentId: string; reason: string }> } = {
-      reopened: [],
-      deferred: [],
-      failed: [],
-      continuedIn: null,
-      skipped: [],
-    };
-    for (const agentId of agentIds) {
-      try {
-        const res = await this.setAgentAccount(paseo, agentId, accountId);
-        out.reopened.push(...res.reopened);
-        out.deferred.push(...res.deferred);
-        out.failed.push(...res.failed);
-      } catch (error) {
-        out.skipped.push({ agentId, reason: describe(error) });
-      }
-    }
-    return out;
-  }
-
-  async forkAgent(paseo: PaseoApi, agentId: string, to?: string): Promise<{ agentId: string; title: string }> {
-    this.attach(paseo);
-    const refreshed = await paseo.agents.ref(agentId).refresh();
-    const source = refreshed?.agent;
-    if (!source) throw new Error("Agent not found.");
-    const providers = await this.families.resolve(paseo);
-    const sourceFamily = providers[source.provider];
-    const targetFamily = to
-      ? (FamilySchema.safeParse(to).data ?? (to === "antigravity" ? "agy" : undefined))
-      : sourceFamily
-        ? fallbackFamilies(sourceFamily, this.prefs.fallbackOrder)[0]
-        : (this.prefs.fallbackOrder[0] ?? "claude");
-    const targetProvider = targetFamily ? paseoProviderId(targetFamily) : (to ?? "claude");
-    const targetLabel = targetFamily ? FAMILY_LABEL[targetFamily] : familyLabel(targetProvider);
-
-    const state = await this.store.read();
-    const targetAccount = targetFamily
-      ? mostAvailable(state, targetFamily, (id) => this.usage.get(id), Date.now()) ?? defaultAccount(state, targetFamily)
-      : undefined;
-
-    const sourceModes = await paseo.providers.listModes(source.provider).then((r) => r.modes ?? []).catch(() => []);
-    const targetModes = await paseo.providers.listModes(targetProvider).then((r) => r.modes ?? []).catch(() => []);
-    const modeId = equivalentMode(sourceModes, source.currentModeId, targetModes) ?? undefined;
-
-    const continuation = await this.continueWithReuse({
-      paseo,
-      sourceAgentId: agentId,
-      sourceAccountId: state.sessions[agentId]?.accountId ?? state.bindings[agentId]?.accountId ?? null,
-      sourceProvider: source.provider,
-      targetAccountId: targetAccount?.id ?? null,
-      why: `continuing on ${targetLabel}`,
-      previous: sourceFamily ? FAMILY_LABEL[sourceFamily] : source.provider,
-      target: { provider: targetProvider, label: targetLabel, modeId },
-      bind: async (newId) => {
-        if (!targetAccount) return;
-        await this.store.update((draft) => {
-          draft.bindings[newId] = { accountId: targetAccount.id, source: "user", at: new Date().toISOString() };
-        });
-      },
-    });
-    return { agentId: continuation.agentId, title: continuation.title };
-  }
-
-  private async continueWithReuse(input: {
-    paseo: PaseoApi;
-    sourceAgentId: string;
-    sourceAccountId: string | null;
-    sourceProvider: string;
-    targetAccountId: string | null;
-    timeline?: readonly AgentTimelineItem[];
-    why: string;
-    previous?: string;
-    target?: { provider: string; label: string; modeId?: string };
-    bind(agentId: string): Promise<void>;
-  }) {
-    const state = await this.store.read();
-    const sourceLink = state.continuations.find((c) => c.agentId === input.sourceAgentId);
-    const taskId = sourceLink?.taskId ?? input.sourceAgentId;
-    const targetProvider = input.target?.provider ?? input.sourceProvider;
-    const sourceWorkspaceId = state.sessions[input.sourceAgentId]?.workspaceId ?? sourceLink?.workspaceId ?? null;
-    const targetModeId = input.target?.modeId ?? sourceLink?.modeId ?? null;
-
-    const existing = state.continuations.find(
-      (c) =>
-        c.taskId === taskId &&
-        c.agentId !== input.sourceAgentId &&
-        c.provider === targetProvider &&
-        c.accountId === input.targetAccountId &&
-        c.workspaceId === sourceWorkspaceId &&
-        (targetModeId === null || c.modeId === targetModeId),
-    );
-
-    const continuation = await continueInNewAgent({
-      paseo: input.paseo,
-      sourceAgentId: input.sourceAgentId,
-      timeline: input.timeline,
-      why: input.why,
-      previous: input.previous,
-      target: input.target,
-      bind: input.bind,
-      reuse: existing ? { agentId: existing.agentId, lastHandoffCount: existing.lastHandoffCount } : null,
-    });
-
-    const nowIso = new Date().toISOString();
-    await this.store.update((draft) => {
-      const upsertLink = (link: {
-        agentId: string;
-        accountId: string | null;
-        provider: string;
-        workspaceId: string | null;
-        modeId: string | null;
-        lastHandoffCount: number;
-      }) => {
-        const idx = draft.continuations.findIndex((c) => c.agentId === link.agentId);
-        const entry = { taskId, ...link, updatedAt: nowIso };
-        if (idx >= 0) draft.continuations[idx] = entry;
-        else draft.continuations.push(entry);
-      };
-      // Record both source and destination under the same `taskId` so bouncing back reuses source too.
-      upsertLink({
-        agentId: input.sourceAgentId,
-        accountId: input.sourceAccountId,
-        provider: input.sourceProvider,
-        workspaceId: continuation.workspaceId,
-        modeId: sourceLink?.modeId ?? null,
-        lastHandoffCount: continuation.handoffCount,
-      });
-      upsertLink({
-        agentId: continuation.agentId,
-        accountId: input.targetAccountId,
-        provider: continuation.provider,
-        workspaceId: continuation.workspaceId,
-        modeId: continuation.modeId,
-        lastHandoffCount: continuation.handoffCount,
-      });
-      // Keep the table bounded.
-      if (draft.continuations.length > 200) draft.continuations.splice(0, draft.continuations.length - 200);
-    });
-    return continuation;
+  forkAgent(paseo: PaseoApi, agentId: string, to?: string): Promise<{ agentId: string; title: string }> {
+    return this.failover.forkAgent(paseo, agentId, to);
   }
 
   // ------------------------------------------------------------------ Project Time Tracking RPCs
@@ -2022,258 +1364,34 @@ export class Service {
     await this.setAgentAccount(paseo, agentId, account.id).catch(() => undefined);
   }
 
-  private async recordSwitchRow(paseo: PaseoApi, agent: PluginHookAgent, row: SwitchRow): Promise<void> {
-    await this.activity.add(agent.id, agent.title, row).catch(() => undefined);
-    await paseo.agents
-      .ref(agent.id)
-      .timeline.append({ id: randomUUID(), type: "plugin", kind: SWITCH_ROW_KIND, version: SWITCH_ROW_VERSION, data: row })
-      .catch(() => undefined);
+  testOpenCodexGateway(url: string, apiKey?: string, profileId?: string) {
+    return this.opencodex.testGateway(url, apiKey, profileId);
   }
 
-  private effectivePreferenceApiKey(targetUrl: string): string {
-    const key = this.prefs.opencodexApiKey.trim();
-    if (!key) return "";
-    const targetOrigin = openCodexGatewayOrigin(targetUrl);
-    if (!targetOrigin) return "";
-    const boundOrigin = openCodexGatewayOrigin(this.prefs.opencodexApiKeyOrigin) ?? this.prefsKeyOrigin;
-    return boundOrigin === targetOrigin ? key : "";
-  }
-
-  private resolveOpenCodexGateway(state: StoredState): { profileId: string | null; url: string; apiKey: string } {
-    if (state.activeOpencodexProfileId) {
-      const found = state.opencodexProfiles.find((p) => p.id === state.activeOpencodexProfileId);
-      if (found) {
-        return {
-          profileId: found.id,
-          url: found.url.trim(),
-          apiKey: resolveBoundOpenCodexApiKey({
-            targetUrl: found.url,
-            key: found.apiKey,
-            keyOrigin: found.apiKeyOrigin,
-            fallbackUrl: found.url,
-          }),
-        };
-      }
-    }
-    const url = this.prefs.opencodexUrl.trim();
-    return {
-      profileId: null,
-      url,
-      apiKey: this.effectivePreferenceApiKey(url),
-    };
-  }
-
-  private resolveOpenCodexConnection(state: StoredState): OpenCodexConnectionMode {
-    const gw = this.resolveOpenCodexGateway(state);
-    return resolveOpenCodexConnectionMode(this.prefs.opencodexConnection, Boolean(gw.url));
-  }
-
-  async testOpenCodexGateway(
-    url: string,
-    apiKey?: string,
-    profileId?: string,
-  ): Promise<{ ok: true; modelCount: number; models: OpenCodexModelItem[] }> {
-    const normalized = normalizeOpenCodexUrl(url);
-    let key: string;
-    if (apiKey !== undefined) {
-      key = apiKey.trim();
-    } else if (profileId) {
-      const state = await this.store.read();
-      const profile = state.opencodexProfiles.find((p) => p.id === profileId);
-      if (!profile) throw new Error("OpenCodex profile not found.");
-      if (openCodexGatewayOrigin(profile.url) !== normalized.origin) {
-        throw new Error("Gateway URL origin does not match the selected OpenCodex profile.");
-      }
-      key = resolveBoundOpenCodexApiKey({
-        targetUrl: normalized.root,
-        key: profile.apiKey,
-        keyOrigin: profile.apiKeyOrigin,
-        fallbackUrl: profile.url,
-      });
-    } else {
-      key = this.effectivePreferenceApiKey(normalized.root);
-    }
-    const models = await fetchOpenCodexModels(normalized.root, key || undefined, this.fetchImpl);
-    this.opencodexModels = models;
-    return { ok: true, modelCount: models.length, models };
-  }
-
-  async upsertOpenCodexProfile(input: {
+  upsertOpenCodexProfile(input: {
     id?: string;
     name: string;
     url: string;
     apiKey?: string;
     activate?: boolean;
-  }): Promise<{ profile: OpenCodexProfile }> {
-    const cleanName = input.name.trim();
-    if (!cleanName) throw new Error("Profile name is required.");
-    const normalized = normalizeOpenCodexUrl(input.url);
-    const { result: stored } = await this.store.update((draft) => {
-      const existing = input.id ? draft.opencodexProfiles.find((p) => p.id === input.id) : undefined;
-      if (existing) {
-        const prevOrigin = openCodexGatewayOrigin(existing.apiKeyOrigin ?? existing.url);
-        existing.name = cleanName;
-        existing.url = normalized.root;
-        if (input.apiKey !== undefined) {
-          existing.apiKey = input.apiKey.trim();
-          existing.apiKeyOrigin = existing.apiKey ? normalized.origin : undefined;
-        } else if (prevOrigin !== normalized.origin) {
-          existing.apiKey = "";
-          existing.apiKeyOrigin = undefined;
-        } else {
-          existing.apiKeyOrigin = existing.apiKey.trim() ? normalized.origin : undefined;
-        }
-        if (input.activate) draft.activeOpencodexProfileId = existing.id;
-        return existing;
-      }
-      const resolvedKey =
-        input.apiKey !== undefined ? input.apiKey.trim() : this.effectivePreferenceApiKey(normalized.root);
-      const created = {
-        id: `ocx-${randomUUID().slice(0, 8)}`,
-        name: cleanName,
-        url: normalized.root,
-        apiKey: resolvedKey,
-        ...(resolvedKey ? { apiKeyOrigin: normalized.origin } : {}),
-      };
-      draft.opencodexProfiles.push(created);
-      if (input.activate !== false) draft.activeOpencodexProfileId = created.id;
-      return created;
-    });
-    this.opencodexModels = [];
-    this.opencodexStatus = null;
-    this.opencodexTelemetry = null;
-    return {
-      profile: {
-        id: stored.id,
-        name: stored.name,
-        url: stored.url,
-        hasApiKey: Boolean(
-          resolveBoundOpenCodexApiKey({
-            targetUrl: stored.url,
-            key: stored.apiKey,
-            keyOrigin: stored.apiKeyOrigin,
-            fallbackUrl: stored.url,
-          }),
-        ),
-      },
-    };
+  }) {
+    return this.opencodex.upsertProfile(input);
   }
 
-  async removeOpenCodexProfile(profileId: string): Promise<void> {
-    await this.store.update((draft) => {
-      draft.opencodexProfiles = draft.opencodexProfiles.filter((p) => p.id !== profileId);
-      if (draft.activeOpencodexProfileId === profileId) {
-        draft.activeOpencodexProfileId = null;
-      }
-    });
-    this.opencodexModels = [];
-    this.opencodexStatus = null;
-    this.opencodexTelemetry = null;
+  removeOpenCodexProfile(profileId: string): Promise<void> {
+    return this.opencodex.removeProfile(profileId);
   }
 
-  async setActiveOpenCodexProfile(profileId: string | null): Promise<void> {
-    await this.store.update((draft) => {
-      if (profileId === null) {
-        draft.activeOpencodexProfileId = null;
-        return;
-      }
-      const found = draft.opencodexProfiles.find((p) => p.id === profileId);
-      if (!found) throw new Error("OpenCodex profile not found.");
-      draft.activeOpencodexProfileId = found.id;
-    });
-    this.opencodexModels = [];
-    this.opencodexStatus = null;
-    this.opencodexTelemetry = null;
+  setActiveOpenCodexProfile(profileId: string | null): Promise<void> {
+    return this.opencodex.setActiveProfile(profileId);
   }
 
-  async refreshOpenCodexTelemetry(
-    range: OpenCodexRange = this.opencodexTelemetryRange,
-  ): Promise<{ summary: OpenCodexTelemetrySummary | null; models: OpenCodexModelItem[] }> {
-    this.opencodexTelemetryRange = range;
-    const state = await this.store.read();
-    const connection = this.resolveOpenCodexConnection(state);
-    const gw = this.resolveOpenCodexGateway(state);
-    if (connection === "gateway") {
-      let remoteSummary: OpenCodexTelemetrySummary | null = null;
-      if (gw.url) {
-        try {
-          this.opencodexModels = await fetchOpenCodexModels(gw.url, gw.apiKey, this.fetchImpl);
-        } catch {
-          // Keep previously cached models or empty list when gateway is unreachable.
-        }
-        remoteSummary = await fetchOpenCodexUsage(gw.url, gw.apiKey, range, this.fetchImpl);
-      }
-      this.opencodexTelemetry = { at: Date.now(), summary: remoteSummary };
-      return { summary: remoteSummary, models: this.opencodexModels };
-    }
-    const localPromise = readLocalOpenCodexTelemetry(range).catch(() => null);
-    if (this.prefs.operatingMode === "opencodex") {
-      const { command, env } = this.cliManager.resolveToolExecution("ocx");
-      const [local, cliSummary] = await Promise.all([
-        localPromise,
-        fetchLocalOpenCodexCliUsage({
-          command,
-          env,
-          range,
-          ...(this.cliRunner ? { runner: this.cliRunner } : {}),
-        }).catch(() => null),
-      ]);
-      const summary = mergeLocalOpenCodexTelemetry(cliSummary, local?.summary ?? null);
-      this.opencodexTelemetry = { at: Date.now(), summary };
-      return { summary, models: this.opencodexModels };
-    }
-    const local = await localPromise;
-    const summary = local?.summary ?? null;
-    this.opencodexTelemetry = { at: Date.now(), summary };
-    return { summary, models: this.opencodexModels };
+  refreshOpenCodexTelemetry(range?: OpenCodexRange) {
+    return this.opencodex.refreshTelemetry(range);
   }
 
-  async refreshOpenCodexStatus(forceRefresh = false): Promise<OpenCodexRuntimeStatus> {
-    if (!forceRefresh && this.opencodexStatusInflight) {
-      return this.opencodexStatusInflight;
-    }
-    const task = (async () => {
-      const state = await this.store.read();
-      const connection = this.resolveOpenCodexConnection(state);
-      if (connection === "gateway") {
-        const gw = this.resolveOpenCodexGateway(state);
-        if (!gw.url) {
-          const empty = mergeRemoteOpenCodexRuntimeStatus({
-            url: "",
-            reachable: false,
-            error: null,
-          });
-          this.opencodexStatus = { at: Date.now(), status: empty };
-          return empty;
-        }
-        const probed = await probeRemoteOpenCodexGateway({
-          url: gw.url,
-          apiKey: gw.apiKey,
-          fetchImpl: this.fetchImpl,
-        });
-        if (probed.models !== null) {
-          this.opencodexModels = probed.models;
-        }
-        this.opencodexStatus = { at: Date.now(), status: probed.status };
-        return probed.status;
-      }
-
-      const { command, env } = this.cliManager.resolveToolExecution("ocx");
-      const status = await probeOpenCodexRuntime({
-        command,
-        env,
-        refresh: forceRefresh,
-        ...(this.cliRunner ? { runner: this.cliRunner } : {}),
-      });
-      this.opencodexStatus = { at: Date.now(), status };
-      return status;
-    })().finally(() => {
-      if (this.opencodexStatusInflight === task) {
-        this.opencodexStatusInflight = null;
-      }
-    });
-    this.opencodexStatusInflight = task;
-    return task;
+  refreshOpenCodexStatus(forceRefresh = false) {
+    return this.opencodex.refreshStatus(forceRefresh);
   }
 
   async scanCliTools(): Promise<CliEnvironmentSummary> {
@@ -2327,35 +1445,6 @@ export class Service {
     await sendAlert(url, title, message).catch((error: unknown) => {
       console.warn("[paseo-pulse] alert webhook failed:", describe(error));
     });
-  }
-}
-
-function openCodexEnvPatch(family: Family, url: string, apiKey: string): Record<string, string | null> {
-  let normalized: { root: string; v1: string };
-  try {
-    normalized = normalizeOpenCodexUrl(url);
-  } catch {
-    return {};
-  }
-  switch (family) {
-    case "claude":
-      return {
-        ANTHROPIC_BASE_URL: normalized.root,
-        ...(apiKey ? { ANTHROPIC_AUTH_TOKEN: apiKey, ANTHROPIC_API_KEY: apiKey } : {}),
-      };
-    case "codex":
-      return {
-        OPENAI_BASE_URL: normalized.v1,
-        ...(apiKey ? { OPENAI_API_KEY: apiKey } : {}),
-      };
-    case "grok":
-      return {
-        OPENAI_BASE_URL: normalized.v1,
-        ...(apiKey ? { XAI_API_KEY: apiKey } : {}),
-      };
-    case "agy":
-      // Policy guardrail: never touch Antigravity official CLI login.
-      return {};
   }
 }
 

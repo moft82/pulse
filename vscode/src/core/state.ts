@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { AccountKindSchema, AccountPrioritySchema, FAMILIES, FamilySchema, ProjectGroupSchema, UsageSchema, type Family, type ProjectGroup, type Usage } from "../../../shared/model";
+import { AccountKindSchema, AccountPrioritySchema, FAMILIES, FamilySchema, ProjectGroupSchema, UsageSchema, type Family, type Usage } from "../../../shared/model";
 import { policyOf } from "../../../shared/policy";
 import { Mutex, readJson, writeJsonAtomic } from "./json-file";
 import { normalizePath, paseoCandidateDirs, statePath, usageCachePath } from "./paths";

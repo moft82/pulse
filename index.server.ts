@@ -29,7 +29,6 @@ import {
   setAccountPriority,
   setActiveOpenCodexProfile,
   setAgentAccount,
-  setAgentsAccount,
   setDefaultAccount,
   setWorkspaceCollection,
   signOutAccount,
@@ -193,7 +192,6 @@ export default function contribute(server: PluginServerContext) {
   server.handle(setAccountFolders, ({ accountId, paths }, { paseo }) => service.setFolders(paseo, accountId, paths));
   server.handle(setAccountEnabled, ({ accountId, enabled }, { paseo }) => service.setAccountEnabled(paseo, accountId, enabled));
   server.handle(setAgentAccount, ({ agentId, accountId }, { paseo }) => service.setAgentAccount(paseo, agentId, accountId));
-  server.handle(setAgentsAccount, ({ agentIds, accountId }, { paseo }) => service.setAgentsAccount(paseo, agentIds, accountId));
   server.handle(forkAgent, ({ agentId, to }, { paseo }) => service.forkAgent(paseo, agentId, to));
   server.handle(testAlert, async ({ url }) => {
     await sendAlert(url, "Test alert", "Alerts from paseo-pulse arrive here.");

@@ -72,19 +72,6 @@ export function formatAge(at: string, now: number = Date.now()): string {
   return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
-export function usageSummary(account: AccountView, now: number = Date.now()): string | null {
-  if (account.status === "disabled") return "Disabled for now";
-  if (account.status === "limited") {
-    const reset = formatResetIn(account.limitedUntil, now);
-    return reset ? `Limit reached · resets ${reset}` : "Limit reached";
-  }
-  const peak = account.usage ? peakUsage(account.usage.windows) : null;
-  if (!peak) return null;
-  const reset = formatResetIn(peak.resetsAt, now);
-  const base = `${formatPercent(peak.usedPercent)} of ${peak.label.toLowerCase()} used`;
-  return reset ? `${base} · resets ${reset}` : base;
-}
-
 export function roomLeft(account: Pick<AccountView, "status" | "usage">): number | null {
   if (account.status === "limited") return 0;
   if (account.status !== "ready") return null;
@@ -99,17 +86,6 @@ export function roomTone(account: Pick<AccountView, "status" | "usage">): RoomTo
   const left = roomLeft(account);
   if (left === null) return "unknown";
   return left <= 5 ? "out" : left < 30 ? "low" : "room";
-}
-
-export function nextRefill(account: Pick<AccountView, "status" | "usage" | "limitedUntil">, now: number = Date.now()): string | null {
-  if (account.status === "limited") return formatResetIn(account.limitedUntil, now);
-  const peak = account.usage ? peakUsage(account.usage.windows) : null;
-  return peak ? formatResetIn(peak.resetsAt, now) : null;
-}
-
-export function usedOf(account: Pick<AccountView, "status" | "usage">): number | null {
-  const left = roomLeft(account);
-  return left === null ? null : 100 - left;
 }
 
 export function folderName(path: string): string {

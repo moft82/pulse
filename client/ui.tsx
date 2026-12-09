@@ -324,6 +324,50 @@ export function SegmentedTabs<Id extends string>({
   );
 }
 
+export function Checkbox({
+  theme,
+  checked,
+  disabled = false,
+  accessibilityLabel,
+  onToggle,
+}: {
+  theme: Theme;
+  checked: boolean;
+  disabled?: boolean;
+  accessibilityLabel?: string;
+  onToggle(next: boolean): void;
+}) {
+  const c = theme.colors;
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ checked, disabled }}
+      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+      disabled={disabled}
+      onPress={() => onToggle(!checked)}
+      style={({ pressed }) => ({
+        opacity: disabled ? 0.45 : pressed ? 0.75 : 1,
+      })}
+    >
+      <View
+        style={{
+          width: 18,
+          height: 18,
+          borderRadius: 5,
+          borderWidth: 1.5,
+          alignItems: "center",
+          justifyContent: "center",
+          borderColor: checked ? c.accent : c.border,
+          backgroundColor: checked ? c.accent : c.surface0,
+        }}
+      >
+        {checked ? <Icon name="Check" size={12} color={c.accentForeground} /> : null}
+      </View>
+    </Pressable>
+  );
+}
+
 /** Consistent right-aligned modal footer row. */
 export function ModalFooter({ children }: { children: ReactNode }) {
   return (

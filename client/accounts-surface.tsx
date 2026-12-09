@@ -4,8 +4,6 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { formatDurationMs } from "../shared/format";
 import { AccountsTab } from "./accounts-tab";
-import { ActivityTab } from "./activity-tab";
-import { AgentsTab } from "./agents-tab";
 import { OverviewTab } from "./overview-tab";
 import { ProjectsTab } from "./projects-tab";
 import { QuickSettingsModal } from "./quick-settings-modal";
@@ -14,9 +12,9 @@ import { TimeTab } from "./time-tab";
 import { messages } from "./translations";
 import { Badge, Button, Card, SegmentedTabs, TABULAR_NUMS, useText } from "./ui";
 
-type TabId = "accounts" | "overview" | "time" | "projects" | "agents" | "activity";
+type TabId = "accounts" | "overview" | "time" | "projects";
 
-const VALID_TABS: readonly TabId[] = ["accounts", "overview", "time", "projects", "agents", "activity"];
+const VALID_TABS: readonly TabId[] = ["accounts", "overview", "time", "projects"];
 
 export function AccountsSurface({
   theme,
@@ -37,12 +35,19 @@ export function AccountsSurface({
   }, [store]);
 
   const isOpenCodex = state?.operatingMode === "opencodex";
+  const activeTab: TabId = isOpenCodex
+    ? tab === "accounts"
+      ? "overview"
+      : tab
+    : tab === "overview"
+      ? "accounts"
+      : tab;
 
   useEffect(() => {
-    if (isOpenCodex && (tab === "accounts" || tab === "agents")) {
-      setTab("overview");
+    if (activeTab !== tab) {
+      setTab(activeTab);
     }
-  }, [isOpenCodex, tab]);
+  }, [activeTab, tab]);
 
   if (!state && !error) return <Loading />;
 
@@ -51,15 +56,11 @@ export function AccountsSurface({
         { id: "overview", label: t("tabOverview"), icon: "LayoutDashboard" },
         { id: "time", label: t("tabTime"), icon: "Clock" },
         { id: "projects", label: t("tabProjects"), icon: "FolderGit2" },
-        { id: "activity", label: t("tabActivity"), icon: "Activity" },
       ]
     : [
         { id: "accounts", label: t("tabAccounts"), icon: "Users", count: state?.accounts.length },
-        { id: "overview", label: t("tabOverview"), icon: "LayoutDashboard" },
         { id: "time", label: t("tabTime"), icon: "Clock" },
         { id: "projects", label: t("tabProjects"), icon: "FolderGit2" },
-        { id: "agents", label: t("tabAgents"), icon: "Bot", count: state?.agents.length },
-        { id: "activity", label: t("tabActivity"), icon: "Activity" },
       ];
 
   const syncAll = async () => {
@@ -109,7 +110,7 @@ export function AccountsSurface({
         </View>
       </View>
 
-      <SegmentedTabs<TabId> theme={theme} variant="subtle" value={tab} options={tabs} onChange={setTab} />
+      <SegmentedTabs<TabId> theme={theme} variant="subtle" value={activeTab} options={tabs} onChange={setTab} />
 
       {error ? (
         <Card theme={theme}>
@@ -118,18 +119,14 @@ export function AccountsSurface({
       ) : null}
 
       {state ? (
-        tab === "overview" ? (
+        activeTab === "overview" ? (
           <OverviewTab theme={theme} state={state} store={store} onNavigate={setTab} />
-        ) : tab === "accounts" ? (
+        ) : activeTab === "accounts" ? (
           <AccountsTab theme={theme} state={state} store={store} />
-        ) : tab === "time" ? (
+        ) : activeTab === "time" ? (
           <TimeTab theme={theme} store={store} />
-        ) : tab === "projects" ? (
-          <ProjectsTab theme={theme} state={state} store={store} />
-        ) : tab === "agents" ? (
-          <AgentsTab theme={theme} state={state} store={store} />
         ) : (
-          <ActivityTab theme={theme} state={state} />
+          <ProjectsTab theme={theme} state={state} store={store} />
         )
       ) : null}
 
