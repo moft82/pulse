@@ -6,7 +6,6 @@
 - **Live Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload, parses `~/.claude/projects` & `~/.codex/sessions` locally in browser)
 - **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npm i -g https://github.com/moft82/pulse/releases/download/v0.4.0/moft82-pulse-local-0.4.0.tgz && pulse-local` runs on `http://127.0.0.1:4290` (strictly loopback-only) and auto-scans Claude, Codex, OpenCodex, Paseo, and VS Code telemetry plus Prometheus `/metrics` & `/api/logs`
 - **Repository**: https://github.com/moft82/pulse (`v0.4.0`)
-- **Repository**: https://github.com/moft82/pulse (`v0.3.0`)
 - **Paseo Plugin Marketplace**: https://paseo.sh/plugins/moft82/pulse
 - **VS Code / IDE Releases**: https://github.com/moft82/pulse/releases
 - **Author**: moft82 (`dmg04023@gmail.com`)
