@@ -2,6 +2,20 @@
 
 All notable changes to **Pulse AI** (`paseo-pulse`, `pulse-vscode`, and `@moft82/pulse-local`) will be documented in this file.
 
+## [0.4.0] - 2026-12-16
+
+### Added
+- **Multi-Host Machine Identity Badge**: Displays an OS + hostname badge across Paseo Pulse tabs and sidebar cards when connected to multiple or remote Paseo hosts.
+- **Turn Telemetry Logs, Prometheus `/metrics`, & OpenTelemetry OTLP/HTTP Export**: Added a filterable turn-level telemetry log viewer, sanitized Prometheus `/metrics` & `/api/logs` endpoints on the local web server, and an opt-in OTLP/HTTP exporter using OpenTelemetry GenAI semantic conventions with redirect rejection and origin-bound headers.
+- **Personal Hourly & Weekly Usage + Streaming Local Session Scanner**: Added calendar-week (`week`) and hourly (`byHour` / `recentHours`) breakdowns separating non-cached **Actual Tokens** from **Cached Tokens**, backed by a lossless streaming scanner for `~/.claude/projects`, `~/.codex/sessions`, and `~/.opencodex/usage.jsonl` with `mtime+size` and `realpath` deduplication.
+- **Per-Machine Quota Share Attribution**: Shows this machine's contribution inside 5-hour and weekly quota limits via dual-segment progress bars and 5 attribution tiers (`none`, `gateway_share`, `synced_devices`, `tracked_delta`, `local_only`).
+- **Workspace Project Assignment & Collection Policies**: Added per-workspace project linking (including checkbox assignment modal) and independent parent/child workspace collection toggles showing real workspace display names.
+- **OpenCodex Per-Provider Quotas & Antigravity Scheduling**: Added OpenCodex per-provider quota breakdown cards and opt-in 30-minute Antigravity (`agy`) auto-refresh alongside manual Refresh.
+- **Multi-Account Sync Fingerprinting & Shared-Account Peer Usage**: Added deterministic privacy-safe `accountKey` (`acct:<16-hex>`) matching across devices, one-time token/`accountKey` backfill on push, and anonymized team peer quota share lookup (`/v1/sync/peer-usage`) kept strictly out of personal Time reports.
+
+### Changed
+- **Unified 3-Tab Paseo UI**: Consolidated the Paseo Pulse interface into 3 streamlined tabs (**Accounts**, **Projects**, **Time**) and modularized workspace & service internals.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

@@ -94,7 +94,7 @@ export class OtelExporter {
 
   constructor(options: { fetchImpl?: typeof fetch; appVersion?: string } = {}) {
     this.fetchImpl = options.fetchImpl ?? fetch;
-    this.appVersion = options.appVersion ?? "0.3.0";
+    this.appVersion = options.appVersion ?? "0.4.0";
   }
 
   currentStatus(input: { enabled: boolean; endpoint: string; serviceName: string }): OtelStatus {

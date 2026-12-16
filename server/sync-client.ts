@@ -383,7 +383,7 @@ export class SyncClient {
     this.devicePathFn = options.devicePath ?? syncDevicePath;
     this.cachePathFn = options.cachePath ?? syncCachePath;
     this.fetchImpl = options.fetchImpl ?? fetch;
-    this.appVersion = options.appVersion ?? "0.3.0";
+    this.appVersion = options.appVersion ?? "0.4.0";
     this.defaultDeviceLabel = options.defaultDeviceLabel ?? (hostname().trim() || "Paseo Host");
   }
 
