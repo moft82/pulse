@@ -211,7 +211,6 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         terminal: "Terminal",
         pin: "Pin Folder",
         manualOnly: "Manual only",
-        contextOnly: "Context only",
         export: "Export",
         ocxCard: "OpenCodex Gateway & Telemetry",
         ocxTest: "Test & Load Models",
@@ -250,7 +249,6 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         terminal: "터미널",
         pin: "폴더 고정",
         manualOnly: "수동 조회",
-        contextOnly: "컨텍스트 분리",
         export: "내보내기",
         ocxCard: "OpenCodex 게이트웨이 · 텔레메트리",
         ocxTest: "연결 테스트 · 모델 조회",
@@ -289,7 +287,6 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         terminal: "ターミナル",
         pin: "フォルダ固定",
         manualOnly: "手動更新",
-        contextOnly: "分離専用",
         export: "出力",
         ocxCard: "OpenCodex ゲートウェイ・テレメトリ",
         ocxTest: "接続テスト・モデル取得",
@@ -328,7 +325,6 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
         terminal: "终端",
         pin: "绑定目录",
         manualOnly: "手动刷新",
-        contextOnly: "仅隔离",
         export: "导出",
         ocxCard: "OpenCodex 网关与遥测",
         ocxTest: "测试连接并获取模型",
@@ -580,7 +576,6 @@ export class PulseDashboardViewProvider implements vscode.WebviewViewProvider {
           const activeId = snap.state.activeByFamily[fam];
           body += '<div class="card"><div class="row"><span class="title">' + LABELS[fam] + '</span><div class="row">';
           if (fam === "agy") body += '<span class="badge warn">' + t.manualOnly + '</span>';
-          if (fam === "grok") body += '<span class="badge warn">' + t.contextOnly + '</span>';
           body += '<button class="btn" data-action="openTerminal" data-family="' + fam + '">' + t.terminal + '</button></div></div>';
 
           for (const acc of list) {

@@ -110,3 +110,32 @@ export const EMPTY_CLI_ENVIRONMENT: CliEnvironmentSummary = {
   jobs: [],
   scannedAt: null,
 };
+
+const SEMVER_EXTRACT_RE =
+  /(?:^|[\s/(@v])v?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?=$|[\s),+\]])/i;
+const SEMVER_FALLBACK_RE = /v?(\d+\.\d+(?:\.\d+)?)/i;
+
+/**
+ * Extract only the numeric version (e.g. "2.1.347") from raw CLI version output
+ * such as "2.1.347 (Claude Code)", "codex-cli 0.177.4", or "grok 1.0.112 (87734434fd21) [stable]".
+ */
+export function formatVersionNumber(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = SEMVER_EXTRACT_RE.exec(trimmed) ?? SEMVER_FALLBACK_RE.exec(trimmed);
+  if (match?.[1]) return match[1];
+  return trimmed.replace(/^v(?=\d)/i, "");
+}
+
+/** Pick the preferred executable update option (recommended first, otherwise first executable). */
+export function pickExecutableUpdateOption(
+  tool: Pick<CliToolStatus, "updateOptions"> | null | undefined,
+): CliInstallOption | null {
+  if (!tool?.updateOptions?.length) return null;
+  return (
+    tool.updateOptions.find((option) => option.executable && option.recommended) ??
+    tool.updateOptions.find((option) => option.executable) ??
+    null
+  );
+}

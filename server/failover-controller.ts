@@ -69,7 +69,7 @@ export class FailoverController {
     const policy = policyOf(family);
     const adapter = this.deps.adapters[family];
 
-    // Policy check: for agy & grok, NEVER auto-switch to another account in the same family.
+    // Policy check: for single-account / non-failover families (e.g. agy), NEVER auto-switch to another account in the same family.
     if (!policy.supportsSameFamilyFailover) {
       if (reason === "limit" && prefs.forkOtherProvider && policy.supportsCrossProviderFork) {
         await this.tryCrossProviderFork(paseo, agent, current, resetsAt, detail, timeline, now);

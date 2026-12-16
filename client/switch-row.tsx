@@ -4,8 +4,10 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { formatResetIn } from "../shared/format";
 import { FAMILY_LABEL, fallbackFamilies, familyLabel } from "../shared/model";
+import { resolveProviderIconId } from "../shared/provider-icons";
 import { forkAgent } from "../shared/rpc";
 import type { SwitchRow } from "../shared/timeline";
+import { ProviderIcon } from "./provider-icon";
 import { describe, useStore, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Badge, Button, Card, useText } from "./ui";
@@ -49,6 +51,9 @@ export function SwitchRowView({ theme, agentId, item, store }: PluginTimelineIte
   return (
     <Card theme={theme} padding={10}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        {resolveProviderIconId(data.family) ? (
+          <ProviderIcon id={resolveProviderIconId(data.family)!} size={14} theme={theme} />
+        ) : null}
         <Badge theme={theme} label={FAMILY_LABEL[data.family]} tone="accent" />
         <Badge theme={theme} label={data.reason === "policy_blocked" ? "Policy limit" : data.outcome} tone={tone} />
         <Text style={text.strong}>

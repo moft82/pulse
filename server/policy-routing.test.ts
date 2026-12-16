@@ -1,12 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Family } from "../shared/model";
 import { FAMILY_POLICY } from "../shared/policy";
+import type { FamilyAdapter } from "./adapters/adapter";
 import { AgyAdapter, parseAgyUsageJson } from "./adapters/agy";
 import { extractGrokTokenFromAuth, parseGrokBilling } from "./adapters/grok";
 import { FailoverGuard } from "./failover";
 import { chooseAccount } from "./routing";
-import { emptyState, newAccount } from "./state";
+import { Service } from "./service";
+import { MAIN_ACCOUNT_ID, StateStore, emptyState, newAccount } from "./state";
 
-describe("Policy guardrails (agy & grok vs claude & codex)", () => {
+describe("Policy guardrails (agy vs claude, codex, & grok)", () => {
   it("enforces vendor policy flags strictly", () => {
     expect(FAMILY_POLICY.claude.supportsMultiAccount).toBe(true);
     expect(FAMILY_POLICY.claude.supportsSameFamilyFailover).toBe(true);
@@ -19,21 +25,23 @@ describe("Policy guardrails (agy & grok vs claude & codex)", () => {
     expect(FAMILY_POLICY.agy.refreshPolicy).toBe("manual");
 
     expect(FAMILY_POLICY.grok.supportsMultiAccount).toBe(true);
-    expect(FAMILY_POLICY.grok.supportsBalancing).toBe(false);
-    expect(FAMILY_POLICY.grok.supportsSameFamilyFailover).toBe(false);
+    expect(FAMILY_POLICY.grok.supportsBalancing).toBe(true);
+    expect(FAMILY_POLICY.grok.supportsSameFamilyFailover).toBe(true);
     expect(FAMILY_POLICY.grok.supportsFolderPinning).toBe(true);
+    expect(FAMILY_POLICY.grok.policyNote).toBeNull();
   });
 
-  it("never auto-rotates Grok accounts on limit, while honoring explicit folder separation", () => {
+  it("automatically routes Grok around a limited account while honoring explicit folder pinning", () => {
     const state = emptyState();
     const now = Date.UTC(2026, 11, 1, 10, 0, 0);
     const personal = newAccount({ id: "grok-main", family: "grok", kind: "main", home: null, label: "Personal Grok" });
     personal.limitedUntil = new Date(now + 3_600_000).toISOString();
+    const backup = newAccount({ id: "grok-backup", family: "grok", kind: "managed", home: "/tmp/grok-backup", label: "Backup Grok" });
     const work = newAccount({ id: "grok-work", family: "grok", kind: "managed", home: "/tmp/grok-work", label: "Client Grok" });
-    state.accounts.push(personal, work);
+    state.accounts.push(personal, backup, work);
     state.folders.push({ path: "/work/client-a", accountId: work.id });
 
-    // Outside client folder: personal is limited, but Grok MUST NOT auto-failover to work!
+    // Outside pinned folder: personal is limited, so Grok auto-routes to unpinned backup (keeping work reserved).
     const decisionOutside = chooseAccount(state, {
       agentId: "ag-1",
       family: "grok",
@@ -41,14 +49,15 @@ describe("Policy guardrails (agy & grok vs claude & codex)", () => {
       reason: "create",
       now,
       autoSwitch: true,
-      balanceNewAgents: true,
+      balanceNewAgents: false,
       portable: true,
       usageOf: () => undefined,
     });
-    expect(decisionOutside?.account.id).toBe("grok-main");
-    expect(decisionOutside?.skipped).toBeNull();
+    expect(decisionOutside?.account.id).toBe("grok-backup");
+    expect(decisionOutside?.skipped?.account.id).toBe("grok-main");
+    expect(decisionOutside?.skipped?.why).toBe("limited");
 
-    // Inside client folder: explicit folder context isolation routes cleanly to work profile.
+    // Inside pinned folder: explicit folder pinning still selects the pinned work profile.
     const decisionWork = chooseAccount(state, {
       agentId: "ag-2",
       family: "grok",
@@ -169,5 +178,124 @@ describe("FailoverGuard", () => {
     expect(guard.allows("a1", "acc-1", "turn-2", t0 + 60_000)).toBe(false);
     // Moving forward to acc-3 on a new turn is allowed
     expect(guard.allows("a1", "acc-3", "turn-2", t0 + 60_000)).toBe(true);
+  });
+});
+
+describe("Service main CLI login discovery", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    while (tempDirs.length > 0) {
+      await rm(tempDirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  function makeStubAdapter(
+    family: Family,
+    identityFn: () => ReturnType<FamilyAdapter["identity"]>,
+  ): FamilyAdapter {
+    return {
+      family,
+      portable: true,
+      usageSpacingMs: 60_000,
+      available: async () => ({ ok: true, detail: null }),
+      prepareHome: async () => undefined,
+      env: async () => ({}),
+      identity: identityFn,
+      usage: async () => ({
+        fetchedAt: new Date().toISOString(),
+        windows: [],
+        error: null,
+        cached: false,
+        resets: null,
+        extra: null,
+      }),
+      redeemReset: async () => ({ outcome: "none" as const, message: "", left: null }),
+      login: async () => {
+        throw new Error("unused");
+      },
+      logout: async () => undefined,
+      detectLimit: () => null,
+      detectSignOut: () => null,
+    };
+  }
+
+  it("skips phantom signed-out CLI login slots for multi-account providers, cleans untouched ghosts, and registers active logins", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "paseo-main-discovery-"));
+    tempDirs.push(dir);
+    const store = new StateStore(() => join(dir, "state.json"));
+
+    // Seed:
+    // - grok-main: untouched signed-out ghost without identity/bindings (should be removed)
+    // - claude-main: previously identified signed-out main account (should be preserved)
+    // - codex: absent while signed out (should NOT create a phantom codex-main)
+    await store.update((draft) => {
+      const ghostGrok = newAccount({ id: MAIN_ACCOUNT_ID.grok, family: "grok", kind: "main", home: null });
+      ghostGrok.signedIn = false;
+      const knownClaude = newAccount({
+        id: MAIN_ACCOUNT_ID.claude,
+        family: "claude",
+        kind: "main",
+        home: null,
+        label: "rnd",
+      });
+      knownClaude.signedIn = false;
+      knownClaude.email = "rnd@acme.ai";
+      knownClaude.identity = "org-1|rnd@acme.ai";
+      draft.accounts.push(ghostGrok, knownClaude);
+      draft.defaults.grok = MAIN_ACCOUNT_ID.grok;
+    });
+
+    let grokSignedIn = false;
+    const signedOutIdentity = () => ({
+      signedIn: false,
+      email: null,
+      plan: null,
+      organization: null,
+      identity: null,
+    });
+
+    const service = new Service(
+      {
+        claude: makeStubAdapter("claude", async () => signedOutIdentity()),
+        codex: makeStubAdapter("codex", async () => signedOutIdentity()),
+        agy: makeStubAdapter("agy", async () => signedOutIdentity()),
+        grok: makeStubAdapter("grok", async () =>
+          grokSignedIn
+            ? { signedIn: true, email: null, plan: null, organization: null, identity: "grok|abc123" }
+            : signedOutIdentity(),
+        ),
+      },
+      { store, cliRunner: vi.fn(async () => ({ code: 1, stdout: "", stderr: "", timedOut: false })) },
+    );
+
+    const fakePaseo = {
+      config: { get: async () => ({ config: { providers: {} } }) },
+      agents: { list: async () => ({ entries: [] }) },
+    } as never;
+
+    try {
+      await service.scanCliTools();
+      const firstState = await store.read();
+      expect(firstState.accounts.find((a) => a.id === MAIN_ACCOUNT_ID.grok)).toBeUndefined();
+      expect(firstState.defaults.grok).toBeNull();
+      expect(firstState.accounts.find((a) => a.id === MAIN_ACCOUNT_ID.codex)).toBeUndefined();
+      expect(firstState.accounts.find((a) => a.id === MAIN_ACCOUNT_ID.claude)?.email).toBe("rnd@acme.ai");
+      expect(firstState.accounts.find((a) => a.id === MAIN_ACCOUNT_ID.agy)?.label).toBe("Antigravity CLI");
+
+      // Installed status remains reported even without signed-in accounts so "+ Add account" stays enabled.
+      const firstView = await service.view(fakePaseo);
+      expect(firstView.installed).toEqual(expect.arrayContaining(["claude", "codex", "agy", "grok"]));
+
+      // Signing into the main Grok CLI automatically registers grok-main on the next scan.
+      grokSignedIn = true;
+      await service.scanCliTools();
+      const secondState = await store.read();
+      const discoveredGrok = secondState.accounts.find((a) => a.id === MAIN_ACCOUNT_ID.grok);
+      expect(discoveredGrok?.signedIn).toBe(true);
+      expect(discoveredGrok?.identity).toBe("grok|abc123");
+    } finally {
+      service.stop();
+    }
   });
 });

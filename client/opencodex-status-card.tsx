@@ -2,6 +2,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
+import { formatVersionNumber } from "../shared/cli-tools";
 import { formatAge, formatPlan } from "../shared/format";
 import {
   matchOpenCodexProviderKey,
@@ -12,7 +13,9 @@ import {
 } from "../shared/model";
 import { formatTokensCompact } from "../shared/opencodex";
 import { formatUsd } from "../shared/pricing";
+import { resolveProviderIconId } from "../shared/provider-icons";
 import { refreshOpenCodexStatus } from "../shared/rpc";
+import { ProviderIcon } from "./provider-icon";
 import { QuotaWindowRow } from "./quota-window-row";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
@@ -99,11 +102,7 @@ export function OpenCodexStatusCard({
       .catch((error) => toast.error(describe(error)));
   };
 
-  const versionLabel = ocx?.cliVersion
-    ? ocx.cliVersion.startsWith("v")
-      ? ocx.cliVersion
-      : `v${ocx.cliVersion}`
-    : null;
+  const versionLabel = formatVersionNumber(ocx?.cliVersion);
   const roleLabel =
     ocx?.runtimeRole === "hub"
       ? t("opencodexRoleHub")
@@ -115,6 +114,7 @@ export function OpenCodexStatusCard({
     <Card theme={theme}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <ProviderIcon id="ocx" size={16} theme={theme} />
           <Text style={text.heading}>{isGateway ? t("opencodexGatewayStatusTitle") : t("opencodexStatusTitle")}</Text>
           {isGateway ? (
             !state.opencodexConfigured ? (
@@ -200,12 +200,14 @@ export function OpenCodexStatusCard({
                 const providerUsage =
                   state.opencodexTelemetry?.providers.find((u) => matchOpenCodexProviderKey(u.provider, provider.name)) ??
                   null;
+                const providerIconId = resolveProviderIconId(provider.name);
                 return (
                   <View key={provider.name} style={{ flexBasis: "48%", flexGrow: 1, minWidth: 260 }}>
                     <Card theme={theme} padding={12}>
                       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", flex: 1, minWidth: 140 }}>
                           <Dot color={toneColor(theme, providerTone(provider))} />
+                          {providerIconId ? <ProviderIcon id={providerIconId} size={15} theme={theme} /> : null}
                           <Text style={text.strong} numberOfLines={1}>
                             {provider.label ?? provider.name}
                           </Text>

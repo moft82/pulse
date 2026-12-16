@@ -22,12 +22,10 @@ export interface FamilyPolicy {
 /**
  * Single source of truth for vendor ToS/AUP compliance and technical guardrails.
  *
- * - `claude` & `codex`: full multi-account routing, balancing, and same-family failover.
+ * - `claude`, `codex`, & `grok`: full multi-account routing, balancing, and same-family failover.
  * - `agy` (Google Antigravity): Google Antigravity ToS forbids multi-account cycling/pooling and
  *   OAuth token extraction, and `agy` binds to a single OS keychain key. Google CLI maintainers
  *   also ask callers to run `agy -p /usage` only on explicit user request (`refreshPolicy: "manual"`).
- * - `grok` (xAI Grok): xAI AUP forbids automated consumer-account cycling to bypass limits, while
- *   explicit context separation (e.g. personal vs. client/team via `GROK_HOME`) is allowed.
  */
 export const FAMILY_POLICY: Record<Family, FamilyPolicy> = {
   claude: {
@@ -59,12 +57,12 @@ export const FAMILY_POLICY: Record<Family, FamilyPolicy> = {
   },
   grok: {
     supportsMultiAccount: true,
-    supportsBalancing: false,
-    supportsSameFamilyFailover: false,
+    supportsBalancing: true,
+    supportsSameFamilyFailover: true,
     supportsCrossProviderFork: true,
     supportsFolderPinning: true,
     refreshPolicy: "automatic",
-    policyNote: "Context separation via GROK_HOME only; automatic cycling/failover disabled (xAI policy).",
+    policyNote: null,
   },
 };
 

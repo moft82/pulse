@@ -2,18 +2,20 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { type CliToolId } from "../shared/cli-tools";
+import { formatVersionNumber, type CliToolId } from "../shared/cli-tools";
 import { formatStandupDigest } from "../shared/digest";
 import { formatDurationMs } from "../shared/format";
 import { FAMILY_HEADING, FAMILY_LABEL, type AccountView, type Family, type StateView } from "../shared/model";
 import { policyOf } from "../shared/policy";
 import { formatTokensCompact } from "../shared/opencodex";
 import { formatUsd } from "../shared/pricing";
+import { resolveProviderIconId } from "../shared/provider-icons";
 import { getTimeReport, linkCliPath, refreshUsage } from "../shared/rpc";
 import { AccountCard } from "./account-card";
 import { AddAccountModal, ConfirmAccountModal, RenameModal } from "./accounts-modals";
 import { RecentActivitySection } from "./activity-section";
-import { CliDoctorCard, CliInstallModal } from "./cli-setup";
+import { CliDoctorCard, CliInstallModal, useCliDirectUpdate } from "./cli-setup";
+import { ProviderIcon } from "./provider-icon";
 import { formatLocalMachineShareLine } from "./quota-window-row";
 import { describe, visibleFamilies, type AccountsStore } from "./store";
 import { messages } from "./translations";
@@ -33,6 +35,11 @@ export function AccountsTab({
   const text = useText(theme);
   const toast = useToast();
   const { t } = useTranslation(messages);
+  const { isUpdating, runDirectUpdate } = useCliDirectUpdate(
+    state,
+    store,
+    (toolId, mode) => setSetupTarget({ toolId, mode }),
+  );
   const [loginTarget, setLoginTarget] = useState<{ family: Family; accountId?: string; label?: string } | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -71,12 +78,6 @@ export function AccountsTab({
     }
   };
 
-  const policySummary = (family: Family): string | null => {
-    if (family === "agy") return t("policyNoteAgy");
-    if (family === "grok") return t("policyNoteGrok");
-    return null;
-  };
-
   const runManualRefresh = async (account: AccountView) => {
     setRefreshingId(account.id);
     try {
@@ -107,35 +108,36 @@ export function AccountsTab({
     const accounts = state.accounts.filter((a) => a.family === family);
     const installed = state.installed.includes(family);
     const cliTool = state.cliEnvironment?.tools.find((tool) => tool.id === family);
+    const formattedVersion = formatVersionNumber(cliTool?.version);
+    const latestVersion = formatVersionNumber(cliTool?.latestVersion);
+    const updating = cliTool ? isUpdating(cliTool.id) : false;
+    const iconId = resolveProviderIconId(family);
     const nextUpId = state.nextUp[family];
-    const note = policySummary(family);
 
     return (
       <View key={family} style={{ flexBasis: "48%", flexGrow: 1, minWidth: 340, gap: 8 }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {iconId ? <ProviderIcon id={iconId} size={16} theme={theme} /> : null}
             <Text style={text.heading}>{FAMILY_HEADING[family]}</Text>
             {cliTool?.status === "outside_path" && !installed ? (
               <Badge theme={theme} label={t("cliOutsidePathBadge")} tone="warning" />
             ) : !installed ? (
               <Badge theme={theme} label={t("cliNotFound")} tone="muted" />
-            ) : cliTool?.version ? (
-              <Badge theme={theme} label={cliTool.version} tone="ok" />
-            ) : null}
-            {policy.refreshPolicy === "manual" ? <Badge theme={theme} label={t("manualRefresh")} tone="accent" /> : null}
-            {!policy.supportsSameFamilyFailover ? (
-              <Badge theme={theme} label={policy.supportsMultiAccount ? t("contextOnly") : t("singleLogin")} tone="warning" />
+            ) : formattedVersion ? (
+              <Badge theme={theme} label={formattedVersion} tone="ok" />
             ) : null}
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            {cliTool?.updateAvailable === true && cliTool.updateOptions.length > 0 ? (
+            {cliTool && (updating || (cliTool.updateAvailable === true && cliTool.updateOptions.length > 0)) ? (
               <Button
                 theme={theme}
                 size="small"
                 tone="primary"
                 icon="ArrowUpCircle"
-                label={cliTool.latestVersion ? `${t("cliUpdateBtn")} (${cliTool.latestVersion})` : t("cliUpdateBtn")}
-                onPress={() => setSetupTarget({ toolId: family, mode: "update" })}
+                busy={updating}
+                label={updating ? t("cliUpdatingBadge") : latestVersion ? `${t("cliUpdateBtn")} (${latestVersion})` : t("cliUpdateBtn")}
+                onPress={() => void runDirectUpdate(cliTool)}
               />
             ) : null}
             {policy.supportsMultiAccount ? (
@@ -144,15 +146,13 @@ export function AccountsTab({
                 size="small"
                 tone="primary"
                 icon="Plus"
-                label={family === "grok" ? t("addGrokProfile") : t("addAccount")}
+                label={t("addAccount")}
                 disabled={!installed}
                 onPress={() => setLoginTarget({ family })}
               />
             ) : null}
           </View>
         </View>
-
-        {note ? <Text style={text.small}>{note}</Text> : null}
 
         {accounts.length === 0 ? (
           <Card theme={theme}>

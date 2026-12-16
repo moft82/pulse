@@ -6,9 +6,11 @@ import { formatDurationMs } from "../shared/format";
 import { FAMILY_LABEL } from "../shared/model";
 import { formatTokensCompact } from "../shared/opencodex";
 import { formatUsd } from "../shared/pricing";
+import { resolveProviderIconId } from "../shared/provider-icons";
 import { getTelemetryLogs } from "../shared/rpc";
 import type { TelemetryLogEntry, TelemetryLogsResponse } from "../shared/telemetry";
 import type { TimeFilter, TurnOutcome } from "../shared/time-model";
+import { ProviderIcon } from "./provider-icon";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Badge, Button, Card, SegmentedTabs, TABULAR_NUMS, useText, type Theme } from "./ui";
@@ -269,6 +271,9 @@ export function TelemetryLogsPanel({
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", flex: 1, minWidth: 180 }}>
                     <Text style={[text.small, TABULAR_NUMS]}>{formatLogTime(entry.endedAtMs)}</Text>
                     <Badge theme={theme} label={outcomeLabel(entry.outcome)} tone={outcomeTone(entry.outcome)} />
+                    {resolveProviderIconId(entry.family) ? (
+                      <ProviderIcon id={resolveProviderIconId(entry.family)!} size={14} theme={theme} />
+                    ) : null}
                     <Badge theme={theme} label={FAMILY_LABEL[entry.family]} tone="accent" />
                     <Text style={text.strong} numberOfLines={1}>
                       {entry.model ?? entry.provider}

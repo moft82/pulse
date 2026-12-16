@@ -7,6 +7,7 @@ import { formatDurationMs } from "../shared/format";
 import { FAMILIES, FAMILY_LABEL, type Family } from "../shared/model";
 import { formatTokensCompact } from "../shared/opencodex";
 import { formatUsd } from "../shared/pricing";
+import { resolveProviderIconId } from "../shared/provider-icons";
 import { exportTimeReport, getTimeReport, sendTimeReportWebhook } from "../shared/rpc";
 import {
   sliceActualTokens,
@@ -18,6 +19,7 @@ import {
   type TimeReport,
 } from "../shared/time-model";
 import { HourlyUsageCard } from "./hourly-usage-card";
+import { ProviderIcon } from "./provider-icon";
 import { formatLocalMachineShareLine } from "./quota-window-row";
 import { describe, useStore, type AccountsStore } from "./store";
 import { TelemetryLogsPanel } from "./telemetry-logs";
@@ -458,6 +460,9 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
                 {report.byModel.map((m) => (
                   <View key={`${m.family}:${m.model}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 140 }}>
+                      {resolveProviderIconId(m.family) ? (
+                        <ProviderIcon id={resolveProviderIconId(m.family)!} size={14} theme={theme} />
+                      ) : null}
                       <Badge theme={theme} label={FAMILY_LABEL[m.family]} tone="accent" />
                       <Text style={text.strong} numberOfLines={1}>
                         {m.model}
@@ -592,6 +597,9 @@ function ProjectTimeCard({
             {project.byAccount.map((acc) => (
               <View key={`${acc.family}:${acc.accountId ?? "default"}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  {resolveProviderIconId(acc.family) ? (
+                    <ProviderIcon id={resolveProviderIconId(acc.family)!} size={14} theme={theme} />
+                  ) : null}
                   <Badge theme={theme} label={FAMILY_LABEL[acc.family]} tone="accent" />
                   <Text style={text.body}>{acc.accountLabel}</Text>
                 </View>
@@ -611,6 +619,9 @@ function ProjectTimeCard({
               {project.byModel.map((m) => (
                 <View key={`${m.family}:${m.model}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    {resolveProviderIconId(m.family) ? (
+                      <ProviderIcon id={resolveProviderIconId(m.family)!} size={14} theme={theme} />
+                    ) : null}
                     <Badge theme={theme} label={FAMILY_LABEL[m.family]} tone="muted" />
                     <Text style={text.body}>{m.model}</Text>
                   </View>

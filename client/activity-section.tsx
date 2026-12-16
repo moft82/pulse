@@ -4,7 +4,9 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { formatAge } from "../shared/format";
 import { FAMILY_LABEL, familyLabel, type StateView } from "../shared/model";
+import { resolveProviderIconId } from "../shared/provider-icons";
 import { SwitchRowSchema } from "../shared/timeline";
+import { ProviderIcon } from "./provider-icon";
 import { messages } from "./translations";
 import { Badge, Card, TABULAR_NUMS, useText, type Theme } from "./ui";
 
@@ -62,6 +64,9 @@ export function RecentActivitySection({ theme, state }: { theme: Theme; state: S
               >
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    {resolveProviderIconId(row.family) ? (
+                      <ProviderIcon id={resolveProviderIconId(row.family)!} size={14} theme={theme} />
+                    ) : null}
                     <Badge theme={theme} label={FAMILY_LABEL[row.family]} tone="accent" />
                     <Badge theme={theme} label={row.reason === "policy_blocked" ? "policy" : row.outcome} tone={tone} />
                     <Text style={text.strong}>{entry.agentTitle ?? entry.agentId}</Text>

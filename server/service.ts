@@ -1533,9 +1533,11 @@ export class Service {
     if (!availability.ok) return;
     const identity = await adapter.identity(null).catch(() => null);
     this.identityCheckedAt.set(MAIN_ACCOUNT_ID[family], Date.now());
+    const policy = policyOf(family);
     await this.store.update((draft) => {
       let main = findAccount(draft, MAIN_ACCOUNT_ID[family]);
       if (!main) {
+        if (policy.supportsMultiAccount && !identity?.signedIn) return;
         main = newAccount({
           id: MAIN_ACCOUNT_ID[family],
           family,
@@ -1546,6 +1548,19 @@ export class Service {
         draft.accounts.push(main);
       }
       if (identity) applyIdentity(main, identity);
+      const mainId = main.id;
+      if (
+        policy.supportsMultiAccount &&
+        !main.signedIn &&
+        main.autoLabel &&
+        !main.email &&
+        !main.identity &&
+        !Object.values(draft.bindings).some((binding) => binding.accountId === mainId) &&
+        !draft.folders.some((rule) => rule.accountId === mainId)
+      ) {
+        draft.accounts = draft.accounts.filter((entry) => entry.id !== mainId);
+        if (draft.defaults[family] === mainId) draft.defaults[family] = null;
+      }
     });
   }
 

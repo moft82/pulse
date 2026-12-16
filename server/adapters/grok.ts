@@ -122,9 +122,8 @@ async function readGrokAuthToken(home: string | null): Promise<string | null> {
 }
 
 /**
- * Policy-compliant xAI Grok adapter:
+ * xAI Grok adapter:
  * - Isolates personal vs. work/client profiles cleanly via `GROK_HOME` (never mutates `$HOME`).
- * - Same-family auto-cycling/auto-failover is strictly blocked by `FAMILY_POLICY.grok`.
  * - Reads billing usage via the official Grok CLI endpoint with >= 5 min spacing and 429 backoff.
  */
 export class GrokAdapter implements FamilyAdapter {
@@ -225,7 +224,7 @@ export class GrokAdapter implements FamilyAdapter {
 
   redeemReset = unsupportedRedeem;
 
-  async login(home: string | null, _method: LoginMethod): Promise<LoginHandle> {
+  async login(home: string | null, method: LoginMethod): Promise<LoginHandle> {
     const { command, prefix } = await providerCommand("grok");
     const shim = await browserCaptureScript();
     const quiet = await quietBrowserDir();
@@ -236,7 +235,8 @@ export class GrokAdapter implements FamilyAdapter {
       env.PASEO_ACCOUNTS_BROWSER_OUT = capture;
     }
     if (quiet) env.PATH = `${quiet}:${env.PATH ?? ""}`;
-    return new GrokLogin(command, [...prefix, "login"], env, shim ? capture : null);
+    const loginFlag = method === "code" ? "--device-auth" : "--oauth";
+    return new GrokLogin(command, [...prefix, "login", loginFlag], env, shim ? capture : null);
   }
 
   async logout(home: string | null): Promise<void> {

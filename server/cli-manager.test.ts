@@ -15,6 +15,9 @@ import {
   resolveInstallCommand,
   resolveUpdateCommand,
 } from "./cli-manager";
+import { findSvgIconProblem } from "@getpaseo/plugin";
+import { formatVersionNumber, pickExecutableUpdateOption } from "../shared/cli-tools";
+import { providerIconSvg, resolveProviderIconId, type ProviderIconId } from "../shared/provider-icons";
 import { StateStore } from "./state";
 
 const tempDirs: string[] = [];
@@ -562,5 +565,61 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     failNpm = false;
     const updated = await manager.scan({ forceUpdateCheck: true });
     expect(updated.tools.find((t) => t.id === "ocx")?.updateAvailable).toBe(false);
+  });
+
+  it("extracts numeric-only CLI version strings and picks executable updates", () => {
+    expect(formatVersionNumber("2.1.347 (Claude Code)")).toBe("2.1.347");
+    expect(formatVersionNumber("codex-cli 0.177.4")).toBe("0.177.4");
+    expect(formatVersionNumber("1.5.31")).toBe("1.5.31");
+    expect(formatVersionNumber("grok 1.0.112 (87734434fd21) [stable]")).toBe("1.0.112");
+    expect(formatVersionNumber("opencodex 2.100.15")).toBe("2.100.15");
+    expect(formatVersionNumber("v0.4.0")).toBe("0.4.0");
+    expect(formatVersionNumber("2.100.15-beta.1")).toBe("2.100.15-beta.1");
+    expect(formatVersionNumber(null)).toBeNull();
+    expect(formatVersionNumber("   ")).toBeNull();
+
+    expect(
+      pickExecutableUpdateOption({
+        updateOptions: [
+          { method: "npm", label: "npm", command: "npm i -g foo", recommended: false, executable: false, note: null },
+          { method: "brew_cask", label: "brew", command: "brew upgrade", recommended: false, executable: true, note: null },
+          { method: "self_update", label: "self", command: "foo update", recommended: true, executable: true, note: null },
+        ],
+      })?.method,
+    ).toBe("self_update");
+
+    expect(
+      pickExecutableUpdateOption({
+        updateOptions: [
+          { method: "npm", label: "npm", command: "npm i -g @bitkyc08/opencodex", recommended: true, executable: false, note: null },
+        ],
+      }),
+    ).toBeNull();
+  });
+
+  it("resolves provider brand icons and produces Paseo-valid SVGs", () => {
+    expect(resolveProviderIconId("claude")).toBe("claude");
+    expect(resolveProviderIconId("Anthropic")).toBe("claude");
+    expect(resolveProviderIconId("codex")).toBe("codex");
+    expect(resolveProviderIconId("OpenAI")).toBe("codex");
+    expect(resolveProviderIconId("agy")).toBe("agy");
+    expect(resolveProviderIconId("Antigravity")).toBe("agy");
+    expect(resolveProviderIconId("google-gemini")).toBe("agy");
+    expect(resolveProviderIconId("grok")).toBe("grok");
+    expect(resolveProviderIconId("xAI")).toBe("grok");
+    expect(resolveProviderIconId("ocx")).toBe("ocx");
+    expect(resolveProviderIconId("OpenCodex")).toBe("ocx");
+    expect(resolveProviderIconId("unknown-vendor")).toBeNull();
+
+    const ids: ProviderIconId[] = ["claude", "codex", "agy", "grok", "ocx"];
+    for (const id of ids) {
+      const svg = providerIconSvg(id, { cutoutColor: "#111827", uid: "test:1" });
+      expect(findSvgIconProblem(svg)).toBeNull();
+    }
+
+    // Reject unsafe cutout injection and keep valid SVG structure
+    const ocxSafe = providerIconSvg("ocx", { cutoutColor: 'red" onclick="alert(1)' });
+    expect(ocxSafe).toContain('fill="#0f1115"');
+    expect(findSvgIconProblem(ocxSafe)).toBeNull();
   });
 });

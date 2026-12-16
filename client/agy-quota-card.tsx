@@ -2,10 +2,12 @@ import { useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
+import { formatVersionNumber } from "../shared/cli-tools";
 import { formatAge, formatDurationMs } from "../shared/format";
 import type { StateView } from "../shared/model";
 import { preferences } from "../shared/preferences";
 import { linkCliPath, refreshUsage } from "../shared/rpc";
+import { ProviderIcon } from "./provider-icon";
 import { QuotaWindowRow } from "./quota-window-row";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
@@ -75,17 +77,20 @@ export function AgyQuotaCard({
   const fetchedAt = agyAccount?.usage?.fetchedAt ?? null;
   const canQuery = installed || agyAccount !== null || outsidePath !== null;
 
+  const formattedVersion = formatVersionNumber(cliTool?.version);
+
   return (
     <Card theme={theme}>
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <ProviderIcon id="agy" size={16} theme={theme} />
           <Text style={text.heading}>{t("agyCardTitle")}</Text>
           {outsidePath ? (
             <Badge theme={theme} label={t("cliOutsidePathBadge")} tone="warning" />
           ) : !installed ? (
             <Badge theme={theme} label={t("cliNotFound")} tone="muted" />
-          ) : cliTool?.version ? (
-            <Badge theme={theme} label={cliTool.version} tone="ok" />
+          ) : formattedVersion ? (
+            <Badge theme={theme} label={formattedVersion} tone="ok" />
           ) : null}
           <Badge
             theme={theme}

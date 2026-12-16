@@ -137,9 +137,7 @@ export interface RouteDecision {
 /**
  * Policy-aware routing:
  * - Single-account families (`agy`): always stay on the single main CLI login; never swap or balance.
- * - Context-isolation families (`grok`): honor explicit folder rules and user bindings, but NEVER
- *   auto-balance or auto-failover across accounts within the same family (xAI AUP compliance).
- * - Full multi-account families (`claude`, `codex`): honor folder rules, balance new agents, and
+ * - Full multi-account families (`claude`, `codex`, `grok`): honor folder rules, balance new agents, and
  *   auto-route around exhausted/disabled accounts.
  */
 export function chooseAccount(state: StoredState, input: RouteInput): RouteDecision | null {

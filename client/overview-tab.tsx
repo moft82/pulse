@@ -8,9 +8,11 @@ import { FAMILY_LABEL, matchOpenCodexProviderKey, type StateView } from "../shar
 import { formatTokensCompact, type OpenCodexRange } from "../shared/opencodex";
 import { formatUsd } from "../shared/pricing";
 import { getTimeReport, refreshOpenCodexTelemetry, setActiveOpenCodexProfile } from "../shared/rpc";
+import { resolveProviderIconId } from "../shared/provider-icons";
 import { sliceActualTokens, type TimeReport } from "../shared/time-model";
 import { AgyQuotaCard } from "./agy-quota-card";
 import { OpenCodexStatusCard } from "./opencodex-status-card";
+import { ProviderIcon } from "./provider-icon";
 import { formatLocalMachineShareLine } from "./quota-window-row";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
@@ -274,6 +276,7 @@ export function OverviewTab({
       <Card theme={theme}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <ProviderIcon id="ocx" size={16} theme={theme} />
               <Text style={text.heading}>{t("opencodexCardTitle")}</Text>
               <Badge
                 theme={theme}
@@ -391,6 +394,7 @@ export function OverviewTab({
                     {ocxTel.providers.map((p) => {
                       const selected =
                         selectedOcxProvider !== "all" && matchOpenCodexProviderKey(p.provider, selectedOcxProvider);
+                      const providerIconId = resolveProviderIconId(p.provider);
                       return (
                         <Pressable
                           key={p.provider}
@@ -406,6 +410,7 @@ export function OverviewTab({
                         >
                           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              {providerIconId ? <ProviderIcon id={providerIconId} size={14} theme={theme} /> : null}
                               <Badge theme={theme} label={p.provider} tone={selected ? "accent" : "ok"} />
                               {p.modelCount > 0 ? (
                                 <Badge theme={theme} label={`${p.modelCount} ${t("opencodexModelsCountSuffix")}`} tone="muted" />
@@ -471,21 +476,25 @@ export function OverviewTab({
                       {t("opencodexModelsBreakdownTitle")}
                       {selectedOcxProvider !== "all" ? ` · ${selectedOcxProvider}` : ""}
                     </Text>
-                    {visibleModels.map((m) => (
-                      <View key={`${m.provider}:${m.model}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 140 }}>
-                          <Badge theme={theme} label={m.provider} tone="accent" />
-                          <Text style={text.strong} numberOfLines={1}>
-                            {m.model}
+                    {visibleModels.map((m) => {
+                      const modelIconId = resolveProviderIconId(m.provider);
+                      return (
+                        <View key={`${m.provider}:${m.model}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 140 }}>
+                            {modelIconId ? <ProviderIcon id={modelIconId} size={13} theme={theme} /> : null}
+                            <Badge theme={theme} label={m.provider} tone="accent" />
+                            <Text style={text.strong} numberOfLines={1}>
+                              {m.model}
+                            </Text>
+                          </View>
+                          <Text style={[text.small, TABULAR_NUMS]}>
+                            {formatTokensCompact(m.totalTokens)} tok · {m.requests} req
+                            {m.cacheHitRatePct !== null ? ` · ${m.cacheHitRatePct}% cache` : ""}
+                            {m.estimatedCostUsd !== null ? ` · ~${formatUsd(m.estimatedCostUsd)}` : ""}
                           </Text>
                         </View>
-                        <Text style={[text.small, TABULAR_NUMS]}>
-                          {formatTokensCompact(m.totalTokens)} tok · {m.requests} req
-                          {m.cacheHitRatePct !== null ? ` · ${m.cacheHitRatePct}% cache` : ""}
-                          {m.estimatedCostUsd !== null ? ` · ~${formatUsd(m.estimatedCostUsd)}` : ""}
-                        </Text>
-                      </View>
-                    ))}
+                      );
+                    })}
                   </View>
                 );
               })()}
@@ -567,6 +576,9 @@ export function OverviewTab({
             {weekReport.byModel.slice(0, 5).map((m) => (
               <View key={`${m.family}:${m.model}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 140 }}>
+                  {resolveProviderIconId(m.family) ? (
+                    <ProviderIcon id={resolveProviderIconId(m.family)!} size={14} theme={theme} />
+                  ) : null}
                   <Badge theme={theme} label={FAMILY_LABEL[m.family]} tone="accent" />
                   <Text style={text.strong} numberOfLines={1}>
                     {m.model}
