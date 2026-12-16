@@ -8,8 +8,19 @@ import { FAMILIES, FAMILY_LABEL, type Family } from "../shared/model";
 import { formatTokensCompact } from "../shared/opencodex";
 import { formatUsd } from "../shared/pricing";
 import { exportTimeReport, getTimeReport, sendTimeReportWebhook } from "../shared/rpc";
-import type { ProjectTimeBreakdown, TimeExportFormat, TimeExportGranularity, TimeRangePreset, TimeReport } from "../shared/time-model";
+import {
+  sliceActualTokens,
+  sliceCachedTokens,
+  type ProjectTimeBreakdown,
+  type TimeExportFormat,
+  type TimeExportGranularity,
+  type TimeRangePreset,
+  type TimeReport,
+} from "../shared/time-model";
+import { HourlyUsageCard } from "./hourly-usage-card";
+import { formatLocalMachineShareLine } from "./quota-window-row";
 import { describe, useStore, type AccountsStore } from "./store";
+import { TelemetryLogsPanel } from "./telemetry-logs";
 import { messages } from "./translations";
 import { Badge, Button, Card, ProgressBar, SegmentedTabs, TABULAR_NUMS, useText, type Theme } from "./ui";
 import { triggerWebDownload } from "./web";
@@ -31,11 +42,14 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [expandedProject, setExpandedProject] = useState<string | null>(null);
+  const [subView, setSubView] = useState<"summary" | "logs">("summary");
+  const [logsRefreshNonce, setLogsRefreshNonce] = useState(0);
 
   const filterFamilies = FAMILIES;
 
   const presets: ReadonlyArray<{ id: TimeRangePreset; label: string }> = [
     { id: "today", label: t("presetToday") },
+    { id: "week", label: t("presetWeek") },
     { id: "7d", label: t("preset7d") },
     { id: "30d", label: t("preset30d") },
     { id: "month", label: t("presetMonth") },
@@ -125,9 +139,24 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
   const maxProjectMs = report ? Math.max(1, ...report.projects.map((p) => Math.max(p.activeTurnMs, p.wallClockMs))) : 1;
   const maxDayMs = report ? Math.max(1, ...report.byDay.map((d) => Math.max(d.activeTurnMs, d.wallClockMs))) : 1;
   const projectGroups = state?.projectGroups ?? [];
+  const personal = state?.personalUsage ?? null;
+  const reportActualTokens = report ? sliceActualTokens(report.totals) : 0;
+  const reportCachedTokens = report ? sliceCachedTokens(report.totals) : 0;
+  const promptTotalTokens = report
+    ? report.totals.inputTokens + report.totals.cacheReadTokens + report.totals.cacheWriteTokens
+    : 0;
+  const cacheHitPct =
+    report && promptTotalTokens > 0
+      ? Math.min(100, Math.round((report.totals.cacheReadTokens / promptTotalTokens) * 1000) / 10)
+      : 0;
 
   const customFromInvalid = preset === "custom" && customFrom.trim().length > 0 && !DATE_RE.test(customFrom.trim());
   const customToInvalid = preset === "custom" && customTo.trim().length > 0 && !DATE_RE.test(customTo.trim());
+  const currentFilter = buildFilter();
+  const refreshActiveView = () => {
+    void load();
+    setLogsRefreshNonce((n) => n + 1);
+  };
 
   const inputStyle = {
     color: theme.colors.foreground,
@@ -146,10 +175,21 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
       {/* Structured filter & export toolbar */}
       <Card theme={theme} padding={12}>
         <View style={{ gap: 10 }}>
-          {/* Row 1: Period & Provider filters */}
+          {/* Row 1: Sub-view switch, Period & Provider filters */}
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-            <SegmentedTabs<TimeRangePreset> theme={theme} variant="subtle" value={preset} options={presets} onChange={setPreset} />
-            <Button theme={theme} size="small" icon="RefreshCw" busy={loading} label={t("refresh")} onPress={() => void load()} />
+            <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <SegmentedTabs<"summary" | "logs">
+                theme={theme}
+                value={subView}
+                options={[
+                  { id: "summary", label: t("timeViewSummary") },
+                  { id: "logs", label: t("timeViewLogs") },
+                ]}
+                onChange={setSubView}
+              />
+              <SegmentedTabs<TimeRangePreset> theme={theme} variant="subtle" value={preset} options={presets} onChange={setPreset} />
+            </View>
+            <Button theme={theme} size="small" icon="RefreshCw" busy={loading} label={t("refresh")} onPress={refreshActiveView} />
           </View>
 
           {preset === "custom" ? (
@@ -164,7 +204,7 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
                 tone="primary"
                 label={t("apply")}
                 disabled={customFromInvalid || customToInvalid}
-                onPress={() => void load()}
+                onPress={refreshActiveView}
               />
               {customFromInvalid || customToInvalid ? (
                 <Text style={[text.small, { color: theme.colors.statusWarning }]}>{t("invalidDateHint")}</Text>
@@ -247,48 +287,132 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
         </View>
       </Card>
 
-      {!report ? (
+      {subView === "logs" ? (
+        <TelemetryLogsPanel theme={theme} store={store} filter={currentFilter} refreshNonce={logsRefreshNonce} />
+      ) : !report ? (
         <Card theme={theme}>
           <Text style={text.muted}>{loading ? t("loadingReport") : t("noDataAvailable")}</Text>
         </Card>
       ) : (
         <>
+          {personal ? (
+            <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
+              {(
+                [
+                  {
+                    id: "today" as const,
+                    title: t("todayUsageTitle"),
+                    rangeLabel: null as string | null,
+                    data: personal.today,
+                    localData: personal.localToday,
+                  },
+                  {
+                    id: "week" as const,
+                    title: t("weekUsageTitle"),
+                    rangeLabel:
+                      personal.weekFromDate && personal.weekToDate
+                        ? `${personal.weekFromDate.slice(5)} ~ ${personal.weekToDate.slice(5)}`
+                        : null,
+                    data: personal.week,
+                    localData: personal.localWeek,
+                  },
+                ] as const
+              ).map((item) => {
+                const isActive = preset === item.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => setPreset(item.id)}
+                    style={{
+                      flex: 1,
+                      minWidth: 210,
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: isActive ? theme.colors.accent : theme.colors.border,
+                      backgroundColor: theme.colors.surface1,
+                      padding: 10,
+                      gap: 3,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                      <Text style={text.small}>
+                        {t("myUsageTitle")} · {item.title}
+                      </Text>
+                      {item.rangeLabel ? (
+                        <Text style={[text.small, TABULAR_NUMS]}>{item.rangeLabel}</Text>
+                      ) : null}
+                    </View>
+                    <Text style={[text.strong, TABULAR_NUMS]}>
+                      {formatDurationMs(item.data.wallClockMs)}
+                      {item.data.totalTokens > 0
+                        ? ` · ${formatTokensCompact(item.data.actualTokens)} ${t("actualTokensShort")}`
+                        : ""}
+                    </Text>
+                    <Text style={[text.small, TABULAR_NUMS]}>
+                      {t("activeShort")} {formatDurationMs(item.data.activeTurnMs)} · {item.data.turnCount} {t("turnsUnit")}
+                      {item.data.totalTokens > 0
+                        ? ` · ${t("totalTokensShort")} ${formatTokensCompact(item.data.totalTokens)} · ~${formatUsd(item.data.estimatedCostUsd)}`
+                        : ""}
+                    </Text>
+                    {personal.hasRemoteDevices && item.localData ? (
+                      <Text style={[text.small, TABULAR_NUMS]}>
+                        {formatLocalMachineShareLine({
+                          local: item.localData,
+                          combined: item.data,
+                          thisMachineLabel: t("thisMachineLabel"),
+                          actualTokensShort: t("actualTokensShort"),
+                        })}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+
           {/* Summary KPI cards */}
           <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
-            <View style={{ flex: 1, minWidth: 140 }}>
+            <View style={{ flex: 1, minWidth: 150 }}>
               <Card theme={theme} padding={12}>
                 <Text style={text.small}>{t("wallClockLabel")}</Text>
                 <Text style={[text.title, TABULAR_NUMS]}>{formatDurationMs(report.totals.wallClockMs)}</Text>
                 <Text style={[text.small, TABULAR_NUMS]}>
-                  {report.totals.projectCount} {t("projectsUnit")}
+                  {t("activeShort")} {formatDurationMs(report.totals.activeTurnMs)} · {report.totals.projectCount} {t("projectsUnit")}
                 </Text>
               </Card>
             </View>
-            <View style={{ flex: 1, minWidth: 140 }}>
-              <Card theme={theme} padding={12}>
-                <Text style={text.small}>{t("activeTurnLabel")}</Text>
-                <Text style={[text.title, TABULAR_NUMS]}>{formatDurationMs(report.totals.activeTurnMs)}</Text>
-                <Text style={[text.small, TABULAR_NUMS]}>
-                  {report.totals.turnCount} {t("turnsUnit")} · {t("avgShort")} {formatDurationMs(report.totals.avgTurnMs)}
-                </Text>
-              </Card>
-            </View>
-            <View style={{ flex: 1, minWidth: 140 }}>
+            <View style={{ flex: 1, minWidth: 150 }}>
               <Card theme={theme} padding={12}>
                 <Text style={text.small}>{t("avgAndLiveLabel")}</Text>
-                <Text style={[text.title, TABULAR_NUMS]}>{formatDurationMs(report.totals.avgTurnMs)}</Text>
+                <Text style={[text.title, TABULAR_NUMS]}>
+                  {report.totals.turnCount} {t("turnsUnit")}
+                </Text>
                 <Text style={[text.small, TABULAR_NUMS]}>
-                  {report.totals.inFlightCount} {t("liveLabel")} · {report.totals.failedTurnCount} {t("failLabel")} ({formatDurationMs(report.totals.wastedTurnMs)})
+                  {t("avgShort")} {formatDurationMs(report.totals.avgTurnMs)} · {report.totals.inFlightCount} {t("liveLabel")} ·{" "}
+                  {report.totals.failedTurnCount} {t("failLabel")}
                 </Text>
               </Card>
             </View>
             {report.totals.totalTokens > 0 ? (
-              <View style={{ flex: 1, minWidth: 140 }}>
+              <View style={{ flex: 1, minWidth: 170 }}>
+                <Card theme={theme} padding={12}>
+                  <Text style={text.small}>{t("actualTokensLabel")}</Text>
+                  <Text style={[text.title, TABULAR_NUMS]}>{formatTokensCompact(reportActualTokens)}</Text>
+                  <Text style={[text.small, TABULAR_NUMS]}>
+                    {t("inputShort")} {formatTokensCompact(report.totals.inputTokens)} · {t("outputShort")}{" "}
+                    {formatTokensCompact(report.totals.outputTokens)} · {t("cachedTokensShort")} {formatTokensCompact(reportCachedTokens)}
+                  </Text>
+                </Card>
+              </View>
+            ) : null}
+            {report.totals.totalTokens > 0 ? (
+              <View style={{ flex: 1, minWidth: 150 }}>
                 <Card theme={theme} padding={12}>
                   <Text style={text.small}>{t("estApiCostLabel")}</Text>
                   <Text style={[text.title, TABULAR_NUMS]}>{formatUsd(report.totals.estimatedCostUsd)}</Text>
                   <Text style={[text.small, TABULAR_NUMS]}>
-                    {formatTokensCompact(report.totals.totalTokens)} {t("tokensTotalLabel")}
+                    {t("totalTokensShort")} {formatTokensCompact(report.totals.totalTokens)}
+                    {promptTotalTokens > 0 ? ` · ${cacheHitPct}% ${t("cacheHitShort")}` : ""}
                     {report.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(report.totals.cacheSavingsUsd)} ${t("cacheSavedShort")}` : ""}
                   </Text>
                 </Card>
@@ -315,6 +439,9 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
                       <Text style={[text.strong, TABULAR_NUMS]}>{formatDurationMs(g.wallClockMs)}</Text>
                       <Text style={[text.small, TABULAR_NUMS]}>
                         {t("activeShort")} {formatDurationMs(g.activeTurnMs)} ({g.turnCount})
+                        {g.totalTokens > 0
+                          ? ` · ${formatTokensCompact(sliceActualTokens(g))} ${t("actualTokensShort")} · ~${formatUsd(g.estimatedCostUsd)}`
+                          : ""}
                       </Text>
                     </View>
                   </View>
@@ -339,6 +466,9 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                       <Text style={[text.small, TABULAR_NUMS]}>
                         {formatDurationMs(m.activeTurnMs)} · {t("avgShort")} {formatDurationMs(m.avgTurnMs)} ({m.turnCount})
+                        {m.totalTokens > 0
+                          ? ` · ${formatTokensCompact(sliceActualTokens(m))} ${t("actualTokensShort")} · ~${formatUsd(m.estimatedCostUsd)}`
+                          : ""}
                         {m.failedTurnCount > 0 ? ` · ${m.failedTurnCount} ${t("failLabel")}` : ""}
                       </Text>
                       <Badge
@@ -353,6 +483,13 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
             </Card>
           ) : null}
 
+          <HourlyUsageCard
+            theme={theme}
+            preset={preset}
+            byHour={report.byHour ?? []}
+            recentHours={report.recentHours ?? []}
+          />
+
           {/* Daily trend */}
           {report.byDay.length > 0 ? (
             <Card theme={theme}>
@@ -360,10 +497,13 @@ export function TimeTab({ theme, store }: { theme: Theme; store: AccountsStore }
               <View style={{ gap: 6 }}>
                 {report.byDay.slice(-10).map((day) => (
                   <View key={day.date} style={{ gap: 3 }}>
-                    <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
                       <Text style={[text.small, TABULAR_NUMS]}>{day.date}</Text>
                       <Text style={[text.small, TABULAR_NUMS]}>
                         {t("wallShort")} {formatDurationMs(day.wallClockMs)} · {t("activeShort")} {formatDurationMs(day.activeTurnMs)} ({day.turnCount})
+                        {day.totalTokens > 0
+                          ? ` · ${formatTokensCompact(sliceActualTokens(day))} ${t("actualTokensShort")} · ~${formatUsd(day.estimatedCostUsd)}`
+                          : ""}
                       </Text>
                     </View>
                     <ProgressBar theme={theme} percent={(day.wallClockMs / maxDayMs) * 100} color={theme.colors.accent} height={5} />
@@ -433,6 +573,9 @@ function ProjectTimeCard({
             <Text style={[text.strong, TABULAR_NUMS]}>{formatDurationMs(project.wallClockMs)}</Text>
             <Text style={[text.small, TABULAR_NUMS]}>
               {t("activeShort")} {formatDurationMs(project.activeTurnMs)} · {t("avgShort")} {formatDurationMs(project.avgTurnMs)} ({project.turnCount})
+              {project.totalTokens > 0
+                ? ` · ${formatTokensCompact(sliceActualTokens(project))} ${t("actualTokensShort")} · ~${formatUsd(project.estimatedCostUsd)}`
+                : ""}
             </Text>
           </View>
         </View>
@@ -454,6 +597,9 @@ function ProjectTimeCard({
                 </View>
                 <Text style={[text.small, TABULAR_NUMS]}>
                   {t("wallShort")} {formatDurationMs(acc.wallClockMs)} · {t("activeShort")} {formatDurationMs(acc.activeTurnMs)} ({acc.turnCount})
+                  {acc.totalTokens > 0
+                    ? ` · ${formatTokensCompact(sliceActualTokens(acc))} ${t("actualTokensShort")} · ~${formatUsd(acc.estimatedCostUsd)}`
+                    : ""}
                 </Text>
               </View>
             ))}
@@ -470,6 +616,9 @@ function ProjectTimeCard({
                   </View>
                   <Text style={[text.small, TABULAR_NUMS]}>
                     {t("activeShort")} {formatDurationMs(m.activeTurnMs)} ({m.turnCount})
+                    {m.totalTokens > 0
+                      ? ` · ${formatTokensCompact(sliceActualTokens(m))} ${t("actualTokensShort")} · ~${formatUsd(m.estimatedCostUsd)}`
+                      : ""}
                   </Text>
                 </View>
               ))}

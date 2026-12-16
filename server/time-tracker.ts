@@ -3,18 +3,21 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { PluginHandlerContext, PluginHookAgent } from "@getpaseo/plugin/server";
-import type { Family, ProjectGroup, WorkspaceCollectionRule } from "../shared/model";
+import type { Family, PersonalUsageSummary, ProjectGroup, UsagePeriodSummary, WorkspaceCollectionRule } from "../shared/model";
 import { folderName } from "../shared/format";
 import { estimateTokenCostUsd, roundUsd } from "../shared/pricing";
 import {
   TurnRecordSchema,
+  computeTurnTokens,
   type AccountTimeSlice,
   type DayTimeSlice,
   type EditorActivityRecord,
   type GroupTimeBreakdown,
+  type HourTimeSlice,
   type LanguageCodingSlice,
   type ModelTimeSlice,
   type ProjectTimeBreakdown,
+  type RecentHourTimeSlice,
   type TimeFilter,
   type TimeReport,
   type TurnOutcome,
@@ -23,7 +26,7 @@ import {
 import { appendJsonLine, Mutex, readJson, writeJsonAtomic } from "./json-file";
 import { inflightTurnsPath, timeLedgerDir } from "./paths";
 import { ProjectResolver, type PaseoWorkspaceItem } from "./project-resolver";
-import { folderMatches, normalizeFolder } from "./routing";
+import { normalizeFolder } from "./routing";
 import { canonicalPathKey, isWorkspaceUsageEnabled, normalizeAssignedProjectKey, sameWorkspacePath } from "./workspace-policy";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -73,15 +76,46 @@ export function mergeIntervalsMs(intervals: ReadonlyArray<readonly [number, numb
   return total + (curEnd - curStart);
 }
 
+const dateHourFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getDateHourFormatter(timeZone?: string): Intl.DateTimeFormat {
+  const key = timeZone ?? "__local__";
+  let fmt = dateHourFormatterCache.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    dateHourFormatterCache.set(key, fmt);
+  }
+  return fmt;
+}
+
+export function localDateHourParts(
+  ms: number,
+  timeZone?: string,
+): { date: string; hour: number; hourKey: string; minute: number; second: number } {
+  const parts = getDateHourFormatter(timeZone).formatToParts(ms);
+  const str = (type: string, fallback: string) => parts.find((p) => p.type === type)?.value ?? fallback;
+  const year = str("year", "1970");
+  const month = str("month", "01").padStart(2, "0");
+  const day = str("day", "01").padStart(2, "0");
+  const hour = Number(str("hour", "00")) % 24;
+  const minute = Number(str("minute", "00"));
+  const second = Number(str("second", "00"));
+  const date = `${year}-${month}-${day}`;
+  const hourKey = `${date}T${String(hour).padStart(2, "0")}`;
+  return { date, hour, hourKey, minute, second };
+}
+
 export function localDateKey(ms: number, timeZone?: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(ms);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  return localDateHourParts(ms, timeZone).date;
 }
 
 export function ledgerMonthKey(ms: number): string {
@@ -122,10 +156,52 @@ function addDaysToDateKey(dateKey: string, days: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
 }
 
+/** Returns 0 for Monday .. 6 for Sunday for a `YYYY-MM-DD` date key. */
+export function weekdayIndexMon0(dateKey: string): number {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const utcDay = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)).getUTCDay();
+  return (utcDay + 6) % 7;
+}
+
 export interface DaySliceInterval {
   date: string;
   startMs: number;
   endMs: number;
+}
+
+export interface HourSliceInterval {
+  date: string;
+  hour: number;
+  hourKey: string;
+  startMs: number;
+  endMs: number;
+}
+
+export function splitIntervalByLocalHour(startMs: number, endMs: number, timeZone?: string): HourSliceInterval[] {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return [];
+  const slices: HourSliceInterval[] = [];
+  let cursor = startMs;
+  let guard = 0;
+  while (cursor < endMs && guard < 2000) {
+    guard += 1;
+    const p = localDateHourParts(cursor, timeZone);
+    const subSec = ((cursor % 1000) + 1000) % 1000;
+    const elapsedInHourMs = (p.minute * 60 + p.second) * 1000 + subSec;
+    const remainingMs = Math.max(1, 3_600_000 - elapsedInHourMs);
+    const sliceEnd = Math.min(endMs, cursor + remainingMs);
+    if (sliceEnd > cursor) {
+      slices.push({
+        date: p.date,
+        hour: p.hour,
+        hourKey: p.hourKey,
+        startMs: cursor,
+        endMs: sliceEnd,
+      });
+    }
+    if (sliceEnd <= cursor) break;
+    cursor = sliceEnd;
+  }
+  return slices;
 }
 
 export function splitIntervalByLocalDay(startMs: number, endMs: number, timeZone?: string): DaySliceInterval[] {
@@ -161,6 +237,17 @@ export function resolveTimeRange(filter: TimeFilter, nowMs: number = Date.now(),
   switch (filter.preset) {
     case "today":
       return { fromMs: localMidnightMs(todayKey, timeZone), toMs: tomorrowStart, fromDate: todayKey, toDate: todayKey, periodDays: 1 };
+    case "week": {
+      const offsetFromMon = weekdayIndexMon0(todayKey);
+      const startKey = addDaysToDateKey(todayKey, -offsetFromMon);
+      return {
+        fromMs: localMidnightMs(startKey, timeZone),
+        toMs: tomorrowStart,
+        fromDate: startKey,
+        toDate: todayKey,
+        periodDays: offsetFromMon + 1,
+      };
+    }
     case "7d": {
       const startKey = addDaysToDateKey(todayKey, -6);
       return { fromMs: localMidnightMs(startKey, timeZone), toMs: tomorrowStart, fromDate: startKey, toDate: todayKey, periodDays: 7 };
@@ -189,20 +276,17 @@ export function resolveTimeRange(filter: TimeFilter, nowMs: number = Date.now(),
 }
 
 export function matchProjectGroup(projectRoot: string, groups: readonly ProjectGroup[]): ProjectGroup | null {
-  let best: { length: number; group: ProjectGroup } | null = null;
   if (!/^(repo|project|local|priv):/.test(projectRoot)) {
     for (const group of groups) {
       for (const path of group.projectPaths) {
-        if (!folderMatches(path, projectRoot)) continue;
-        const len = normalizeFolder(path).length;
-        if (!best || len > best.length) best = { length: len, group };
+        if (sameWorkspacePath(path, projectRoot)) return group;
       }
     }
   }
-  if (!best && projectRoot.startsWith("project:")) {
+  if (projectRoot.startsWith("project:")) {
     return groups.find((group) => normalizeAssignedProjectKey(group.name) === projectRoot) ?? null;
   }
-  return best?.group ?? null;
+  return null;
 }
 
 export function clipRecordToRange(record: TurnRecord, range: ResolvedRange): TurnRecord | null {
@@ -365,6 +449,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
   let totalOutputTokens = 0;
   let totalCacheReadTokens = 0;
   let totalCacheWriteTokens = 0;
+  let totalActualTokens = 0;
+  let totalCachedTokens = 0;
   let totalTokensSum = 0;
   let totalEstimatedCostUsd = 0;
   let totalCacheSavingsUsd = 0;
@@ -381,6 +467,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     outputTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
+    actualTokens: number;
+    cachedTokens: number;
     totalTokens: number;
     estimatedCostUsd: number;
     cacheSavingsUsd: number;
@@ -404,12 +492,14 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     outputTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
+    actualTokens: number;
+    cachedTokens: number;
     totalTokens: number;
     estimatedCostUsd: number;
     cacheSavingsUsd: number;
-    accounts: Map<string, { accountId: string | null; accountLabel: string; family: Family; activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number; totalTokens: number; estimatedCostUsd: number }>;
+    accounts: Map<string, { accountId: string | null; accountLabel: string; family: Family; activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number; actualTokens: number; cachedTokens: number; totalTokens: number; estimatedCostUsd: number }>;
     models: Map<string, ModelAcc>;
-    days: Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; codingIntervals: Array<[number, number]>; turnIds: Set<string>; totalTokens: number; estimatedCostUsd: number }>;
+    days: Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; codingIntervals: Array<[number, number]>; turnIds: Set<string>; actualTokens: number; cachedTokens: number; totalTokens: number; estimatedCostUsd: number }>;
   }
 
   interface GroupAcc {
@@ -422,25 +512,42 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     codingIntervals: Array<[number, number]>;
     turnCount: number;
     failedTurnCount: number;
+    actualTokens: number;
+    cachedTokens: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+  }
+
+  interface HourAcc {
+    activeTurnMs: number;
+    intervals: Array<[number, number]>;
+    turnIds: Set<string>;
+    actualTokens: number;
+    cachedTokens: number;
     totalTokens: number;
     estimatedCostUsd: number;
   }
 
   const projectsMap = new Map<string, ProjectAcc>();
   const groupsMap = new Map<string, GroupAcc>();
-  const globalDays = new Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; codingIntervals: Array<[number, number]>; turnIds: Set<string>; totalTokens: number; estimatedCostUsd: number }>();
-  const familiesMap = new Map<Family, { activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number; totalTokens: number; estimatedCostUsd: number }>();
+  const globalDays = new Map<string, { activeTurnMs: number; intervals: Array<[number, number]>; codingIntervals: Array<[number, number]>; turnIds: Set<string>; actualTokens: number; cachedTokens: number; totalTokens: number; estimatedCostUsd: number }>();
+  const globalHours = new Map<number, HourAcc>();
+  const recentHourBuckets = new Map<string, HourAcc & { date: string; hour: number }>();
+  const familiesMap = new Map<Family, { activeTurnMs: number; intervals: Array<[number, number]>; turnCount: number; actualTokens: number; cachedTokens: number; totalTokens: number; estimatedCostUsd: number }>();
   const globalModels = new Map<string, ModelAcc>();
   const languageMap = new Map<string, { intervals: Array<[number, number]>; eventCount: number }>();
   const allCodingIntervals: Array<[number, number]> = [];
   let totalCodingEventCount = 0;
 
   for (const rec of matched) {
-    const recIn = rec.inputTokens ?? 0;
-    const recOut = rec.outputTokens ?? 0;
-    const recCacheRead = rec.cacheReadTokens ?? 0;
-    const recCacheWrite = rec.cacheWriteTokens ?? ((rec.cacheWrite5mTokens ?? 0) + (rec.cacheWrite1hTokens ?? 0));
-    const recTot = rec.totalTokens ?? (recIn + recOut + recCacheRead + recCacheWrite);
+    const tok = computeTurnTokens(rec);
+    const recIn = tok.inputTokens;
+    const recOut = tok.outputTokens;
+    const recCacheRead = tok.cacheReadTokens;
+    const recCacheWrite = tok.cacheWriteTokens;
+    const recActual = tok.actualTokens;
+    const recCached = tok.cachedTokens;
+    const recTot = tok.totalTokens;
     let recCost = rec.estimatedCostUsd ?? 0;
     let recSavings = rec.cacheSavingsUsd ?? 0;
     if (recTot > 0 && rec.estimatedCostUsd === undefined) {
@@ -461,6 +568,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     totalOutputTokens += recOut;
     totalCacheReadTokens += recCacheRead;
     totalCacheWriteTokens += recCacheWrite;
+    totalActualTokens += recActual;
+    totalCachedTokens += recCached;
     totalTokensSum += recTot;
     totalEstimatedCostUsd += recCost;
     totalCacheSavingsUsd += recSavings;
@@ -492,6 +601,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        actualTokens: 0,
+        cachedTokens: 0,
         totalTokens: 0,
         estimatedCostUsd: 0,
         cacheSavingsUsd: 0,
@@ -506,6 +617,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     proj.outputTokens += recOut;
     proj.cacheReadTokens += recCacheRead;
     proj.cacheWriteTokens += recCacheWrite;
+    proj.actualTokens += recActual;
+    proj.cachedTokens += recCached;
     proj.totalTokens += recTot;
     proj.estimatedCostUsd += recCost;
     proj.cacheSavingsUsd += recSavings;
@@ -527,6 +640,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
         activeTurnMs: 0,
         intervals: [],
         turnCount: 0,
+        actualTokens: 0,
+        cachedTokens: 0,
         totalTokens: 0,
         estimatedCostUsd: 0,
       };
@@ -535,6 +650,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     acc.activeTurnMs += rec.durationMs;
     acc.intervals.push([rec.startedAtMs, rec.endedAtMs]);
     acc.turnCount += 1;
+    acc.actualTokens += recActual;
+    acc.cachedTokens += recCached;
     acc.totalTokens += recTot;
     acc.estimatedCostUsd += recCost;
 
@@ -553,6 +670,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
           codingIntervals: [],
           turnCount: 0,
           failedTurnCount: 0,
+          actualTokens: 0,
+          cachedTokens: 0,
           totalTokens: 0,
           estimatedCostUsd: 0,
         };
@@ -560,6 +679,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
       }
       gAcc.projectNames.add(rec.projectName);
       gAcc.activeTurnMs += rec.durationMs;
+      gAcc.actualTokens += recActual;
+      gAcc.cachedTokens += recCached;
       gAcc.totalTokens += recTot;
       gAcc.estimatedCostUsd += recCost;
       if (rec.outcome === "failed") {
@@ -587,6 +708,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
           outputTokens: 0,
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
+          actualTokens: 0,
+          cachedTokens: 0,
           totalTokens: 0,
           estimatedCostUsd: 0,
           cacheSavingsUsd: 0,
@@ -600,6 +723,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
       m.outputTokens += recOut;
       m.cacheReadTokens += recCacheRead;
       m.cacheWriteTokens += recCacheWrite;
+      m.actualTokens += recActual;
+      m.cachedTokens += recCached;
       m.totalTokens += recTot;
       m.estimatedCostUsd += recCost;
       m.cacheSavingsUsd += recSavings;
@@ -611,12 +736,14 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
 
     let fam = familiesMap.get(rec.family);
     if (!fam) {
-      fam = { activeTurnMs: 0, intervals: [], turnCount: 0, totalTokens: 0, estimatedCostUsd: 0 };
+      fam = { activeTurnMs: 0, intervals: [], turnCount: 0, actualTokens: 0, cachedTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
       familiesMap.set(rec.family, fam);
     }
     fam.activeTurnMs += rec.durationMs;
     fam.intervals.push([rec.startedAtMs, rec.endedAtMs]);
     fam.turnCount += 1;
+    fam.actualTokens += recActual;
+    fam.cachedTokens += recCached;
     fam.totalTokens += recTot;
     fam.estimatedCostUsd += recCost;
 
@@ -628,25 +755,75 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
 
       let pDay = proj.days.get(slice.date);
       if (!pDay) {
-        pDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        pDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), actualTokens: 0, cachedTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
         proj.days.set(slice.date, pDay);
       }
       pDay.activeTurnMs += sliceDuration;
       pDay.intervals.push([slice.startMs, slice.endMs]);
       pDay.turnIds.add(rec.id);
+      pDay.actualTokens += Math.round(recActual * weight);
+      pDay.cachedTokens += Math.round(recCached * weight);
       pDay.totalTokens += Math.round(recTot * weight);
       pDay.estimatedCostUsd += recCost * weight;
 
       let gDay = globalDays.get(slice.date);
       if (!gDay) {
-        gDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        gDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), actualTokens: 0, cachedTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
         globalDays.set(slice.date, gDay);
       }
       gDay.activeTurnMs += sliceDuration;
       gDay.intervals.push([slice.startMs, slice.endMs]);
       gDay.turnIds.add(rec.id);
+      gDay.actualTokens += Math.round(recActual * weight);
+      gDay.cachedTokens += Math.round(recCached * weight);
       gDay.totalTokens += Math.round(recTot * weight);
       gDay.estimatedCostUsd += recCost * weight;
+    }
+
+    const hourSlices = splitIntervalByLocalHour(rec.startedAtMs, rec.endedAtMs, timeZone);
+    for (const hSlice of hourSlices) {
+      const hDuration = hSlice.endMs - hSlice.startMs;
+      const weight = hDuration / totalSliceSpan;
+      const wActual = Math.round(recActual * weight);
+      const wCached = Math.round(recCached * weight);
+      const wTotal = Math.round(recTot * weight);
+      const wCost = recCost * weight;
+
+      let gHour = globalHours.get(hSlice.hour);
+      if (!gHour) {
+        gHour = { activeTurnMs: 0, intervals: [], turnIds: new Set(), actualTokens: 0, cachedTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
+        globalHours.set(hSlice.hour, gHour);
+      }
+      gHour.activeTurnMs += hDuration;
+      gHour.intervals.push([hSlice.startMs, hSlice.endMs]);
+      gHour.turnIds.add(rec.id);
+      gHour.actualTokens += wActual;
+      gHour.cachedTokens += wCached;
+      gHour.totalTokens += wTotal;
+      gHour.estimatedCostUsd += wCost;
+
+      let rHour = recentHourBuckets.get(hSlice.hourKey);
+      if (!rHour) {
+        rHour = {
+          date: hSlice.date,
+          hour: hSlice.hour,
+          activeTurnMs: 0,
+          intervals: [],
+          turnIds: new Set(),
+          actualTokens: 0,
+          cachedTokens: 0,
+          totalTokens: 0,
+          estimatedCostUsd: 0,
+        };
+        recentHourBuckets.set(hSlice.hourKey, rHour);
+      }
+      rHour.activeTurnMs += hDuration;
+      rHour.intervals.push([hSlice.startMs, hSlice.endMs]);
+      rHour.turnIds.add(rec.id);
+      rHour.actualTokens += wActual;
+      rHour.cachedTokens += wCached;
+      rHour.totalTokens += wTotal;
+      rHour.estimatedCostUsd += wCost;
     }
   }
 
@@ -668,6 +845,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
           codingIntervals: [],
           turnCount: 0,
           failedTurnCount: 0,
+          actualTokens: 0,
+          cachedTokens: 0,
           totalTokens: 0,
           estimatedCostUsd: 0,
         };
@@ -697,6 +876,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
         outputTokens: 0,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        actualTokens: 0,
+        cachedTokens: 0,
         totalTokens: 0,
         estimatedCostUsd: 0,
         cacheSavingsUsd: 0,
@@ -722,14 +903,14 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     for (const slice of splitIntervalByLocalDay(rec.startedAtMs, rec.endedAtMs, timeZone)) {
       let pDay = proj.days.get(slice.date);
       if (!pDay) {
-        pDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        pDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), actualTokens: 0, cachedTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
         proj.days.set(slice.date, pDay);
       }
       pDay.codingIntervals.push([slice.startMs, slice.endMs]);
 
       let gDay = globalDays.get(slice.date);
       if (!gDay) {
-        gDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), totalTokens: 0, estimatedCostUsd: 0 };
+        gDay = { activeTurnMs: 0, intervals: [], codingIntervals: [], turnIds: new Set(), actualTokens: 0, cachedTokens: 0, totalTokens: 0, estimatedCostUsd: 0 };
         globalDays.set(slice.date, gDay);
       }
       gDay.codingIntervals.push([slice.startMs, slice.endMs]);
@@ -752,6 +933,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
         outputTokens: m.outputTokens,
         cacheReadTokens: m.cacheReadTokens,
         cacheWriteTokens: m.cacheWriteTokens,
+        actualTokens: m.actualTokens,
+        cachedTokens: m.cachedTokens,
         totalTokens: m.totalTokens,
         estimatedCostUsd: roundUsd(m.estimatedCostUsd),
         cacheSavingsUsd: roundUsd(m.cacheSavingsUsd),
@@ -768,6 +951,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
           activeTurnMs: acc.activeTurnMs,
           wallClockMs: mergeIntervalsMs(acc.intervals),
           turnCount: acc.turnCount,
+          actualTokens: acc.actualTokens,
+          cachedTokens: acc.cachedTokens,
           totalTokens: acc.totalTokens,
           estimatedCostUsd: roundUsd(acc.estimatedCostUsd),
         }))
@@ -781,6 +966,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
           codingMs: mergeIntervalsMs(d.codingIntervals),
           totalWorkMs: mergeIntervalsMs([...d.intervals, ...d.codingIntervals]),
           turnCount: d.turnIds.size,
+          actualTokens: d.actualTokens,
+          cachedTokens: d.cachedTokens,
           totalTokens: d.totalTokens,
           estimatedCostUsd: roundUsd(d.estimatedCostUsd),
         }))
@@ -805,6 +992,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
         outputTokens: proj.outputTokens,
         cacheReadTokens: proj.cacheReadTokens,
         cacheWriteTokens: proj.cacheWriteTokens,
+        actualTokens: proj.actualTokens,
+        cachedTokens: proj.cachedTokens,
         totalTokens: proj.totalTokens,
         estimatedCostUsd: roundUsd(proj.estimatedCostUsd),
         cacheSavingsUsd: roundUsd(proj.cacheSavingsUsd),
@@ -826,6 +1015,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
       wastedTurnMs: g.wastedTurnMs,
       turnCount: g.turnCount,
       failedTurnCount: g.failedTurnCount,
+      actualTokens: g.actualTokens,
+      cachedTokens: g.cachedTokens,
       totalTokens: g.totalTokens,
       estimatedCostUsd: roundUsd(g.estimatedCostUsd),
     }))
@@ -839,10 +1030,86 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
       codingMs: mergeIntervalsMs(d.codingIntervals),
       totalWorkMs: mergeIntervalsMs([...d.intervals, ...d.codingIntervals]),
       turnCount: d.turnIds.size,
+      actualTokens: d.actualTokens,
+      cachedTokens: d.cachedTokens,
       totalTokens: d.totalTokens,
       estimatedCostUsd: roundUsd(d.estimatedCostUsd),
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
+
+  const byHour: HourTimeSlice[] =
+    matched.length === 0
+      ? []
+      : Array.from({ length: 24 }, (_, hour) => {
+          const h = globalHours.get(hour);
+          if (!h) {
+            return {
+              hour,
+              activeTurnMs: 0,
+              wallClockMs: 0,
+              turnCount: 0,
+              actualTokens: 0,
+              cachedTokens: 0,
+              totalTokens: 0,
+              estimatedCostUsd: 0,
+            };
+          }
+          return {
+            hour,
+            activeTurnMs: h.activeTurnMs,
+            wallClockMs: mergeIntervalsMs(h.intervals),
+            turnCount: h.turnIds.size,
+            actualTokens: h.actualTokens,
+            cachedTokens: h.cachedTokens,
+            totalTokens: h.totalTokens,
+            estimatedCostUsd: roundUsd(h.estimatedCostUsd),
+          };
+        });
+
+  const recentHours: RecentHourTimeSlice[] = (() => {
+    if (matched.length === 0) return [];
+    const nowParts = localDateHourParts(nowMs, timeZone);
+    const subSec = ((nowMs % 1000) + 1000) % 1000;
+    const currentHourStart = nowMs - ((nowParts.minute * 60 + nowParts.second) * 1000 + subSec);
+    const slots: Array<{ date: string; hour: number; hourKey: string }> = [];
+    const seenHourKeys = new Set<string>();
+    for (let step = 0; step < 26 && slots.length < 24; step += 1) {
+      const p = localDateHourParts(currentHourStart - step * 3_600_000, timeZone);
+      if (seenHourKeys.has(p.hourKey)) continue;
+      seenHourKeys.add(p.hourKey);
+      slots.push({ date: p.date, hour: p.hour, hourKey: p.hourKey });
+    }
+    slots.reverse();
+    return slots.map((slot) => {
+      const b = recentHourBuckets.get(slot.hourKey);
+      if (!b) {
+        return {
+          hourKey: slot.hourKey,
+          date: slot.date,
+          hour: slot.hour,
+          activeTurnMs: 0,
+          wallClockMs: 0,
+          turnCount: 0,
+          actualTokens: 0,
+          cachedTokens: 0,
+          totalTokens: 0,
+          estimatedCostUsd: 0,
+        };
+      }
+      return {
+        hourKey: slot.hourKey,
+        date: slot.date,
+        hour: slot.hour,
+        activeTurnMs: b.activeTurnMs,
+        wallClockMs: mergeIntervalsMs(b.intervals),
+        turnCount: b.turnIds.size,
+        actualTokens: b.actualTokens,
+        cachedTokens: b.cachedTokens,
+        totalTokens: b.totalTokens,
+        estimatedCostUsd: roundUsd(b.estimatedCostUsd),
+      };
+    });
+  })();
 
   const byFamily = [...familiesMap.entries()]
     .map(([family, f]) => ({
@@ -850,6 +1117,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
       activeTurnMs: f.activeTurnMs,
       wallClockMs: mergeIntervalsMs(f.intervals),
       turnCount: f.turnCount,
+      actualTokens: f.actualTokens,
+      cachedTokens: f.cachedTokens,
       totalTokens: f.totalTokens,
       estimatedCostUsd: roundUsd(f.estimatedCostUsd),
     }))
@@ -888,6 +1157,8 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
       outputTokens: totalOutputTokens,
       cacheReadTokens: totalCacheReadTokens,
       cacheWriteTokens: totalCacheWriteTokens,
+      actualTokens: totalActualTokens,
+      cachedTokens: totalCachedTokens,
       totalTokens: totalTokensSum,
       estimatedCostUsd: roundUsd(totalEstimatedCostUsd),
       cacheSavingsUsd: roundUsd(totalCacheSavingsUsd),
@@ -895,9 +1166,118 @@ export function aggregateTimeReport(records: readonly TurnRecord[], filter: Time
     groups,
     projects,
     byDay,
+    byHour,
+    recentHours,
     byFamily,
     byModel: toModelSlices(globalModels),
     byLanguage,
+  };
+}
+
+function periodSummaryFromReport(report: TimeReport): UsagePeriodSummary {
+  return {
+    wallClockMs: report.totals.wallClockMs,
+    activeTurnMs: report.totals.activeTurnMs,
+    turnCount: report.totals.turnCount,
+    actualTokens: report.totals.actualTokens ?? 0,
+    cachedTokens: report.totals.cachedTokens ?? 0,
+    totalTokens: report.totals.totalTokens,
+    estimatedCostUsd: report.totals.estimatedCostUsd,
+  };
+}
+
+export function summarizeTodayWorkspaces(matched: readonly TurnRecord[]): {
+  byWorkspace: Record<string, number>;
+  byProjectRoot: Record<string, number>;
+} {
+  const wsIntervals = new Map<string, Array<[number, number]>>();
+  const rootIntervals = new Map<string, Array<[number, number]>>();
+  for (const rec of matched) {
+    if (rec.workspaceId) {
+      let list = wsIntervals.get(rec.workspaceId);
+      if (!list) wsIntervals.set(rec.workspaceId, (list = []));
+      list.push([rec.startedAtMs, rec.endedAtMs]);
+    }
+    const root = rec.projectRoot.trim();
+    if (root && !/^(repo|project|local|priv):/.test(root)) {
+      const key = canonicalPathKey(root);
+      let rList = rootIntervals.get(key);
+      if (!rList) rootIntervals.set(key, (rList = []));
+      rList.push([rec.startedAtMs, rec.endedAtMs]);
+    }
+  }
+  const byWorkspace: Record<string, number> = {};
+  for (const [wsId, intervals] of wsIntervals) {
+    const ms = mergeIntervalsMs(intervals);
+    if (ms > 0) byWorkspace[wsId] = ms;
+  }
+  const byProjectRoot: Record<string, number> = {};
+  for (const [rootKey, intervals] of rootIntervals) {
+    const ms = mergeIntervalsMs(intervals);
+    if (ms > 0) byProjectRoot[rootKey] = ms;
+  }
+  return { byWorkspace, byProjectRoot };
+}
+
+export function summarizeDayAndWeek(
+  records: readonly TurnRecord[],
+  options: {
+    defaultIncludeBackground?: boolean;
+    nowMs?: number;
+    timeZone?: string;
+    inFlightCount?: number;
+    projectGroups?: readonly ProjectGroup[];
+  } = {},
+): {
+  today: {
+    wallClockMs: number;
+    activeTurnMs: number;
+    activeTurnCount: number;
+    byWorkspace: Record<string, number>;
+    byProjectRoot: Record<string, number>;
+  };
+  personalUsage: PersonalUsageSummary;
+} {
+  const nowMs = options.nowMs ?? Date.now();
+  const defaultIncludeBackground = options.defaultIncludeBackground ?? false;
+  const projectGroups = options.projectGroups ?? [];
+  const { matched: todayMatched } = filterTurnRecords(
+    records,
+    { preset: "today" },
+    nowMs,
+    options.timeZone,
+    defaultIncludeBackground,
+    projectGroups,
+  );
+  const todayReport = aggregateTimeReport(todayMatched, { preset: "today" }, {
+    nowMs,
+    timeZone: options.timeZone,
+    inFlightCount: options.inFlightCount ?? 0,
+    defaultIncludeBackground,
+    projectGroups,
+  });
+  const weekReport = aggregateTimeReport(records, { preset: "week" }, {
+    nowMs,
+    timeZone: options.timeZone,
+    inFlightCount: options.inFlightCount ?? 0,
+    defaultIncludeBackground,
+    projectGroups,
+  });
+  const { byWorkspace, byProjectRoot } = summarizeTodayWorkspaces(todayMatched);
+  return {
+    today: {
+      wallClockMs: todayReport.totals.wallClockMs,
+      activeTurnMs: todayReport.totals.activeTurnMs,
+      activeTurnCount: options.inFlightCount ?? 0,
+      byWorkspace,
+      byProjectRoot,
+    },
+    personalUsage: {
+      today: periodSummaryFromReport(todayReport),
+      week: periodSummaryFromReport(weekReport),
+      weekFromDate: weekReport.range.from,
+      weekToDate: weekReport.range.to,
+    },
   };
 }
 
@@ -999,19 +1379,33 @@ export class TimeTracker {
     await this.persistInFlight().catch(() => undefined);
   }
 
-  async onTurnEnded(input: { agentId: string; outcome: TurnOutcome; nowMs?: number }): Promise<TurnRecord | null> {
-    return this.finishTurn(input.agentId, input.outcome, input.nowMs ?? Date.now());
+  async onTurnEnded(input: {
+    agentId: string;
+    outcome: TurnOutcome;
+    errorMessage?: string | null;
+    nowMs?: number;
+  }): Promise<TurnRecord | null> {
+    return this.finishTurn(input.agentId, input.outcome, input.nowMs ?? Date.now(), input.errorMessage);
   }
 
   async onAgentEnded(agentId: string, nowMs: number = Date.now()): Promise<TurnRecord | null> {
     return this.finishTurn(agentId, "interrupted", nowMs);
   }
 
-  async discardInFlightMatching(target: { path: string; workspaceId?: string | null }): Promise<number> {
+  async discardInFlightMatching(
+    target: { path: string; workspaceId?: string | null },
+    workspaceSettings?: readonly WorkspaceCollectionRule[],
+  ): Promise<number> {
     let removed = 0;
     for (const [agentId, live] of this.inFlight.entries()) {
+      if (
+        workspaceSettings &&
+        isWorkspaceUsageEnabled({ workspaceId: live.workspaceId, projectRoot: live.projectRoot }, workspaceSettings)
+      ) {
+        continue;
+      }
       const idMatch = Boolean(target.workspaceId && live.workspaceId === target.workspaceId);
-      const pathMatch = sameWorkspacePath(live.projectRoot, target.path) || folderMatches(target.path, live.projectRoot);
+      const pathMatch = sameWorkspacePath(live.projectRoot, target.path);
       if (idMatch || pathMatch) {
         this.inFlight.delete(agentId);
         removed += 1;
@@ -1122,32 +1516,7 @@ export class TimeTracker {
     const { matched } = filterTurnRecords(records, { preset: "today" }, nowMs, timeZone, defaultIncludeBackground);
     const rep = aggregateTimeReport(matched, { preset: "today" }, { nowMs, timeZone, inFlightCount: this.inFlight.size, defaultIncludeBackground });
 
-    const wsIntervals = new Map<string, Array<[number, number]>>();
-    const rootIntervals = new Map<string, Array<[number, number]>>();
-    for (const rec of matched) {
-      if (rec.workspaceId) {
-        let list = wsIntervals.get(rec.workspaceId);
-        if (!list) wsIntervals.set(rec.workspaceId, (list = []));
-        list.push([rec.startedAtMs, rec.endedAtMs]);
-      }
-      const root = rec.projectRoot.trim();
-      if (root && !/^(repo|project|local|priv):/.test(root)) {
-        const key = canonicalPathKey(root);
-        let rList = rootIntervals.get(key);
-        if (!rList) rootIntervals.set(key, (rList = []));
-        rList.push([rec.startedAtMs, rec.endedAtMs]);
-      }
-    }
-    const byWorkspace: Record<string, number> = {};
-    for (const [wsId, intervals] of wsIntervals) {
-      const ms = mergeIntervalsMs(intervals);
-      if (ms > 0) byWorkspace[wsId] = ms;
-    }
-    const byProjectRoot: Record<string, number> = {};
-    for (const [rootKey, intervals] of rootIntervals) {
-      const ms = mergeIntervalsMs(intervals);
-      if (ms > 0) byProjectRoot[rootKey] = ms;
-    }
+    const { byWorkspace, byProjectRoot } = summarizeTodayWorkspaces(matched);
 
     return {
       wallClockMs: rep.totals.wallClockMs,
@@ -1180,12 +1549,18 @@ export class TimeTracker {
     return records;
   }
 
-  private async finishTurn(agentId: string, outcome: TurnOutcome, nowMs: number): Promise<TurnRecord | null> {
+  private async finishTurn(
+    agentId: string,
+    outcome: TurnOutcome,
+    nowMs: number,
+    errorMessage?: string | null,
+  ): Promise<TurnRecord | null> {
     const live = this.inFlight.get(agentId);
     if (!live) return null;
     this.inFlight.delete(agentId);
     const endedAtMs = Math.max(live.startedAtMs, nowMs);
     const durationMs = endedAtMs - live.startedAtMs;
+    const cleanError = errorMessage?.trim().slice(0, 400) || null;
     const record: TurnRecord = {
       id: live.id,
       projectId: live.projectId,
@@ -1204,6 +1579,7 @@ export class TimeTracker {
       durationMs,
       outcome,
       background: live.background,
+      ...(cleanError ? { errorMessage: cleanError } : {}),
     };
     await this.appendRecord(record);
     await this.persistInFlight().catch(() => undefined);

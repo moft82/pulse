@@ -8,9 +8,10 @@ import { FAMILY_LABEL, matchOpenCodexProviderKey, type StateView } from "../shar
 import { formatTokensCompact, type OpenCodexRange } from "../shared/opencodex";
 import { formatUsd } from "../shared/pricing";
 import { getTimeReport, refreshOpenCodexTelemetry, setActiveOpenCodexProfile } from "../shared/rpc";
-import type { TimeReport } from "../shared/time-model";
+import { sliceActualTokens, type TimeReport } from "../shared/time-model";
 import { AgyQuotaCard } from "./agy-quota-card";
 import { OpenCodexStatusCard } from "./opencodex-status-card";
+import { formatLocalMachineShareLine } from "./quota-window-row";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Badge, Button, Card, ProgressBar, SegmentedTabs, TABULAR_NUMS, useText, type Theme } from "./ui";
@@ -55,7 +56,7 @@ export function OverviewTab({
     try {
       const [today, week] = await Promise.all([
         store.rpc(getTimeReport, { preset: "today" }, { skipStateRefresh: true }),
-        store.rpc(getTimeReport, { preset: "7d" }, { skipStateRefresh: true }),
+        store.rpc(getTimeReport, { preset: "week" }, { skipStateRefresh: true }),
       ]);
       setTodayReport(today);
       setWeekReport(week);
@@ -83,8 +84,28 @@ export function OverviewTab({
   };
 
   const todayWall = todayReport?.totals.wallClockMs ?? state.todayWallClockMs;
-  const todayActive = todayReport?.totals.activeTurnMs ?? 0;
-  const todayTurns = todayReport?.totals.turnCount ?? 0;
+  const todayActive = todayReport?.totals.activeTurnMs ?? state.todayActiveTurnMs;
+  const todayTurns = todayReport?.totals.turnCount ?? state.personalUsage?.today.turnCount ?? 0;
+  const todayTotalTokens = todayReport?.totals.totalTokens ?? state.personalUsage?.today.totalTokens ?? 0;
+  const todayActualTokens = todayReport
+    ? sliceActualTokens(todayReport.totals)
+    : (state.personalUsage?.today.actualTokens ?? 0);
+  const todayCost = todayReport?.totals.estimatedCostUsd ?? state.personalUsage?.today.estimatedCostUsd ?? 0;
+
+  const weekWall = weekReport?.totals.wallClockMs ?? state.personalUsage?.week.wallClockMs ?? 0;
+  const weekActive = weekReport?.totals.activeTurnMs ?? state.personalUsage?.week.activeTurnMs ?? 0;
+  const weekTurns = weekReport?.totals.turnCount ?? state.personalUsage?.week.turnCount ?? 0;
+  const weekTotalTokens = weekReport?.totals.totalTokens ?? state.personalUsage?.week.totalTokens ?? 0;
+  const weekActualTokens = weekReport
+    ? sliceActualTokens(weekReport.totals)
+    : (state.personalUsage?.week.actualTokens ?? 0);
+  const weekCost = weekReport?.totals.estimatedCostUsd ?? state.personalUsage?.week.estimatedCostUsd ?? 0;
+  const weekRangeLabel =
+    weekReport?.range.from && weekReport?.range.to
+      ? `${weekReport.range.from.slice(5)} ~ ${weekReport.range.to.slice(5)}`
+      : state.personalUsage?.weekFromDate && state.personalUsage?.weekToDate
+        ? `${state.personalUsage.weekFromDate.slice(5)} ~ ${state.personalUsage.weekToDate.slice(5)}`
+        : null;
   const maxTodayProjectMs = todayReport ? Math.max(1, ...todayReport.projects.map((p) => p.wallClockMs)) : 1;
 
   const refreshOcx = async (targetRange: OpenCodexRange = ocxRange) => {
@@ -119,25 +140,56 @@ export function OverviewTab({
     <View style={{ gap: 14 }}>
       {/* Hero Telemetry KPIs */}
       <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
-        <View style={{ flex: 1, minWidth: 150 }}>
+        <View style={{ flex: 1, minWidth: 165 }}>
           <Card theme={theme} padding={12}>
-            <Text style={text.small}>{t("overviewTodayWall")}</Text>
-            <Text style={[text.title, TABULAR_NUMS]}>{formatDurationMs(todayWall)}</Text>
-            <Text style={[text.small, TABULAR_NUMS]}>
-              {todayReport ? `${todayReport.totals.projectCount} ${t("projectsUnit")}` : `${state.activeTurnCount} ${t("liveLabel")}`}
+            <Text style={text.small}>{t("todayUsageTitle")}</Text>
+            <Text style={[text.title, TABULAR_NUMS]}>
+              {formatDurationMs(todayWall)}
+              {todayTotalTokens > 0 ? ` · ${formatTokensCompact(todayActualTokens)} ${t("actualTokensShort")}` : ""}
             </Text>
+            <Text style={[text.small, TABULAR_NUMS]}>
+              {t("activeShort")} {formatDurationMs(todayActive)} · {todayTurns} {t("turnsUnit")}
+              {todayTotalTokens > 0 ? ` · ~${formatUsd(todayCost)}` : ""}
+              {state.activeTurnCount > 0 ? ` · ${state.activeTurnCount} ${t("liveLabel")}` : ""}
+            </Text>
+            {state.personalUsage?.hasRemoteDevices && state.personalUsage.localToday ? (
+              <Text style={[text.small, TABULAR_NUMS]}>
+                {formatLocalMachineShareLine({
+                  local: state.personalUsage.localToday,
+                  combined: state.personalUsage.today,
+                  thisMachineLabel: t("thisMachineLabel"),
+                  actualTokensShort: t("actualTokensShort"),
+                })}
+              </Text>
+            ) : null}
           </Card>
         </View>
-        <View style={{ flex: 1, minWidth: 150 }}>
+        <View style={{ flex: 1, minWidth: 165 }}>
           <Card theme={theme} padding={12}>
-            <Text style={text.small}>{t("overviewTodayActive")}</Text>
-            <Text style={[text.title, TABULAR_NUMS]}>{formatDurationMs(todayActive)}</Text>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+              <Text style={text.small}>{t("weekUsageTitle")}</Text>
+              {weekRangeLabel ? <Text style={[text.small, TABULAR_NUMS]}>{weekRangeLabel}</Text> : null}
+            </View>
+            <Text style={[text.title, TABULAR_NUMS]}>
+              {formatDurationMs(weekWall)}
+              {weekTotalTokens > 0 ? ` · ${formatTokensCompact(weekActualTokens)} ${t("actualTokensShort")}` : ""}
+            </Text>
             <Text style={[text.small, TABULAR_NUMS]}>
-              {todayTurns} {t("turnsUnit")} · {state.activeTurnCount} {t("liveLabel")}
-              {(todayReport?.totals.totalTokens ?? 0) > 0
-                ? ` · ~${formatUsd(todayReport?.totals.estimatedCostUsd ?? 0)}`
+              {t("activeShort")} {formatDurationMs(weekActive)} · {weekTurns} {t("turnsUnit")}
+              {weekTotalTokens > 0
+                ? ` · ${t("totalTokensShort")} ${formatTokensCompact(weekTotalTokens)} · ~${formatUsd(weekCost)}`
                 : ""}
             </Text>
+            {state.personalUsage?.hasRemoteDevices && state.personalUsage.localWeek ? (
+              <Text style={[text.small, TABULAR_NUMS]}>
+                {formatLocalMachineShareLine({
+                  local: state.personalUsage.localWeek,
+                  combined: state.personalUsage.week,
+                  thisMachineLabel: t("thisMachineLabel"),
+                  actualTokensShort: t("actualTokensShort"),
+                })}
+              </Text>
+            ) : null}
           </Card>
         </View>
         <View style={{ flex: 1, minWidth: 150 }}>
@@ -212,7 +264,7 @@ export function OverviewTab({
               busy={copying}
               disabled={!weekReport}
               label={t("copyWeeklyDigest")}
-              onPress={() => void copyDigest(weekReport, t("preset7d"))}
+              onPress={() => void copyDigest(weekReport, t("presetWeek"))}
             />
           </View>
         </View>

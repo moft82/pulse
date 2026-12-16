@@ -1,4 +1,4 @@
-import { useSettings, useTranslation } from "@getpaseo/plugin/client";
+import { useSettings, useTranslation, type PluginHostProps } from "@getpaseo/plugin/client";
 import { Modal, SettingsCard, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
@@ -11,6 +11,7 @@ import {
 } from "../shared/model";
 import { preferences } from "../shared/preferences";
 import { setActiveOpenCodexProfile, testOpenCodexGateway } from "../shared/rpc";
+import { HostContextBanner } from "./host-badge";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Badge, Button, Card, ModalFooter, SegmentedTabs, useText, type Theme } from "./ui";
@@ -19,12 +20,14 @@ const SWITCH_THRESHOLD_VALUES = ["100", "95", "92", "85", "80"] as const;
 
 export function QuickSettingsModal({
   theme,
+  host,
   state,
   store,
   onClose,
   onOpenAdvanced,
 }: {
   theme: Theme;
+  host?: PluginHostProps["host"];
   state: StateView | null;
   store: AccountsStore;
   onClose(): void;
@@ -284,6 +287,7 @@ export function QuickSettingsModal({
     <Modal title={t("quickSettingsTitle")} open onOpenChange={(open) => !open && onClose()}>
       <Modal.Content>
         <View style={{ gap: 14 }}>
+          <HostContextBanner theme={theme} host={host} hostInfo={state?.hostInfo} connected={Boolean(state)} />
           {renderContent()}
           <ModalFooter>
             {onOpenAdvanced ? (

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { WorkspaceCollectionRule } from "../shared/model";
 import { normalizeAssignedProjectName } from "../shared/sync";
-import { folderMatches, normalizeFolder } from "./routing";
+import { normalizeFolder } from "./routing";
 
 /** Normalizes a workspace path into a canonical comparison key for the host OS. */
 export function canonicalPathKey(inputPath: string): string {
@@ -30,7 +30,8 @@ export function normalizeAssignedProjectKey(projectName: string): string {
 
 /**
  * Resolves whether usage collection is enabled for a turn or workspace.
- * Precedence: exact `workspaceId` match > longest normalized folder path match > default `true`.
+ * Matches only the workspace itself (never cascades from parent folders into nested child workspaces):
+ * Precedence: exact `workspaceId` match > exact `cwd` match > exact `projectRoot` match > default `true`.
  */
 export function isWorkspaceUsageEnabled(
   target: { workspaceId?: string | null; cwd?: string | null; projectRoot?: string | null },
@@ -44,20 +45,17 @@ export function isWorkspaceUsageEnabled(
     if (byId) return byId.collectUsage;
   }
 
-  const candidates = [target.cwd, target.projectRoot].filter(
-    (value): value is string => typeof value === "string" && value.trim().length > 0,
-  );
-  if (candidates.length === 0) return true;
-
-  let best: { length: number; collectUsage: boolean } | null = null;
-  for (const rule of rules) {
-    for (const candidate of candidates) {
-      if (!folderMatches(rule.path, candidate)) continue;
-      const len = normalizeFolder(rule.path).length;
-      if (!best || len > best.length) {
-        best = { length: len, collectUsage: rule.collectUsage };
-      }
-    }
+  const cwd = target.cwd?.trim();
+  if (cwd) {
+    const byCwd = rules.find((rule) => sameWorkspacePath(rule.path, cwd));
+    if (byCwd) return byCwd.collectUsage;
   }
-  return best ? best.collectUsage : true;
+
+  const projectRoot = target.projectRoot?.trim();
+  if (projectRoot) {
+    const byRoot = rules.find((rule) => sameWorkspacePath(rule.path, projectRoot));
+    if (byRoot) return byRoot.collectUsage;
+  }
+
+  return true;
 }

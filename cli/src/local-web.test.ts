@@ -514,4 +514,134 @@ describe("Pulse AI local web server & CLI scanner", () => {
     expect(codexTurns[1]!.cacheReadTokens).toBe(4_000);
     expect(codexTurns[1]!.outputTokens).toBe(1_000);
   });
+
+  it("exposes Prometheus /metrics and filtered sanitized /api/logs endpoints", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pulse-metrics-web-"));
+    tempDirs.push(dir);
+    await writeFile(join(dir, "index.html"), "<html><head></head><body>ok</body></html>", "utf8");
+
+    const now = Date.now();
+    const srv = await startLocalDashboardServer({
+      origin: "cli",
+      version: "0.3.0",
+      webDir: dir,
+      port: 0,
+      getSnapshot: async () => ({
+        mode: "local-server",
+        origin: "cli",
+        version: "0.3.0",
+        generatedAt: new Date(now).toISOString(),
+        sources: {
+          claudeFiles: 1,
+          codexFiles: 0,
+          ledgerFiles: 0,
+          editorFiles: 0,
+          opencodexEntries: 0,
+          opencodexGatewayUrl: null,
+          opencodexGatewayConnected: false,
+          paseoHomesDetected: 0,
+          vscodeLedgerDetected: false,
+        },
+        records: [
+          {
+            id: "r-ok",
+            projectId: "p1",
+            projectName: "pulse",
+            projectRoot: `${homedir()}/work/pulse`,
+            workspaceId: "ws-1",
+            agentId: "a1",
+            provider: "claude",
+            family: "claude",
+            model: "claude-sonnet-4-6",
+            accountId: null,
+            accountLabel: "Work",
+            startedAtMs: now - 10_000,
+            endedAtMs: now - 2_000,
+            durationMs: 8_000,
+            outcome: "completed",
+            background: false,
+            inputTokens: 1_000,
+            outputTokens: 400,
+            cacheReadTokens: 4_000,
+            totalTokens: 5_400,
+            estimatedCostUsd: 0.02,
+            cacheSavingsUsd: 0.03,
+          },
+          {
+            id: "r-fail",
+            projectId: "p2",
+            projectName: "payments",
+            projectRoot: `${homedir()}/work/payments`,
+            workspaceId: "ws-2",
+            agentId: "a2",
+            provider: "codex",
+            family: "codex",
+            model: "gpt-5.4",
+            accountId: null,
+            accountLabel: "Codex",
+            startedAtMs: now - 25_000,
+            endedAtMs: now - 5_000,
+            durationMs: 20_000,
+            outcome: "failed",
+            background: false,
+            errorMessage: "HTTP 503 overloaded",
+          },
+        ],
+        editorRecords: [],
+        openCodex: {
+          summary: {
+            source: "gateway-api",
+            range: "7d",
+            updatedAt: new Date(now).toISOString(),
+            requests: 2,
+            failedRequests: 0,
+            totalTokens: 2_000,
+            inputTokens: 500,
+            outputTokens: 300,
+            cachedInputTokens: 1_200,
+            reasoningOutputTokens: 0,
+            estimatedCostUsd: 0.01,
+            cacheHitRatePct: 70.6,
+            avgTtftMs: 310,
+            avgDurationMs: 1400,
+            providers: [],
+            models: [],
+          },
+          summariesByRange: { today: null, "7d": null, "30d": null, all: null },
+          models: [],
+          gatewayUrl: null,
+          gatewayConnected: false,
+          gatewayError: null,
+        },
+      }),
+    });
+    handles.push(srv);
+
+    const metricsRes = await fetch(`${srv.url}/metrics`);
+    expect(metricsRes.status).toBe(200);
+    expect(metricsRes.headers.get("content-type")).toContain("text/plain; version=0.0.4");
+    const prom = await metricsRes.text();
+    expect(prom).toContain('pulse_turns_total{family="claude",model="claude-sonnet-4-6",outcome="completed",project="pulse"} 1');
+    expect(prom).toContain('pulse_turns_total{family="codex",model="gpt-5.4",outcome="failed",project="payments"} 1');
+    expect(prom).toContain("pulse_opencodex_ttft_avg_ms 310");
+
+    const logsRes = await fetch(`${srv.url}/api/logs?outcome=failed&search=503`);
+    expect(logsRes.status).toBe(200);
+    const logs = (await logsRes.json()) as {
+      totalMatched: number;
+      summary: { errorRatePct: number; p95DurationMs: number };
+      entries: Array<{ id: string; projectRoot: string; errorMessage: string | null }>;
+    };
+    expect(logs.totalMatched).toBe(1);
+    expect(logs.summary.errorRatePct).toBe(100);
+    expect(logs.summary.p95DurationMs).toBe(20_000);
+    expect(logs.entries[0]!.id).toBe("r-fail");
+    expect(logs.entries[0]!.projectRoot).toBe("~/work/payments");
+    expect(logs.entries[0]!.errorMessage).toBe("HTTP 503 overloaded");
+
+    const crossSiteLogs = await fetch(`${srv.url}/api/logs`, {
+      headers: { "Sec-Fetch-Site": "cross-site" },
+    });
+    expect(crossSiteLogs.status).toBe(403);
+  });
 });

@@ -15,6 +15,52 @@ const SYNC_BATCH_LIMIT = 500;
 const SYNC_MAX_PULL_PAGES = 20;
 const GZIP_THRESHOLD_BYTES = 1024;
 const SYNC_TIMEOUT_MS = 12_000;
+const SYNC_ACCOUNT_KEY_RE = /^acct:[0-9a-f]{16}$/;
+
+export interface SyncAccountRef {
+  id: string;
+  family: TurnRecord["family"];
+  kind: "main" | "managed";
+  identity?: string | null;
+  email?: string | null;
+}
+
+/**
+ * Computes a deterministic, privacy-safe cross-machine account fingerprint (`acct:<16-hex>`).
+ * Generic placeholders (like `agy-official`) are ignored so distinct users never collide.
+ */
+export function computeSyncAccountKey(
+  account: Pick<SyncAccountRef, "family" | "identity" | "email"> | null | undefined,
+): string | undefined {
+  if (!account) return undefined;
+  const rawIdentity = account.identity?.trim() ?? "";
+  const effectiveIdentity =
+    account.family === "agy" && rawIdentity.toLowerCase() === "agy-official" ? "" : rawIdentity;
+  const seed = (effectiveIdentity || account.email?.trim() || "").toLowerCase();
+  if (!seed) return undefined;
+  const digest = createHash("sha256").update(`${account.family}|${seed}`, "utf8").digest("hex").slice(0, 16);
+  return `acct:${digest}`;
+}
+
+export function resolveTurnAccountKey(
+  turn: TurnRecord,
+  accounts?: readonly SyncAccountRef[],
+): string | undefined {
+  if (turn.accountKey && SYNC_ACCOUNT_KEY_RE.test(turn.accountKey)) {
+    return turn.accountKey;
+  }
+  if (!accounts?.length) return undefined;
+  if (turn.accountId) {
+    const matched = accounts.find((a) => a.id === turn.accountId);
+    return computeSyncAccountKey(matched);
+  }
+  const familyAccounts = accounts.filter((a) => a.family === turn.family);
+  if (familyAccounts.length === 1) {
+    return computeSyncAccountKey(familyAccounts[0]);
+  }
+  const mainAcc = familyAccounts.find((a) => a.kind === "main");
+  return computeSyncAccountKey(mainAcc);
+}
 
 export class SyncRedirectError extends Error {
   constructor(message = REDIRECT_REJECTED_MESSAGE) {
@@ -103,6 +149,7 @@ const SyncCacheFileSchema = z.object({
   origin: z.string().nullable().default(null),
   pullCursor: z.string().default("0:0"),
   pushedIds: z.array(z.string()).default([]),
+  pushedSignatures: z.record(z.string(), z.string()).default({}),
   lastSyncAt: z.string().nullable().default(null),
   lastPushAccepted: z.number().int().nonnegative().default(0),
   lastPullCount: z.number().int().nonnegative().default(0),
@@ -110,6 +157,8 @@ const SyncCacheFileSchema = z.object({
   licensedOrg: z.string().nullable().default(null),
   devices: z.array(RemoteDeviceSchema).default([]),
   turns: z.array(TurnRecordSchema).default([]),
+  peerTurns: z.array(TurnRecordSchema).default([]),
+  peerDeviceCount: z.number().int().nonnegative().default(0),
 });
 type SyncCacheFile = z.infer<typeof SyncCacheFileSchema>;
 
@@ -122,6 +171,7 @@ const PulledTurnSchema = z.object({
   family: FamilySchema,
   provider: z.string(),
   model: z.string().nullable().default(null),
+  accountKey: z.string().optional(),
   startedAtMs: z.number().int().nonnegative(),
   endedAtMs: z.number().int().nonnegative(),
   durationMs: z.number().int().nonnegative(),
@@ -137,6 +187,32 @@ const PulledTurnSchema = z.object({
   totalTokens: z.number().int().nonnegative().optional(),
   estimatedCostUsd: z.number().nonnegative().optional(),
   cacheSavingsUsd: z.number().nonnegative().optional(),
+});
+
+const PeerAccountTurnSchema = z.object({
+  seq: z.number().int().nonnegative().optional(),
+  accountKey: z.string(),
+  family: FamilySchema,
+  model: z.string().nullable().default(null),
+  startedAtMs: z.number().int().nonnegative(),
+  endedAtMs: z.number().int().nonnegative(),
+  durationMs: z.number().int().nonnegative(),
+  inputTokens: z.number().int().nonnegative().optional(),
+  outputTokens: z.number().int().nonnegative().optional(),
+  cacheReadTokens: z.number().int().nonnegative().optional(),
+  cacheWriteTokens: z.number().int().nonnegative().optional(),
+  cacheWrite5mTokens: z.number().int().nonnegative().optional(),
+  cacheWrite1hTokens: z.number().int().nonnegative().optional(),
+  reasoningTokens: z.number().int().nonnegative().optional(),
+  totalTokens: z.number().int().nonnegative().optional(),
+  estimatedCostUsd: z.number().nonnegative().optional(),
+  cacheSavingsUsd: z.number().nonnegative().optional(),
+});
+
+const SyncPeerUsageResponseSchema = z.object({
+  turns: z.array(PeerAccountTurnSchema).default([]),
+  peerDeviceCount: z.number().int().nonnegative().default(0),
+  scope: z.string().optional(),
 });
 
 const SyncInfoResponseSchema = z.object({
@@ -179,6 +255,7 @@ export interface SyncPushTurnWire {
   family: TurnRecord["family"];
   provider: string;
   model: string | null;
+  accountKey?: string;
   startedAtMs: number;
   endedAtMs: number;
   durationMs: number;
@@ -198,7 +275,7 @@ export interface SyncPushTurnWire {
 
 /**
  * Maps a local TurnRecord into a strictly allowlisted Sync v1 wire item.
- * Local paths (`projectRoot`, `cwd`), account identifiers, and prompts are never included.
+ * Local paths (`projectRoot`, `cwd`), raw account identifiers, and prompts are never included.
  */
 export function toSyncTurnPayload(
   turn: TurnRecord,
@@ -208,6 +285,7 @@ export function toSyncTurnPayload(
     privacySalt: string;
     aliases?: Record<string, { projectName: string; repoKey?: string }>;
     projectGroups?: readonly ProjectGroup[];
+    accountKey?: string;
   },
 ): SyncPushTurnWire {
   const assignedProject = options.projectGroups?.length
@@ -234,6 +312,16 @@ export function toSyncTurnPayload(
     }
   }
 
+  projectKey = projectKey.trim().slice(0, 200) || "local:unknown";
+  projectName = projectName.trim().slice(0, 160) || "Workspace";
+  const cleanModel = turn.model?.trim();
+  const model = cleanModel ? cleanModel.slice(0, 120) : null;
+  const startedAtMs = Math.max(0, Math.round(turn.startedAtMs));
+  const endedAtMs = Math.max(startedAtMs, Math.round(turn.endedAtMs));
+  const durationMs = Math.max(0, Math.round(turn.durationMs));
+  const safeAccountKey =
+    options.accountKey && SYNC_ACCOUNT_KEY_RE.test(options.accountKey) ? options.accountKey : undefined;
+
   return {
     id: turn.id,
     source: "paseo",
@@ -241,11 +329,12 @@ export function toSyncTurnPayload(
     projectKey,
     projectName,
     family: turn.family,
-    provider: turn.provider,
-    model: turn.model,
-    startedAtMs: turn.startedAtMs,
-    endedAtMs: turn.endedAtMs,
-    durationMs: turn.durationMs,
+    provider: turn.provider.trim().slice(0, 80) || turn.family,
+    model,
+    ...(safeAccountKey ? { accountKey: safeAccountKey } : {}),
+    startedAtMs,
+    endedAtMs,
+    durationMs,
     outcome: turn.outcome,
     background: turn.background,
     ...(turn.inputTokens !== undefined ? { inputTokens: turn.inputTokens } : {}),
@@ -332,6 +421,11 @@ export class SyncClient {
     return cache.turns;
   }
 
+  async getPeerAccountTurns(): Promise<TurnRecord[]> {
+    const cache = await this.loadCacheIfPresent();
+    return cache.peerTurns;
+  }
+
   currentStatus(input: { enabled: boolean; configured: boolean; deviceLabel: string }): SyncStatus {
     const c = this.cacheState;
     const effectiveLabel = input.deviceLabel.trim() || this.defaultDeviceLabel;
@@ -386,6 +480,7 @@ export class SyncClient {
     deviceLabel?: string;
     privacyMode?: SyncPrivacyMode;
     localTurns: readonly TurnRecord[];
+    accounts?: readonly SyncAccountRef[];
     projectGroups?: readonly ProjectGroup[];
     workspaceSettings?: readonly WorkspaceCollectionRule[];
   }): Promise<SyncRunResult> {
@@ -422,17 +517,29 @@ export class SyncClient {
         cache.plan = info.data.plan;
         cache.licensedOrg = info.data.licensedOrg;
 
-        // 2. Push unpushed local-originated turns in batches
+        // 2. Push unpushed (or newly enriched) local-originated turns in batches
         const pushedSet = new Set(cache.pushedIds);
+        const pushedSigs: Record<string, string> = { ...cache.pushedSignatures };
         const aliasesBefore = JSON.stringify(device.projectAliases);
-        const pendingTurns = input.localTurns.filter(
-          (t) =>
-            !t.agentId.startsWith("remote:") &&
-            (!t.deviceId || t.deviceId === device.deviceId) &&
-            !pushedSet.has(t.id) &&
-            (!input.workspaceSettings?.length ||
-              isWorkspaceUsageEnabled({ workspaceId: t.workspaceId, projectRoot: t.projectRoot }, input.workspaceSettings)),
-        );
+        const pendingTurns: Array<{ turn: TurnRecord; accountKey?: string; sig: string }> = [];
+        for (const t of input.localTurns) {
+          if (t.agentId.startsWith("remote:")) continue;
+          if (t.deviceId && t.deviceId !== device.deviceId) continue;
+          if (
+            input.workspaceSettings?.length &&
+            !isWorkspaceUsageEnabled({ workspaceId: t.workspaceId, projectRoot: t.projectRoot }, input.workspaceSettings)
+          ) {
+            continue;
+          }
+          const accountKey = resolveTurnAccountKey(t, input.accounts);
+          const sig = `${accountKey ?? ""}|${t.totalTokens ?? ""}|${t.inputTokens ?? ""}`;
+          const alreadyPushed = pushedSet.has(t.id);
+          const needsBackfill =
+            alreadyPushed && pushedSigs[t.id] !== sig && (Boolean(accountKey) || t.totalTokens !== undefined);
+          if (!alreadyPushed || needsBackfill) {
+            pendingTurns.push({ turn: t, accountKey, sig });
+          }
+        }
 
         let totalAccepted = 0;
         let totalDuplicates = 0;
@@ -446,13 +553,14 @@ export class SyncClient {
 
         for (let i = 0; i < pendingTurns.length; i += SYNC_BATCH_LIMIT) {
           const chunk = pendingTurns.slice(i, i + SYNC_BATCH_LIMIT);
-          const wireTurns = chunk.map((t) =>
-            toSyncTurnPayload(t, {
+          const wireTurns = chunk.map((entry) =>
+            toSyncTurnPayload(entry.turn, {
               deviceId: device.deviceId,
               privacyMode,
               privacySalt: device.privacySalt,
               aliases: device.projectAliases,
               projectGroups: input.projectGroups,
+              accountKey: entry.accountKey,
             }),
           );
           const jsonBytes = Buffer.from(
@@ -487,7 +595,10 @@ export class SyncClient {
           } else {
             totalAccepted += chunk.length;
           }
-          for (const t of chunk) pushedSet.add(t.id);
+          for (const entry of chunk) {
+            pushedSet.add(entry.turn.id);
+            pushedSigs[entry.turn.id] = entry.sig;
+          }
         }
 
         // Persist device aliases if strict privacy mode generated any new mapping
@@ -543,6 +654,9 @@ export class SyncClient {
               model: item.model,
               accountId: null,
               accountLabel: devLabel,
+              ...(item.accountKey && SYNC_ACCOUNT_KEY_RE.test(item.accountKey)
+                ? { accountKey: item.accountKey }
+                : {}),
               deviceId: item.deviceId,
               deviceLabel: devLabel,
               startedAtMs: item.startedAtMs,
@@ -573,11 +687,76 @@ export class SyncClient {
           cursor = nextCursor;
         }
 
+        // 4. Fetch anonymized shared-account turns from peer team members (never merged into personal Time reports)
+        const accountKeys = [
+          ...new Set(
+            (input.accounts ?? [])
+              .map((a) => computeSyncAccountKey(a))
+              .filter((k): k is string => Boolean(k)),
+          ),
+        ];
+        let peerTurns: TurnRecord[] = [];
+        let peerDeviceCount = 0;
+        if (accountKeys.length > 0) {
+          const peerRes = await fetchSyncNoRedirect(this.fetchImpl, `${normalized.root}/v1/sync/peer-usage`, {
+            method: "POST",
+            headers: syncHeaders(cleanToken, { "Content-Type": "application/json" }),
+            body: JSON.stringify({
+              excludeDevice: device.deviceId,
+              accountKeys,
+              sinceMs: Date.now() - 35 * 86_400_000,
+            }),
+          });
+          if (peerRes.status === 404 || peerRes.status === 405) {
+            peerTurns = [];
+            peerDeviceCount = 0;
+          } else if (!peerRes.ok) {
+            throw new Error(await readErrorMessage(peerRes));
+          } else {
+            const peerJson = await peerRes.json().catch(() => null);
+            const peerParsed = SyncPeerUsageResponseSchema.safeParse(peerJson);
+            if (!peerParsed.success) {
+              throw new Error("Unexpected response from Pulse Cloud /v1/sync/peer-usage");
+            }
+            peerDeviceCount = peerParsed.data.peerDeviceCount;
+            peerTurns = peerParsed.data.turns.map((row, idx) => ({
+              id: `peer:${row.seq ?? idx}:${row.startedAtMs}`,
+              projectId: "peer",
+              projectName: "Shared account",
+              projectRoot: "peer",
+              workspaceId: null,
+              agentId: "peer:shared",
+              provider: row.family,
+              family: row.family,
+              model: row.model,
+              accountId: null,
+              accountLabel: null,
+              accountKey: row.accountKey,
+              startedAtMs: row.startedAtMs,
+              endedAtMs: row.endedAtMs,
+              durationMs: row.durationMs,
+              outcome: "completed" as const,
+              background: false,
+              ...(row.inputTokens !== undefined ? { inputTokens: row.inputTokens } : {}),
+              ...(row.outputTokens !== undefined ? { outputTokens: row.outputTokens } : {}),
+              ...(row.cacheReadTokens !== undefined ? { cacheReadTokens: row.cacheReadTokens } : {}),
+              ...(row.cacheWriteTokens !== undefined ? { cacheWriteTokens: row.cacheWriteTokens } : {}),
+              ...(row.cacheWrite5mTokens !== undefined ? { cacheWrite5mTokens: row.cacheWrite5mTokens } : {}),
+              ...(row.cacheWrite1hTokens !== undefined ? { cacheWrite1hTokens: row.cacheWrite1hTokens } : {}),
+              ...(row.reasoningTokens !== undefined ? { reasoningTokens: row.reasoningTokens } : {}),
+              ...(row.totalTokens !== undefined ? { totalTokens: row.totalTokens } : {}),
+              ...(row.estimatedCostUsd !== undefined ? { estimatedCostUsd: row.estimatedCostUsd } : {}),
+              ...(row.cacheSavingsUsd !== undefined ? { cacheSavingsUsd: row.cacheSavingsUsd } : {}),
+            }));
+          }
+        }
+
         const syncedAt = new Date().toISOString();
         cache = {
           origin: normalized.origin,
           pullCursor: cursor,
           pushedIds: [...pushedSet],
+          pushedSignatures: pushedSigs,
           lastSyncAt: syncedAt,
           lastPushAccepted: totalAccepted,
           lastPullCount: pulledTurnsCount,
@@ -585,6 +764,8 @@ export class SyncClient {
           licensedOrg: info.data.licensedOrg,
           devices: remoteDevices,
           turns: [...turnsById.values()],
+          peerTurns,
+          peerDeviceCount,
         };
         await writeJsonAtomic(this.cachePathFn(), cache, 0o600);
         this.cacheState = cache;

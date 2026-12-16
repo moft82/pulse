@@ -1,9 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+import type { Family } from "../../shared/model";
 import type { OpenCodexModelItem, OpenCodexRange, OpenCodexTelemetrySummary } from "../../shared/opencodex";
-import type { EditorActivityRecord, TurnRecord } from "../../shared/time-model";
+import { buildTelemetryLogsResponse, formatPrometheusMetrics } from "../../shared/telemetry";
+import type { EditorActivityRecord, TimeRangePreset, TurnOutcome, TurnRecord } from "../../shared/time-model";
 
 export const DEFAULT_LOCAL_PORT = 4290;
 
@@ -114,6 +116,67 @@ export function sanitizeProjectRoot(projectRoot: string, homeDir: string = homed
   return trimmed;
 }
 
+const VALID_FAMILIES = new Set<string>(["claude", "codex", "agy", "grok"]);
+const VALID_OUTCOMES = new Set<string>(["completed", "failed", "canceled", "interrupted"]);
+const VALID_PRESETS = new Set<string>(["today", "7d", "30d", "month", "all"]);
+
+function presetStartMs(preset: TimeRangePreset, nowMs: number): number | null {
+  const now = new Date(nowMs);
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  switch (preset) {
+    case "today":
+      return startOfDay(now);
+    case "7d": {
+      const d = new Date(nowMs);
+      d.setDate(d.getDate() - 6);
+      return startOfDay(d);
+    }
+    case "30d": {
+      const d = new Date(nowMs);
+      d.setDate(d.getDate() - 29);
+      return startOfDay(d);
+    }
+    case "month":
+      return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    default:
+      return null;
+  }
+}
+
+function buildSanitizedLogsPayload(records: readonly TurnRecord[], params: URLSearchParams, nowMs = Date.now()) {
+  const rawPreset = params.get("preset") ?? "";
+  const preset: TimeRangePreset = VALID_PRESETS.has(rawPreset) ? (rawPreset as TimeRangePreset) : "all";
+  const rawFamily = params.get("family") ?? "";
+  const family: Family | undefined = VALID_FAMILIES.has(rawFamily) ? (rawFamily as Family) : undefined;
+  const rawOutcome = params.get("outcome") ?? "";
+  const outcome: TurnOutcome | undefined = VALID_OUTCOMES.has(rawOutcome) ? (rawOutcome as TurnOutcome) : undefined;
+  const model = params.get("model")?.trim() || undefined;
+  const search = params.get("search")?.trim() || undefined;
+  const parsedLimit = Number(params.get("limit"));
+  const parsedOffset = Number(params.get("offset"));
+  const limit = Number.isFinite(parsedLimit) && parsedLimit >= 1 ? Math.min(500, Math.trunc(parsedLimit)) : 100;
+  const offset = Number.isFinite(parsedOffset) && parsedOffset >= 0 ? Math.trunc(parsedOffset) : 0;
+
+  const fromMs = presetStartMs(preset, nowMs);
+  const prefiltered = records.filter((rec) => {
+    if (fromMs !== null && rec.endedAtMs <= fromMs) return false;
+    if (family && rec.family !== family) return false;
+    return true;
+  });
+
+  const payload = buildTelemetryLogsResponse(prefiltered, {
+    query: { outcome, model, search, limit, offset },
+    nowMs,
+  });
+  return {
+    ...payload,
+    entries: payload.entries.map((entry) => ({
+      ...entry,
+      projectRoot: sanitizeProjectRoot(entry.projectRoot),
+    })),
+  };
+}
+
 function sendJson(res: ServerResponse, status: number, payload: unknown, method: string | undefined): void {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -182,6 +245,15 @@ export async function startLocalDashboardServer(
   let boundPort = requestedPort;
   let inFlightSnapshot: Promise<LocalDashboardSnapshot> | null = null;
 
+  const loadSnapshot = async (): Promise<LocalDashboardSnapshot> => {
+    if (!inFlightSnapshot) {
+      inFlightSnapshot = options.getSnapshot().finally(() => {
+        inFlightSnapshot = null;
+      });
+    }
+    return inFlightSnapshot;
+  };
+
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
     if (!isAllowedLocalHost(req.headers.host, boundPort)) {
@@ -202,9 +274,11 @@ export async function startLocalDashboardServer(
     }
 
     let pathname = "/";
+    let searchParams = new URLSearchParams();
     try {
       const parsed = new URL(req.url ?? "/", `http://127.0.0.1:${boundPort}`);
       pathname = parsed.pathname;
+      searchParams = parsed.searchParams;
     } catch {
       sendText(res, 400, "Bad Request", method);
       return;
@@ -232,6 +306,46 @@ export async function startLocalDashboardServer(
       return;
     }
 
+    if (pathname === "/metrics") {
+      try {
+        const snap = await loadSnapshot();
+        const openCodex = snap.openCodex.summariesByRange["7d"] ?? snap.openCodex.summary ?? null;
+        const body = formatPrometheusMetrics({
+          records: snap.records,
+          openCodex,
+          hostName: hostname(),
+          version: options.version,
+          inFlightCount: 0,
+        });
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+          "Content-Length": Buffer.byteLength(body, "utf8"),
+        });
+        res.end(method === "HEAD" ? undefined : body);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        sendText(res, 500, message, method);
+      }
+      return;
+    }
+
+    if (pathname === "/api/logs") {
+      const secFetchSite = typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"].toLowerCase() : "";
+      if (secFetchSite === "cross-site") {
+        sendText(res, 403, "Forbidden: cross-site API access denied", method);
+        return;
+      }
+      try {
+        const snap = await loadSnapshot();
+        sendJson(res, 200, buildSanitizedLogsPayload(snap.records, searchParams), method);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        sendJson(res, 500, { error: message }, method);
+      }
+      return;
+    }
+
     if (pathname === "/api/snapshot") {
       const secFetchSite = typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"].toLowerCase() : "";
       if (secFetchSite === "cross-site") {
@@ -239,12 +353,7 @@ export async function startLocalDashboardServer(
         return;
       }
       try {
-        if (!inFlightSnapshot) {
-          inFlightSnapshot = options.getSnapshot().finally(() => {
-            inFlightSnapshot = null;
-          });
-        }
-        const snapshot = await inFlightSnapshot;
+        const snapshot = await loadSnapshot();
         sendJson(res, 200, snapshot, method);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

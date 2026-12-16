@@ -29,6 +29,7 @@ import {
   type LoginMethod,
   type LoginView,
   SyncPrivacyMode,
+  matchOpenCodexProviderKey,
   type StateView,
   type SyncRunResult,
   type SyncTestResult,
@@ -39,7 +40,14 @@ import type { OpenCodexRange } from "../shared/opencodex";
 import { policyOf } from "../shared/policy";
 import { preferences, type Preferences } from "../shared/preferences";
 import type { RedeemResult, ReopenSummary } from "../shared/rpc";
-import type { TimeExportFormat, TimeExportGranularity, TimeExportResult, TimeFilter, TimeReport } from "../shared/time-model";
+import type { TimeExportFormat, TimeExportGranularity, TimeExportResult, TimeFilter, TimeReport, TurnRecord } from "../shared/time-model";
+import {
+  buildTelemetryLogsResponse,
+  otelEndpointOrigin,
+  type OtelTestResult,
+  type TelemetryLogsQuery,
+  type TelemetryLogsResponse,
+} from "../shared/telemetry";
 import type { SwitchRow } from "../shared/timeline";
 import { ActivityLog } from "./activity";
 import { applyEnvPatch, type AgentTimelineItem, type FamilyAdapter, type Identity, type LoginHandle } from "./adapters/adapter";
@@ -51,19 +59,41 @@ import { FamilyResolver, paseoProviderId } from "./families";
 import { accountForecast, hostTimeZone, hostWhen, loadHistory, record as recordHistory, saveHistory, trend, type History } from "./history";
 import { removeHome } from "./homes";
 import { importLegacyStateInto, legacyDataDirs, loadLegacyUsageReadings, migratePriorTimeLedgers } from "./legacy-import";
-import { canSignInWithBrowser } from "./machine";
+import { canSignInWithBrowser, currentHostInfo } from "./machine";
 import type { OpenCodexCliRunner } from "./opencodex";
 import { OpenCodexController } from "./opencodex-controller";
-import { homesDir, paseoHome } from "./paths";
+import { homesDir, paseoHome, quotaAttributionPath } from "./paths";
 import { readJson } from "./json-file";
+import {
+  computeMachineWindowQuota,
+  loadQuotaAttribution,
+  openCodexProviderToFamily,
+  quotaWindowBounds,
+  recordQuotaSnapshot,
+  saveQuotaAttribution,
+  seedCycleFromHistory,
+  summarizeTurnsForWindow,
+  type QuotaAttributionMap,
+} from "./quota-attribution";
 import { Reopener } from "./reopen";
 import { chooseAccount, effectiveAccountId, folderAccount, isLimited, mostAvailable, normalizeFolder } from "./routing";
 import { StateStore, accountsOf, defaultAccount, findAccount, newAccount, MAIN_ACCOUNT_ID, type StoredAccount, type StoredState } from "./state";
 import { buildTimeExport, formatTimeMarkdown } from "./time-export";
-import { TimeTracker, filterTurnRecords, mergeRemoteTurnRecords } from "./time-tracker";
-import { SyncClient } from "./sync-client";
+import { LocalSessionScanner, mergeLocalSessionTurns } from "./local-session-scanner";
+import { ProjectResolver } from "./project-resolver";
+import {
+  TimeTracker,
+  aggregateTimeReport,
+  filterTurnRecords,
+  matchProjectGroup,
+  mergeRemoteTurnRecords,
+  summarizeDayAndWeek,
+} from "./time-tracker";
+import { OtelExporter } from "./otel-exporter";
+import { SyncClient, computeSyncAccountKey } from "./sync-client";
 import { loadReadings, mergeUsage, saveReadings, showLimit } from "./usage";
 import { usageKey, usageReport } from "./usage-source";
+import { isWorkspaceUsageEnabled } from "./workspace-policy";
 import {
   assignWorkspaceProject,
   buildWorkspaceViews,
@@ -106,12 +136,38 @@ export async function checkLegacyPluginConflict(configPath: string = join(paseoH
   return null;
 }
 
+function lookbackDaysForFilter(filter: TimeFilter, nowMs: number): number {
+  switch (filter.preset) {
+    case "today":
+    case "week":
+    case "7d":
+    case "30d":
+    case "month":
+      return 35;
+    case "custom": {
+      if (filter.from) {
+        const fromMs = Date.parse(`${filter.from}T00:00:00Z`);
+        if (Number.isFinite(fromMs)) {
+          const days = Math.ceil((nowMs - fromMs) / 86_400_000) + 2;
+          return Math.max(35, Math.min(365, days));
+        }
+      }
+      return 90;
+    }
+    case "all":
+    default:
+      return 365;
+  }
+}
+
 export class Service {
   private readonly store: StateStore;
   private readonly families = new FamilyResolver();
   private readonly reopener: Reopener;
   private readonly activity = new ActivityLog();
   private readonly notifications: PluginNotifications | null;
+  private readonly projectResolver = new ProjectResolver();
+  private readonly localScanner: LocalSessionScanner | null;
   readonly timeTracker: TimeTracker;
 
   private readonly usage = new Map<string, Usage>();
@@ -135,8 +191,13 @@ export class Service {
   private agyAutoInflight: Promise<boolean> | null = null;
   private lastAgyAutoRefreshAt = 0;
   private prefsSyncTokenOrigin: string | null = null;
+  private prefsOtelHeadersOrigin: string | null = null;
   private lastAutoSyncAt = 0;
   private readonly syncClient: SyncClient;
+  private readonly otelExporter: OtelExporter;
+  private readonly quotaAttributionPathFn: (() => string) | null;
+  private quotaAttribution: QuotaAttributionMap = {};
+  private lastOcxStatusRecordedAt: string | null = null;
   private stopped = false;
 
   constructor(
@@ -144,18 +205,29 @@ export class Service {
     options: {
       store?: StateStore;
       timeTracker?: TimeTracker;
+      localScanner?: LocalSessionScanner | null;
+      quotaAttributionPath?: () => string;
       reopener?: Reopener;
       notifications?: PluginNotifications;
       cliRunner?: OpenCodexCliRunner;
       fetchImpl?: typeof fetch;
       syncClient?: SyncClient;
+      otelExporter?: OtelExporter;
     } = {},
   ) {
     this.store = options.store ?? new StateStore();
-    this.timeTracker = options.timeTracker ?? new TimeTracker();
+    this.timeTracker = options.timeTracker ?? new TimeTracker({ resolver: this.projectResolver });
+    this.localScanner =
+      options.localScanner !== undefined
+        ? options.localScanner
+        : options.store || options.timeTracker
+          ? null
+          : new LocalSessionScanner(this.projectResolver);
+    this.quotaAttributionPathFn = options.quotaAttributionPath ?? (options.store ? null : quotaAttributionPath);
     this.reopener = options.reopener ?? new Reopener();
     this.notifications = options.notifications ?? null;
     this.syncClient = options.syncClient ?? new SyncClient({ fetchImpl: options.fetchImpl });
+    this.otelExporter = options.otelExporter ?? new OtelExporter({ fetchImpl: options.fetchImpl });
     this.cliManager = new CliManager({
       getLinkedPaths: () => this.linkedCliPaths,
       saveLinkedPath: async (toolId, resolvedPath) => {
@@ -213,10 +285,33 @@ export class Service {
     } else if (this.prefsSyncTokenOrigin === null) {
       this.prefsSyncTokenOrigin = syncServerOrigin(prev.syncUrl) ?? syncServerOrigin(next.syncUrl);
     }
+
+    const prevOtelHeaders = prev.otelHeaders.trim();
+    const nextOtelHeaders = next.otelHeaders.trim();
+    const explicitOtelOrigin = otelEndpointOrigin(next.otelHeadersOrigin);
+    if (!nextOtelHeaders) {
+      this.prefsOtelHeadersOrigin = null;
+    } else if (explicitOtelOrigin) {
+      this.prefsOtelHeadersOrigin = explicitOtelOrigin;
+    } else if (nextOtelHeaders !== prevOtelHeaders) {
+      this.prefsOtelHeadersOrigin = otelEndpointOrigin(next.otelEndpoint);
+    } else if (this.prefsOtelHeadersOrigin === null) {
+      this.prefsOtelHeadersOrigin = otelEndpointOrigin(prev.otelEndpoint) ?? otelEndpointOrigin(next.otelEndpoint);
+    }
     this.prefs = next;
     this.opencodex.onPreferencesChanged(prev, next);
     if (!prev.agyAutoRefresh && next.agyAutoRefresh) {
       void this.maybeAutoRefreshAgy(Date.now()).catch(() => undefined);
+    }
+    if (
+      this.timer !== null &&
+      next.syncEnabled &&
+      next.syncUrl.trim() &&
+      this.effectiveSyncToken(next.syncUrl) &&
+      (!prev.syncEnabled || prev.syncUrl !== next.syncUrl || prev.syncApiToken !== next.syncApiToken)
+    ) {
+      this.lastAutoSyncAt = Date.now();
+      void this.syncNow().catch(() => undefined);
     }
   }
 
@@ -226,6 +321,9 @@ export class Service {
 
   async start(): Promise<void> {
     await this.timeTracker.start();
+    if (this.quotaAttributionPathFn) {
+      this.quotaAttribution = await loadQuotaAttribution(this.quotaAttributionPathFn).catch(() => ({}));
+    }
     for (const [accountId, reading] of await loadReadings()) {
       if (!this.usage.has(accountId)) this.usage.set(accountId, reading);
     }
@@ -259,6 +357,9 @@ export class Service {
 
     this.timer = setInterval(() => void this.tick().catch((error: unknown) => console.error("[paseo-pulse] upkeep failed", describe(error))), UPKEEP_MS);
     this.timer.unref?.();
+    if (this.localScanner) {
+      void this.localScanner.scan(initialState.accounts, { lookbackDays: 35 }).catch(() => undefined);
+    }
     void this.tick().catch(() => undefined);
   }
 
@@ -439,7 +540,22 @@ export class Service {
 
     // 1. Finalize project time tracking for this turn first.
     const mappedOutcome = outcome.kind === "completed" ? "completed" : outcome.kind === "canceled" ? "canceled" : "failed";
-    await this.timeTracker.onTurnEnded({ agentId: agent.id, outcome: mappedOutcome });
+    const errorMessage =
+      outcome.kind === "failed"
+        ? outcome.error.code
+          ? `[${outcome.error.code}] ${outcome.error.message}`
+          : outcome.error.message
+        : outcome.kind === "canceled"
+          ? outcome.reason
+          : null;
+    const finishedTurn = await this.timeTracker.onTurnEnded({
+      agentId: agent.id,
+      outcome: mappedOutcome,
+      errorMessage,
+    });
+    if (finishedTurn && this.prefs.otelEnabled && this.prefs.otelEndpoint.trim()) {
+      void this.exportTurnsToOtel([finishedTurn]).catch(() => undefined);
+    }
 
     const map = await this.families.resolve(context.paseo);
     const family = map[agent.provider];
@@ -593,8 +709,91 @@ export class Service {
       });
     }
 
+    const installed = FAMILIES.filter((family) => this.availability.get(family)?.ok === true);
+    const extraRemoteTurns = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
+    const peerAccountTurns = this.prefs.syncEnabled ? await this.syncClient.getPeerAccountTurns() : [];
+    const recentLocalTurns = await this.collectLocalTurns({ preset: "30d" }, state, now, { force: Boolean(refreshUsageFlag) });
+    const remoteTurns = extraRemoteTurns ?? [];
+    const quotaRemoteTurns = peerAccountTurns.length > 0 ? [...remoteTurns, ...peerAccountTurns] : remoteTurns;
+    const allRecentTurns = remoteTurns.length > 0 ? mergeRemoteTurnRecords(recentLocalTurns, remoteTurns) : recentLocalTurns;
+    const dayAndWeek = summarizeDayAndWeek(allRecentTurns, {
+      defaultIncludeBackground: this.prefs.includeBackgroundAgents,
+      nowMs: now,
+      inFlightCount: this.timeTracker.activeCount(),
+      projectGroups: state.projectGroups,
+    });
+    const localDayAndWeek = remoteTurns.length > 0
+      ? summarizeDayAndWeek(recentLocalTurns, {
+          defaultIncludeBackground: this.prefs.includeBackgroundAgents,
+          nowMs: now,
+          inFlightCount: this.timeTracker.activeCount(),
+          projectGroups: state.projectGroups,
+        })
+      : null;
+    const personalUsage = localDayAndWeek
+      ? {
+          ...dayAndWeek.personalUsage,
+          hasRemoteDevices: true,
+          localToday: localDayAndWeek.personalUsage.today,
+          localWeek: localDayAndWeek.personalUsage.week,
+        }
+      : dayAndWeek.personalUsage;
+    const today = dayAndWeek.today;
+
+    const familyCounts = new Map<Family, number>();
+    for (const acc of state.accounts) {
+      familyCounts.set(acc.family, (familyCounts.get(acc.family) ?? 0) + 1);
+    }
+    let attributionChanged = false;
+
     const accounts: AccountView[] = state.accounts.map((account) => {
-      const usage = this.usage.get(account.id) ?? null;
+      const rawUsage = this.usage.get(account.id) ?? null;
+      const singleInFamily = (familyCounts.get(account.family) ?? 0) <= 1;
+      const accountKey = computeSyncAccountKey(account) ?? null;
+      const usage = rawUsage && rawUsage.windows.length > 0
+        ? {
+            ...rawUsage,
+            windows: rawUsage.windows.map((w) => {
+              const bounds = quotaWindowBounds(w, now);
+              const target = {
+                family: account.family,
+                accountId: account.id,
+                accountKey,
+                accountKind: account.kind,
+                singleAccountInFamily: singleInFamily,
+                windowId: w.id,
+                windowLabel: w.label,
+              };
+              const key = `${account.id}::${w.id}`;
+              let cycleState = this.quotaAttribution[key];
+              if (!cycleState) {
+                cycleState = seedCycleFromHistory({
+                  window: w,
+                  bounds,
+                  historySamples: this.history[account.id]?.[w.id] ?? [],
+                  localTurns: recentLocalTurns,
+                  remoteTurns: quotaRemoteTurns,
+                  target,
+                  nowMs: now,
+                });
+                this.quotaAttribution[key] = cycleState;
+                attributionChanged = true;
+              }
+              const localMetrics = summarizeTurnsForWindow(recentLocalTurns, { ...target, ...bounds });
+              const remoteMetrics =
+                quotaRemoteTurns.length > 0 ? summarizeTurnsForWindow(quotaRemoteTurns, { ...target, ...bounds }) : null;
+              return {
+                ...w,
+                machine: computeMachineWindowQuota({
+                  window: w,
+                  localMetrics,
+                  remoteMetrics,
+                  cycleState,
+                }),
+              };
+            }),
+          }
+        : rawUsage;
       const limited = isLimited(account, now);
       const status: AccountView["status"] = !account.signedIn
         ? "signed_out"
@@ -603,8 +802,8 @@ export class Service {
           : limited
             ? "limited"
             : "ready";
-      const fc = accountForecast(usage ?? undefined, this.history[account.id], now);
-      const peakWin = usage ? peakUsage(usage.windows) : null;
+      const fc = accountForecast(rawUsage ?? undefined, this.history[account.id], now);
+      const peakWin = rawUsage ? peakUsage(rawUsage.windows) : null;
       const isDef = defaultAccount(state, account.family)?.id === account.id;
       return {
         id: account.id,
@@ -645,10 +844,6 @@ export class Service {
       if (pick) nextUp[family] = pick.id;
     }
 
-    const installed = FAMILIES.filter((family) => this.availability.get(family)?.ok === true);
-    const extraRemoteTurns = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
-    const today = await this.timeTracker.todaySummary(this.prefs.includeBackgroundAgents, now, undefined, extraRemoteTurns);
-
     const workspaces = await buildWorkspaceViews({
       paseo,
       state,
@@ -662,7 +857,82 @@ export class Service {
     if (storeWarn) warnings.push(storeWarn);
     const conflictWarn = await this.legacyConflictWarning();
     if (conflictWarn) warnings.push(conflictWarn);
-    const opencodexSlice = await this.opencodex.buildViewSlice(state, now);
+    const rawOpencodexSlice = await this.opencodex.buildViewSlice(state, now);
+    const gatewayTelemetry = rawOpencodexSlice.opencodexTelemetry?.source === "gateway-api"
+      ? rawOpencodexSlice.opencodexTelemetry
+      : null;
+    const ocxUpdated = rawOpencodexSlice.opencodexStatus?.updatedAt ?? null;
+    const shouldRecordOcx = Boolean(ocxUpdated && ocxUpdated !== this.lastOcxStatusRecordedAt);
+    const opencodexStatus = rawOpencodexSlice.opencodexStatus && rawOpencodexSlice.opencodexStatus.providers.length > 0
+      ? {
+          ...rawOpencodexSlice.opencodexStatus,
+          providers: rawOpencodexSlice.opencodexStatus.providers.map((provider) => {
+            const family = openCodexProviderToFamily(provider.name);
+            if (!family || provider.windows.length === 0) return provider;
+            const gatewaySummary =
+              gatewayTelemetry?.providers.find((u) => matchOpenCodexProviderKey(u.provider, provider.name)) ?? null;
+            return {
+              ...provider,
+              windows: provider.windows.map((w) => {
+                const bounds = quotaWindowBounds({ id: w.label, label: w.label, resetsAt: w.resetsAt }, now);
+                const target = {
+                  family,
+                  windowId: w.label,
+                  windowLabel: w.label,
+                };
+                const ocxKey = `ocx:${rawOpencodexSlice.opencodexStatus!.source}:${provider.name}::${w.label}`;
+                if (shouldRecordOcx) {
+                  const snapChanged = recordQuotaSnapshot(this.quotaAttribution, {
+                    key: ocxKey,
+                    window: { id: w.label, label: w.label, usedPercent: w.usedPercent, resetsAt: w.resetsAt },
+                    bounds,
+                    historySamples: [],
+                    localTurns: recentLocalTurns,
+                    remoteTurns: quotaRemoteTurns,
+                    target,
+                    nowMs: now,
+                  });
+                  if (snapChanged) attributionChanged = true;
+                } else if (!this.quotaAttribution[ocxKey]) {
+                  this.quotaAttribution[ocxKey] = seedCycleFromHistory({
+                    window: { id: w.label, label: w.label, usedPercent: w.usedPercent, resetsAt: w.resetsAt },
+                    bounds,
+                    historySamples: [],
+                    localTurns: recentLocalTurns,
+                    remoteTurns: quotaRemoteTurns,
+                    target,
+                    nowMs: now,
+                  });
+                  attributionChanged = true;
+                }
+                const localMetrics = summarizeTurnsForWindow(recentLocalTurns, { ...target, ...bounds });
+                const remoteMetrics =
+                  quotaRemoteTurns.length > 0 ? summarizeTurnsForWindow(quotaRemoteTurns, { ...target, ...bounds }) : null;
+                return {
+                  ...w,
+                  machine: computeMachineWindowQuota({
+                    window: w,
+                    localMetrics,
+                    remoteMetrics,
+                    gatewaySummary,
+                    cycleState: this.quotaAttribution[ocxKey],
+                  }),
+                };
+              }),
+            };
+          }),
+        }
+      : rawOpencodexSlice.opencodexStatus;
+    if (shouldRecordOcx && rawOpencodexSlice.opencodexStatus) {
+      this.lastOcxStatusRecordedAt = rawOpencodexSlice.opencodexStatus.updatedAt;
+    }
+    if (attributionChanged && this.quotaAttributionPathFn) {
+      void saveQuotaAttribution(this.quotaAttribution, this.quotaAttributionPathFn).catch(() => undefined);
+    }
+    const opencodexSlice = {
+      ...rawOpencodexSlice,
+      opencodexStatus,
+    };
 
     return {
       accounts,
@@ -677,6 +947,7 @@ export class Service {
       providers,
       canReopen: (await this.reopener.locate()) !== null,
       hostTimeZone: tz,
+      hostInfo: currentHostInfo(),
       installed,
       fallbacks: [],
       browserSignIn: canSignInWithBrowser(),
@@ -684,6 +955,7 @@ export class Service {
       todayWallClockMs: today.wallClockMs,
       todayActiveTurnMs: today.activeTurnMs,
       activeTurnCount: today.activeTurnCount,
+      personalUsage,
       workspaceTodayMs: today.byWorkspace,
       fallbackOrder: this.prefs.fallbackOrder,
       projectGroups: state.projectGroups,
@@ -695,6 +967,11 @@ export class Service {
         enabled: this.prefs.syncEnabled,
         configured: Boolean(this.prefs.syncUrl.trim() && this.effectiveSyncToken(this.prefs.syncUrl)),
         deviceLabel: this.prefs.syncDeviceLabel,
+      }),
+      otelStatus: this.otelExporter.currentStatus({
+        enabled: this.prefs.otelEnabled,
+        endpoint: this.prefs.otelEndpoint,
+        serviceName: this.prefs.otelServiceName,
       }),
       warnings: this.prefs.operatingMode === "opencodex" ? [] : warnings,
     };
@@ -1085,18 +1362,40 @@ export class Service {
 
   // ------------------------------------------------------------------ Project Time Tracking RPCs
 
-  private async projectGroups(): Promise<StoredState["projectGroups"]> {
-    const state = await this.store.read();
-    return state.projectGroups;
+  private async collectLocalTurns(
+    filter: TimeFilter,
+    state: StoredState,
+    nowMs: number,
+    options?: { force?: boolean },
+  ): Promise<TurnRecord[]> {
+    const paseoTurns = await this.timeTracker.loadRecords(filter, nowMs);
+    if (!this.localScanner) return paseoTurns;
+    const lookbackDays = lookbackDaysForFilter(filter, nowMs);
+    const scanned = await this.localScanner.scan(state.accounts, {
+      lookbackDays,
+      nowMs,
+      force: options?.force,
+    });
+    return mergeLocalSessionTurns({
+      paseoTurns,
+      cliTurns: scanned.cliTurns,
+      ocxTurns: scanned.ocxTurns,
+      workspaceSettings: state.workspaceSettings,
+      cliCwds: scanned.cliCwds,
+    });
   }
 
   async timeReport(filter: TimeFilter): Promise<TimeReport> {
-    const projectGroups = await this.projectGroups();
+    const nowMs = Date.now();
+    const state = await this.store.read();
     const extraRecords = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
-    return this.timeTracker.report(filter, {
+    const localRecords = await this.collectLocalTurns(filter, state, nowMs);
+    const records = extraRecords?.length ? mergeRemoteTurnRecords(localRecords, extraRecords) : localRecords;
+    return aggregateTimeReport(records, filter, {
+      nowMs,
+      inFlightCount: this.timeTracker.activeCount(),
       defaultIncludeBackground: this.prefs.includeBackgroundAgents,
-      projectGroups,
-      extraRecords,
+      projectGroups: state.projectGroups,
     });
   }
 
@@ -1107,15 +1406,15 @@ export class Service {
     saveToDisk: boolean;
   }): Promise<TimeExportResult> {
     const nowMs = Date.now();
-    const projectGroups = await this.projectGroups();
+    const state = await this.store.read();
     const extraRecords = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
-    const localRecords = await this.timeTracker.loadRecords(input.filter, nowMs);
+    const localRecords = await this.collectLocalTurns(input.filter, state, nowMs);
     const allRecords = extraRecords?.length ? mergeRemoteTurnRecords(localRecords, extraRecords) : localRecords;
-    const report = await this.timeTracker.report(input.filter, {
+    const report = aggregateTimeReport(allRecords, input.filter, {
       nowMs,
+      inFlightCount: this.timeTracker.activeCount(),
       defaultIncludeBackground: this.prefs.includeBackgroundAgents,
-      projectGroups,
-      extraRecords,
+      projectGroups: state.projectGroups,
     });
     const { matched } = filterTurnRecords(
       allRecords,
@@ -1123,7 +1422,7 @@ export class Service {
       nowMs,
       report.timeZone,
       this.prefs.includeBackgroundAgents,
-      projectGroups,
+      state.projectGroups,
     );
     return buildTimeExport({
       report,
@@ -1132,6 +1431,87 @@ export class Service {
       granularity: input.granularity,
       saveToDisk: input.saveToDisk,
     });
+  }
+
+  async telemetryLogs(query: TelemetryLogsQuery): Promise<TelemetryLogsResponse> {
+    const nowMs = Date.now();
+    const state = await this.store.read();
+    const extraRecords = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : undefined;
+    const localRecords = await this.collectLocalTurns(query, state, nowMs);
+    const allRecords = extraRecords?.length ? mergeRemoteTurnRecords(localRecords, extraRecords) : localRecords;
+    const { matched } = filterTurnRecords(
+      allRecords,
+      query,
+      nowMs,
+      undefined,
+      this.prefs.includeBackgroundAgents,
+      state.projectGroups,
+    );
+    return buildTelemetryLogsResponse(matched, {
+      query,
+      groupNameOf: (root) => matchProjectGroup(root, state.projectGroups)?.name ?? null,
+      nowMs,
+    });
+  }
+
+  private effectiveOtelHeaders(targetEndpoint: string): string {
+    const hdrs = this.prefs.otelHeaders.trim();
+    if (!hdrs) return "";
+    const targetOrigin = otelEndpointOrigin(targetEndpoint);
+    if (!targetOrigin) return "";
+    const boundOrigin = otelEndpointOrigin(this.prefs.otelHeadersOrigin) ?? this.prefsOtelHeadersOrigin;
+    return boundOrigin === targetOrigin ? hdrs : "";
+  }
+
+  private async exportTurnsToOtel(turns: readonly TurnRecord[]): Promise<{ exported: number }> {
+    if (turns.length === 0) return { exported: 0 };
+    const state = await this.store.read();
+    const host = currentHostInfo();
+    return this.otelExporter.exportTurns(turns, {
+      endpoint: this.prefs.otelEndpoint,
+      headers: this.effectiveOtelHeaders(this.prefs.otelEndpoint),
+      serviceName: this.prefs.otelServiceName,
+      hostName: host.hostname,
+      hostPlatform: host.platform,
+      projectGroupNameOf: (root) => matchProjectGroup(root, state.projectGroups)?.name ?? null,
+    });
+  }
+
+  async testOtelConnection(input: { endpoint: string; headers?: string }): Promise<OtelTestResult> {
+    const headers = input.headers !== undefined ? input.headers.trim() : this.effectiveOtelHeaders(input.endpoint);
+    const host = currentHostInfo();
+    return this.otelExporter.testConnection({
+      endpoint: input.endpoint,
+      headers,
+      serviceName: this.prefs.otelServiceName,
+      hostName: host.hostname,
+      hostPlatform: host.platform,
+    });
+  }
+
+  async exportOtelBatch(filter: TimeFilter): Promise<{ ok: true; exported: number }> {
+    const endpoint = this.prefs.otelEndpoint.trim();
+    if (!endpoint) {
+      throw new Error("Configure a valid OTLP/HTTP collector endpoint in Settings first.");
+    }
+    const nowMs = Date.now();
+    const state = await this.store.read();
+    const localRecords = await this.collectLocalTurns(filter, state, nowMs);
+    const { matched } = filterTurnRecords(
+      localRecords,
+      filter,
+      nowMs,
+      undefined,
+      this.prefs.includeBackgroundAgents,
+      state.projectGroups,
+    );
+    const allowed = matched.filter(
+      (t) =>
+        !state.workspaceSettings.length ||
+        isWorkspaceUsageEnabled({ workspaceId: t.workspaceId, projectRoot: t.projectRoot }, state.workspaceSettings),
+    );
+    const { exported } = await this.exportTurnsToOtel(allowed);
+    return { ok: true, exported };
   }
 
   async sendTimeReportWebhook(input: { filter: TimeFilter; url?: string }): Promise<{ ok: true }> {
@@ -1223,13 +1603,14 @@ export class Service {
       throw new Error("Configure a valid Pulse Sync server URL and API token first.");
     }
     const state = await this.store.read();
-    const localTurns = await this.timeTracker.loadRecords({ preset: "all" });
+    const localTurns = await this.collectLocalTurns({ preset: "all" }, state, Date.now());
     return this.syncClient.syncNow({
       url,
       token,
       deviceLabel: this.prefs.syncDeviceLabel,
       privacyMode: this.prefs.syncPrivacyMode as SyncPrivacyMode,
       localTurns,
+      accounts: state.accounts,
       projectGroups: state.projectGroups,
       workspaceSettings: state.workspaceSettings,
     });
@@ -1326,6 +1707,9 @@ export class Service {
     if (recordHistory(this.history, account.id, merged, now)) {
       void saveHistory(this.history).catch(() => undefined);
     }
+    if (!read.error && merged.windows.length > 0) {
+      await this.recordAccountQuotaAttribution(account, merged, now).catch(() => undefined);
+    }
     this.scheduleUsageSave();
 
     // Clear expired window limit automatically once usage reports room again.
@@ -1334,6 +1718,46 @@ export class Service {
       if (peak && peak.usedPercent < 98) await this.clearLimitState(account.id).catch(() => undefined);
     }
     return true;
+  }
+
+  private async recordAccountQuotaAttribution(account: StoredAccount, usage: Usage, nowMs: number): Promise<void> {
+    const state = await this.store.read();
+    const singleInFamily = state.accounts.filter((a) => a.family === account.family).length <= 1;
+    const localTurns = await this.collectLocalTurns({ preset: "30d" }, state, nowMs);
+    const remoteTurns = this.prefs.syncEnabled ? await this.syncClient.getRemoteTurns() : [];
+    const peerAccountTurns = this.prefs.syncEnabled ? await this.syncClient.getPeerAccountTurns() : [];
+    const quotaRemoteTurns = peerAccountTurns.length > 0 ? [...remoteTurns, ...peerAccountTurns] : remoteTurns;
+    const accountKey = computeSyncAccountKey(account) ?? null;
+    let changed = false;
+    for (const w of usage.windows) {
+      const bounds = quotaWindowBounds(w, nowMs);
+      const target = {
+        family: account.family,
+        accountId: account.id,
+        accountKey,
+        accountKind: account.kind,
+        singleAccountInFamily: singleInFamily,
+        windowId: w.id,
+        windowLabel: w.label,
+      };
+      if (
+        recordQuotaSnapshot(this.quotaAttribution, {
+          key: `${account.id}::${w.id}`,
+          window: w,
+          bounds,
+          historySamples: this.history[account.id]?.[w.id] ?? [],
+          localTurns,
+          remoteTurns: quotaRemoteTurns,
+          target,
+          nowMs,
+        })
+      ) {
+        changed = true;
+      }
+    }
+    if (changed && this.quotaAttributionPathFn) {
+      await saveQuotaAttribution(this.quotaAttribution, this.quotaAttributionPathFn);
+    }
   }
 
   private scheduleUsageSave(): void {

@@ -8,9 +8,11 @@ import {
   cancelCliInstall,
   cancelLogin,
   clearAccountLimit,
+  exportOtelBatch,
   exportTimeReport,
   forkAgent,
   getState,
+  getTelemetryLogs,
   getTimeReport,
   linkCliPath,
   redeemReset,
@@ -39,6 +41,7 @@ import {
   syncNow,
   testAlert,
   testOpenCodexGateway,
+  testOtelConnection,
   testSyncConnection,
   upsertOpenCodexProfile,
   upsertProjectGroup,
@@ -214,6 +217,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(getTimeReport, (filter) => service.timeReport(filter));
   server.handle(exportTimeReport, (input) => service.exportTime(input));
   server.handle(sendTimeReportWebhook, (input) => service.sendTimeReportWebhook(input));
+
+  // LiteLLM-style Telemetry Logs & OpenTelemetry OTLP RPCs
+  server.handle(getTelemetryLogs, (query) => service.telemetryLogs(query));
+  server.handle(testOtelConnection, (input) => service.testOtelConnection(input));
+  server.handle(exportOtelBatch, (filter) => service.exportOtelBatch(filter));
 
   // Host CLI doctor, linking & whitelisted install/update RPCs
   server.handle(scanCliTools, () => service.scanCliTools());

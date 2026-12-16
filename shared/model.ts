@@ -41,6 +41,36 @@ import {
   type SyncStatus,
   type SyncTestResult,
 } from "./sync";
+import {
+  OtelStatusSchema,
+  OtelTestResultSchema,
+  otelEndpointOrigin,
+  resolveBoundOtelHeaders,
+  type OtelStatus,
+  type OtelTestResult,
+} from "./telemetry";
+import {
+  MachineQuotaBasisSchema,
+  MachineWindowQuotaSchema,
+  type MachineQuotaBasis,
+  type MachineWindowQuota,
+} from "./quota-share";
+
+export {
+  MachineQuotaBasisSchema,
+  MachineWindowQuotaSchema,
+  type MachineQuotaBasis,
+  type MachineWindowQuota,
+};
+
+export {
+  OtelStatusSchema,
+  OtelTestResultSchema,
+  otelEndpointOrigin,
+  resolveBoundOtelHeaders,
+  type OtelStatus,
+  type OtelTestResult,
+};
 
 export {
   SyncPrivacyModeSchema,
@@ -136,6 +166,7 @@ export const UsageWindowSchema = z.object({
   label: z.string(),
   usedPercent: z.number(),
   resetsAt: z.string().nullable(),
+  machine: MachineWindowQuotaSchema.optional(),
 });
 export type UsageWindow = z.infer<typeof UsageWindowSchema>;
 
@@ -228,6 +259,7 @@ export const WorkspaceAssignmentViewSchema = z.object({
   path: z.string(),
   workspaceId: z.string().nullable().default(null),
   name: z.string(),
+  workspaceTitle: z.string().nullable().default(null),
   projectId: z.string().nullable().default(null),
   projectName: z.string().nullable().default(null),
   collectUsage: z.boolean().default(true),
@@ -273,6 +305,36 @@ export const LoginViewSchema = z.object({
 });
 export type LoginView = z.infer<typeof LoginViewSchema>;
 
+export const HostInfoSchema = z.object({
+  hostname: z.string(),
+  platform: z.enum(["darwin", "linux", "win32", "other"]).default("other"),
+  arch: z.string().default(""),
+  username: z.string().nullable().default(null),
+});
+export type HostInfo = z.infer<typeof HostInfoSchema>;
+
+export const UsagePeriodSummarySchema = z.object({
+  wallClockMs: z.number().nonnegative().default(0),
+  activeTurnMs: z.number().nonnegative().default(0),
+  turnCount: z.number().int().nonnegative().default(0),
+  actualTokens: z.number().nonnegative().default(0),
+  cachedTokens: z.number().nonnegative().default(0),
+  totalTokens: z.number().nonnegative().default(0),
+  estimatedCostUsd: z.number().nonnegative().default(0),
+});
+export type UsagePeriodSummary = z.infer<typeof UsagePeriodSummarySchema>;
+
+export const PersonalUsageSummarySchema = z.object({
+  today: UsagePeriodSummarySchema,
+  week: UsagePeriodSummarySchema,
+  weekFromDate: z.string().nullable().default(null),
+  weekToDate: z.string().nullable().default(null),
+  hasRemoteDevices: z.boolean().optional(),
+  localToday: UsagePeriodSummarySchema.optional(),
+  localWeek: UsagePeriodSummarySchema.optional(),
+});
+export type PersonalUsageSummary = z.infer<typeof PersonalUsageSummarySchema>;
+
 export const StateViewSchema = z.object({
   accounts: z.array(AccountViewSchema),
   agents: z.array(AgentRouteSchema),
@@ -284,6 +346,7 @@ export const StateViewSchema = z.object({
   providers: z.record(z.string(), FamilySchema),
   canReopen: z.boolean(),
   hostTimeZone: z.object({ name: z.string(), offsetMinutes: z.number() }).default({ name: "UTC", offsetMinutes: 0 }),
+  hostInfo: HostInfoSchema.nullable().default(null),
   installed: z.array(FamilySchema).default([]),
   fallbacks: z.array(z.object({ id: z.string(), label: z.string() })).default([]),
   browserSignIn: z.boolean().default(true),
@@ -291,6 +354,8 @@ export const StateViewSchema = z.object({
   todayWallClockMs: z.number().nonnegative().default(0),
   todayActiveTurnMs: z.number().nonnegative().default(0),
   activeTurnCount: z.number().int().nonnegative().default(0),
+  /** Personal absolute usage & time summary for Today and This Week (Mon–today). */
+  personalUsage: PersonalUsageSummarySchema.nullable().default(null),
   /** Today's deduplicated wall-clock ms keyed by Paseo workspaceId for sidebar workspace badges. */
   workspaceTodayMs: z.record(z.string(), z.number().nonnegative()).default({}),
   /** Current cross-provider fallback order from preferences. */
@@ -319,6 +384,8 @@ export const StateViewSchema = z.object({
   cliEnvironment: CliEnvironmentSummarySchema.default(EMPTY_CLI_ENVIRONMENT),
   /** Opt-in Pulse Sync v1 multi-device sync status (never exposes API tokens). */
   syncStatus: SyncStatusSchema.nullable().default(null),
+  /** Opt-in OpenTelemetry OTLP/HTTP trace export status (never exposes auth headers). */
+  otelStatus: OtelStatusSchema.nullable().default(null),
   warnings: z.array(z.string()),
 });
 export type StateView = z.infer<typeof StateViewSchema>;

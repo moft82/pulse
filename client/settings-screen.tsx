@@ -15,7 +15,9 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import {
   openCodexGatewayOrigin,
+  otelEndpointOrigin,
   resolveBoundOpenCodexApiKey,
+  resolveBoundOtelHeaders,
   resolveBoundSyncToken,
   resolveOpenCodexConnectionMode,
   syncServerOrigin,
@@ -23,14 +25,17 @@ import {
 } from "../shared/model";
 import { preferences } from "../shared/preferences";
 import {
+  exportOtelBatch,
   removeOpenCodexProfile,
   setActiveOpenCodexProfile,
   syncNow,
   testAlert,
   testOpenCodexGateway,
+  testOtelConnection,
   testSyncConnection,
   upsertOpenCodexProfile,
 } from "../shared/rpc";
+import { HostContextBanner } from "./host-badge";
 import { describe, useStore, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Badge, Button, ModalFooter, useText } from "./ui";
@@ -44,6 +49,7 @@ const FALLBACK_PRESETS: ReadonlyArray<{ label: string; value: string; order: Fam
 
 export function PreferencesScreen({
   theme,
+  host,
   store,
   onOpenAccounts,
 }: PluginSurfaceProps & { store: AccountsStore; onOpenAccounts(): void }) {
@@ -102,10 +108,19 @@ export function PreferencesScreen({
     fallbackUrl: values.syncUrl,
   });
   const displayedSyncToken = !values.syncApiTokenOrigin && !currentSyncOrigin ? values.syncApiToken : effectiveSyncToken;
+  const currentOtelOrigin = otelEndpointOrigin(values.otelEndpoint);
+  const effectiveOtelHeaders = resolveBoundOtelHeaders({
+    targetEndpoint: values.otelEndpoint,
+    headers: values.otelHeaders,
+    headersOrigin: values.otelHeadersOrigin,
+    fallbackEndpoint: values.otelEndpoint,
+  });
+  const displayedOtelHeaders = !values.otelHeadersOrigin && !currentOtelOrigin ? values.otelHeaders : effectiveOtelHeaders;
   const localOcxStatus = state?.opencodexStatus?.source === "local-cli" ? state.opencodexStatus : null;
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 16 }}>
+      <HostContextBanner theme={theme} host={host} hostInfo={state?.hostInfo} connected={Boolean(state)} />
       <SettingsSection title={t("settingsSectionMode")}>
         <SettingsCard>
           <SettingsSelect
@@ -593,6 +608,115 @@ export function PreferencesScreen({
               </View>
             </>
           ) : null}
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title={t("settingsSectionTelemetry")}>
+        <SettingsCard>
+          <SettingsSwitch
+            label={t("settingsOtelEnabled")}
+            hint={t("settingsOtelEnabledHint")}
+            value={values.otelEnabled}
+            onValueChange={(otelEnabled) => update({ otelEnabled })}
+          />
+          {values.otelEnabled ? (
+            <>
+              <SettingsInput
+                label={t("settingsOtelEndpoint")}
+                hint={t("settingsOtelEndpointHint")}
+                initialValue={values.otelEndpoint}
+                placeholder="http://127.0.0.1:4318/v1/traces"
+                onChangeText={(otelEndpoint) =>
+                  update({
+                    otelEndpoint,
+                    otelHeadersOrigin:
+                      values.otelHeadersOrigin ||
+                      (values.otelHeaders.trim() ? (otelEndpointOrigin(values.otelEndpoint) ?? "") : ""),
+                  })
+                }
+              />
+              <SettingsInput
+                key={currentOtelOrigin ?? "no-otel-origin"}
+                label={t("settingsOtelHeaders")}
+                hint={t("settingsOtelHeadersHint")}
+                initialValue={displayedOtelHeaders}
+                placeholder="Authorization=Bearer ..."
+                secureTextEntry
+                onChangeText={(otelHeaders) =>
+                  update({
+                    otelHeaders,
+                    otelHeadersOrigin: otelHeaders.trim() ? (otelEndpointOrigin(values.otelEndpoint) ?? "") : "",
+                  })
+                }
+              />
+              <SettingsInput
+                label={t("settingsOtelServiceName")}
+                hint={t("settingsOtelServiceNameHint")}
+                initialValue={values.otelServiceName}
+                placeholder="paseo-pulse"
+                onChangeText={(otelServiceName) => update({ otelServiceName })}
+              />
+              <SettingsAction
+                label={t("settingsOtelTest")}
+                hint={t("settingsOtelTestHint")}
+                actionLabel={t("settingsOpencodexTestAction")}
+                disabled={!values.otelEndpoint.trim()}
+                onPress={() =>
+                  void store
+                    .rpc(
+                      testOtelConnection,
+                      { endpoint: values.otelEndpoint.trim(), headers: effectiveOtelHeaders },
+                      { skipStateRefresh: true },
+                    )
+                    .then((res) =>
+                      toast.show(`OTLP HTTP ${res.httpStatus} (${res.latencyMs}ms)`, { variant: "success" }),
+                    )
+                    .catch((error: unknown) => toast.error(describe(error)))
+                }
+              />
+              <SettingsAction
+                label={t("settingsOtelExport7d")}
+                hint={t("settingsOtelExport7dHint")}
+                actionLabel={t("settingsOtelExportAction")}
+                disabled={!values.otelEndpoint.trim()}
+                onPress={() =>
+                  void store
+                    .rpc(exportOtelBatch, { preset: "7d" })
+                    .then((res) =>
+                      toast.show(`Exported ${res.exported} turn(s) to OTLP`, { variant: "success" }),
+                    )
+                    .catch((error: unknown) => toast.error(describe(error)))
+                }
+              />
+              <View
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
+                <Text style={[text.small, { flex: 1, minWidth: 180 }]}>
+                  {`${t("settingsOtelLastLabel")}: ${state?.otelStatus?.exportedCount ?? 0} sent / ${state?.otelStatus?.failedCount ?? 0} failed${
+                    state?.otelStatus?.lastExportAt ? ` · ${state.otelStatus.lastExportAt}` : ""
+                  }${state?.otelStatus?.lastError ? ` (${state.otelStatus.lastError})` : ""}`}
+                </Text>
+                {state?.otelStatus?.configured ? (
+                  <Badge
+                    theme={theme}
+                    label={state.otelStatus.endpointOrigin ?? "OTLP"}
+                    tone={state.otelStatus.lastError ? "danger" : "ok"}
+                  />
+                ) : null}
+              </View>
+            </>
+          ) : null}
+          <View style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
+            <Text style={text.small}>{t("settingsPromHint")}</Text>
+          </View>
         </SettingsCard>
       </SettingsSection>
     </ScrollView>

@@ -72,3 +72,7 @@ export function mainOpenCodexHome(): string {
 export function openCodexUsageLogPath(): string {
   return join(mainOpenCodexHome(), "usage.jsonl");
 }
+
+export function quotaAttributionPath(): string {
+  return join(dataDir(), "quota-attribution.json");
+}

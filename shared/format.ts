@@ -1,4 +1,4 @@
-import type { AccountView, ExtraUsage, UsageWindow } from "./model";
+import type { AccountView, ExtraUsage, HostInfo, UsageWindow } from "./model";
 
 export function formatResetIn(resetsAt: string | null, now: number = Date.now()): string | null {
   if (!resetsAt) return null;
@@ -123,4 +123,50 @@ export function formatHms(ms: number): string {
   const minutes = Math.floor((totalSeconds % 3_600) / 60);
   const seconds = totalSeconds % 60;
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+export interface HostIdentityDisplay {
+  primary: string;
+  meta: string | null;
+  full: string;
+}
+
+const PLATFORM_LABEL: Record<HostInfo["platform"], string | null> = {
+  darwin: "macOS",
+  linux: "Linux",
+  win32: "Windows",
+  other: null,
+};
+
+function normalizeHostToken(value: string): string {
+  return value
+    .replace(/\.local$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣ㄱ-ㅎㅏ-ㅣ\u3040-\u30ff\u4e00-\u9fff]+/g, "");
+}
+
+/** Formats Paseo host label plus server hostname/OS into a deduplicated display pair. */
+export function formatHostIdentity(input: {
+  hostLabel?: string | null;
+  hostInfo?: HostInfo | null;
+}): HostIdentityDisplay {
+  const cleanLabel = input.hostLabel?.trim() || null;
+  const cleanHostname = input.hostInfo?.hostname.trim().replace(/\.local$/i, "") || null;
+  const primary = cleanLabel ?? cleanHostname ?? "Host";
+
+  const metaParts: string[] = [];
+  if (cleanLabel && cleanHostname && normalizeHostToken(cleanLabel) !== normalizeHostToken(cleanHostname)) {
+    metaParts.push(cleanHostname);
+  }
+  const osLabel = input.hostInfo ? PLATFORM_LABEL[input.hostInfo.platform] : null;
+  if (osLabel) {
+    metaParts.push(osLabel);
+  }
+
+  const meta = metaParts.length > 0 ? metaParts.join(" · ") : null;
+  return {
+    primary,
+    meta,
+    full: meta ? `${primary} · ${meta}` : primary,
+  };
 }

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Family } from "../shared/model";
 import { preferences } from "../shared/preferences";
@@ -16,7 +17,7 @@ import type { TurnRecord } from "../shared/time-model";
 import type { FamilyAdapter } from "./adapters/adapter";
 import { Service } from "./service";
 import { StateStore } from "./state";
-import { SyncClient, SyncRedirectError, toSyncTurnPayload } from "./sync-client";
+import { SyncClient, SyncRedirectError, computeSyncAccountKey, toSyncTurnPayload } from "./sync-client";
 import { TimeTracker, mergeRemoteTurnRecords } from "./time-tracker";
 
 const tempDirs: string[] = [];
@@ -348,5 +349,203 @@ describe("Pulse Sync v1 client, security guards, and multi-device merge", () => 
     expect(report.totals.estimatedCostUsd).toBeCloseTo(0.07, 6);
     expect(report.projects).toHaveLength(1);
     expect(report.projects[0]?.projectId).toBe("proj_mac_local");
+  });
+
+  it("derives deterministic privacy-safe accountKey fingerprints, separates peer-usage from Time reports, backfills once, and tolerates 404", async () => {
+    const kRndA = computeSyncAccountKey({ family: "claude", identity: "org-1|RND@Acme.ai", email: "rnd@acme.ai" });
+    const kRndB = computeSyncAccountKey({ family: "claude", identity: "org-1|rnd@acme.ai", email: "rnd@acme.ai" });
+    const kInfo = computeSyncAccountKey({ family: "claude", identity: "org-2|info@acme.ai", email: "info@acme.ai" });
+    expect(kRndA).toMatch(/^acct:[0-9a-f]{16}$/);
+    expect(kRndA).toBe(kRndB);
+    expect(kRndA).not.toBe(kInfo);
+    expect(kRndA).not.toContain("acme");
+    expect(computeSyncAccountKey({ family: "agy", identity: "agy-official", email: null })).toBeUndefined();
+    expect(computeSyncAccountKey({ family: "agy", identity: "agy-official", email: "dev@acme.ai" })).toMatch(
+      /^acct:[0-9a-f]{16}$/,
+    );
+
+    const dir = await mkdtemp(join(tmpdir(), "paseo-sync-acct-"));
+    tempDirs.push(dir);
+
+    const pushedBatches: Array<Array<Record<string, unknown>>> = [];
+    let peerStatus = 200;
+    const now = Date.now();
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/v1/sync/info") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            protocolVersion: 1,
+            mode: "selfhosted",
+            plan: "company_free",
+            licensedOrg: "Acme",
+            maxDevicesPerUser: 100,
+            retentionDays: 3650,
+            user: { email: "dev@acme.ai" },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/v1/sync/push") {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        let raw = Buffer.concat(chunks);
+        if (req.headers["content-encoding"] === "gzip") raw = gunzipSync(raw);
+        const body = JSON.parse(raw.toString("utf8")) as { turns: Array<Record<string, unknown>> };
+        pushedBatches.push(body.turns);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ accepted: body.turns.length, duplicates: 0 }));
+        return;
+      }
+      if (url.pathname === "/v1/sync/pull") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            cursor: "2:0",
+            hasMore: false,
+            devices: [{ id: "dev-linux", label: "Linux Box", platform: "linux", clientKind: "paseo-plugin" }],
+            turns: [
+              {
+                id: "remote-1",
+                source: "paseo",
+                deviceId: "dev-linux",
+                projectKey: "repo:acme/app",
+                projectName: "app",
+                family: "claude",
+                provider: "claude",
+                model: "claude-opus-4-6",
+                accountKey: kInfo,
+                startedAtMs: now - 50_000,
+                endedAtMs: now - 30_000,
+                durationMs: 20_000,
+                outcome: "completed",
+                background: false,
+                totalTokens: 2_000,
+              },
+            ],
+            editorActivities: [],
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/v1/sync/peer-usage") {
+        if (peerStatus === 404) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "Not found" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            peerDeviceCount: 1,
+            scope: "tenant_shared_accounts",
+            turns: [
+              {
+                seq: 99,
+                accountKey: kInfo,
+                family: "claude",
+                model: "claude-opus-4-6",
+                startedAtMs: now - 40_000,
+                endedAtMs: now - 20_000,
+                durationMs: 20_000,
+                inputTokens: 1_500,
+                outputTokens: 500,
+                totalTokens: 2_000,
+                estimatedCostUsd: 0.08,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const client = new SyncClient({
+        devicePath: () => join(dir, "sync-device.json"),
+        cachePath: () => join(dir, "sync-remote.json"),
+      });
+
+      const localTurn: TurnRecord = {
+        id: "t-local-info",
+        projectId: "proj-1",
+        projectName: "app",
+        projectRoot: "/work/app",
+        repoKey: "repo:acme/app",
+        workspaceId: "ws-1",
+        agentId: "ag-1",
+        provider: "claude",
+        family: "claude",
+        model: "claude-opus-4-6",
+        accountId: "claude-2cc",
+        accountLabel: "info",
+        startedAtMs: now - 30_000,
+        endedAtMs: now - 10_000,
+        durationMs: 20_000,
+        outcome: "completed",
+        background: false,
+      };
+      const accounts = [
+        {
+          id: "claude-main",
+          family: "claude" as const,
+          kind: "main" as const,
+          identity: "org-1|rnd@acme.ai",
+          email: "rnd@acme.ai",
+        },
+        {
+          id: "claude-2cc",
+          family: "claude" as const,
+          kind: "managed" as const,
+          identity: "org-2|info@acme.ai",
+          email: "info@acme.ai",
+        },
+      ];
+
+      await client.syncNow({ url: baseUrl, token: "pls_live_123", localTurns: [localTurn], accounts });
+      expect(pushedBatches).toHaveLength(1);
+      expect(pushedBatches[0]![0]?.accountKey).toBe(kInfo);
+      expect(pushedBatches[0]![0]?.accountId).toBeUndefined();
+      expect(pushedBatches[0]![0]?.accountLabel).toBeUndefined();
+
+      const pulled = await client.getRemoteTurns();
+      expect(pulled).toHaveLength(1);
+      expect(pulled[0]?.accountKey).toBe(kInfo);
+
+      const peers = await client.getPeerAccountTurns();
+      expect(peers).toHaveLength(1);
+      expect(peers[0]?.accountKey).toBe(kInfo);
+      expect(pulled.some((t) => t.id.startsWith("peer:"))).toBe(false);
+
+      // Re-running with unchanged turn does not push again
+      await client.syncNow({ url: baseUrl, token: "pls_live_123", localTurns: [localTurn], accounts });
+      expect(pushedBatches).toHaveLength(1);
+
+      // Backfills once when totalTokens is later enriched
+      const enriched: TurnRecord = { ...localTurn, inputTokens: 800, outputTokens: 200, totalTokens: 1_000 };
+      await client.syncNow({ url: baseUrl, token: "pls_live_123", localTurns: [enriched], accounts });
+      expect(pushedBatches).toHaveLength(2);
+      expect(pushedBatches[1]![0]?.totalTokens).toBe(1_000);
+
+      // Unchanged enriched turn does not re-push
+      await client.syncNow({ url: baseUrl, token: "pls_live_123", localTurns: [enriched], accounts });
+      expect(pushedBatches).toHaveLength(2);
+
+      // Older server returning 404 on /v1/sync/peer-usage is tolerated gracefully
+      peerStatus = 404;
+      await client.syncNow({ url: baseUrl, token: "pls_live_123", localTurns: [enriched], accounts });
+      expect(await client.getPeerAccountTurns()).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      });
+    }
   });
 });

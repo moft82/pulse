@@ -22,6 +22,8 @@ export interface PaseoWorkspaceItem {
   workspaceId: string | null;
   name: string;
   path: string;
+  workspaceTitle?: string | null;
+  projectRoot?: string | null;
 }
 
 function pickString(...values: unknown[]): string | null {
@@ -80,8 +82,7 @@ export class ProjectResolver {
   private async refreshPaseoWorkspaces(paseo: PaseoApi): Promise<void> {
     if (!this.wsCache || Date.now() - this.wsCache.at > WS_CACHE_TTL_MS) {
       const byWorkspace = new Map<string, ResolvedProject>();
-      const workspaces: PaseoWorkspaceItem[] = [];
-      const seenPaths = new Set<string>();
+      const workspacesByKey = new Map<string, PaseoWorkspaceItem>();
       const projectsById = new Map<string, { id: string; name: string; rootPath: string }>();
 
       try {
@@ -94,7 +95,7 @@ export class ProjectResolver {
           const id = pickString(p.projectId, p.id);
           const rawRoot = pickString(p.projectRootPath, p.rootPath, p.path);
           const rootPath = rawRoot ? normalize(resolve(rawRoot)) : null;
-          const name = pickString(p.projectCustomName, p.projectDisplayName, p.name) ?? (rootPath ? folderName(rootPath) : null);
+          const name = pickString(p.projectCustomName, p.projectDisplayName, p.customName, p.displayName, p.name) ?? (rootPath ? folderName(rootPath) : null);
           if (id && rootPath && name) projectsById.set(id, { id, name, rootPath });
         }
       } catch {
@@ -120,14 +121,38 @@ export class ProjectResolver {
           const wsDir = rawDir ? normalize(resolve(rawDir)) : null;
           const projRoot = rawProjectRoot ? normalize(resolve(rawProjectRoot)) : null;
           const wsPath = wsDir ?? projRoot;
-          const projName = pickString(w.projectCustomName, w.projectDisplayName, project?.name);
-          const wsName = pickString(w.title, w.name, projName) ?? (wsPath ? folderName(wsPath) : null);
+          const projName = pickString(w.projectCustomName, w.projectDisplayName, project?.name, w.project);
+          const isWorktree = Boolean(wsDir && projRoot && canonicalPathKey(wsDir) !== canonicalPathKey(projRoot));
+          const wsName =
+            isWorktree && wsDir
+              ? projName
+                ? `${projName} / ${folderName(wsDir)}`
+                : folderName(wsDir)
+              : projName ?? (wsPath ? folderName(wsPath) : null) ?? pickString(w.name, w.title);
+          const branch = pickString(w.branch);
+          const rawTitle =
+            pickString(w.title) ??
+            (typeof w.name === "string" && w.name.trim() && w.name.trim() !== branch ? w.name.trim() : null);
+          const workspaceTitle = rawTitle && wsName && rawTitle.toLowerCase() !== wsName.toLowerCase() ? rawTitle : null;
 
           if (wsPath && wsName) {
             const key = canonicalPathKey(wsPath);
-            if (!seenPaths.has(key)) {
-              seenPaths.add(key);
-              workspaces.push({ workspaceId: id, name: wsName, path: wsPath });
+            const existing = workspacesByKey.get(key);
+            if (!existing) {
+              workspacesByKey.set(key, {
+                workspaceId: id,
+                name: wsName,
+                path: wsPath,
+                workspaceTitle,
+                ...(isWorktree && projRoot ? { projectRoot: projRoot } : {}),
+              });
+            } else {
+              if (!existing.workspaceTitle && workspaceTitle) {
+                existing.workspaceTitle = workspaceTitle;
+              }
+              if (!existing.projectRoot && isWorktree && projRoot) {
+                existing.projectRoot = projRoot;
+              }
             }
           }
           if (projRoot) {
@@ -139,7 +164,7 @@ export class ProjectResolver {
           } else if (wsDir) {
             byWorkspace.set(id, {
               projectId: projectId ?? stableProjectId(wsDir),
-              projectName: wsName ?? folderName(wsDir),
+              projectName: projName ?? folderName(wsDir),
               projectRoot: wsDir,
             });
           }
@@ -150,13 +175,17 @@ export class ProjectResolver {
 
       for (const project of projectsById.values()) {
         const key = canonicalPathKey(project.rootPath);
-        if (!seenPaths.has(key)) {
-          seenPaths.add(key);
-          workspaces.push({ workspaceId: null, name: project.name, path: project.rootPath });
+        if (!workspacesByKey.has(key)) {
+          workspacesByKey.set(key, {
+            workspaceId: null,
+            name: project.name,
+            path: project.rootPath,
+            workspaceTitle: null,
+          });
         }
       }
 
-      this.wsCache = { at: Date.now(), byWorkspace, workspaces };
+      this.wsCache = { at: Date.now(), byWorkspace, workspaces: [...workspacesByKey.values()] };
     }
   }
 

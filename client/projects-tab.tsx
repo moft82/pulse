@@ -328,6 +328,11 @@ export function ProjectsTab({ theme, state, store }: { theme: Theme; state: Stat
                           />
                         ) : null}
                       </View>
+                      {ws.workspaceTitle ? (
+                        <Text style={text.muted} numberOfLines={1}>
+                          {ws.workspaceTitle}
+                        </Text>
+                      ) : null}
                       <Text style={text.small} numberOfLines={1}>
                         {ws.path}
                       </Text>

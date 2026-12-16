@@ -17,6 +17,7 @@ export const TurnRecordSchema = z.object({
   model: z.string().nullable().default(null),
   accountId: z.string().nullable(),
   accountLabel: z.string().nullable(),
+  accountKey: z.string().optional(),
   deviceId: z.string().optional(),
   deviceLabel: z.string().optional(),
   startedAtMs: z.number().int().nonnegative(),
@@ -34,6 +35,7 @@ export const TurnRecordSchema = z.object({
   totalTokens: z.number().int().nonnegative().optional(),
   estimatedCostUsd: z.number().nonnegative().optional(),
   cacheSavingsUsd: z.number().nonnegative().optional(),
+  errorMessage: z.string().max(400).optional(),
 });
 export type TurnRecord = z.infer<typeof TurnRecordSchema>;
 
@@ -60,7 +62,7 @@ export const LanguageCodingSliceSchema = z.object({
 });
 export type LanguageCodingSlice = z.infer<typeof LanguageCodingSliceSchema>;
 
-export const TimeRangePresetSchema = z.enum(["today", "7d", "30d", "month", "all", "custom"]);
+export const TimeRangePresetSchema = z.enum(["today", "week", "7d", "30d", "month", "all", "custom"]);
 export type TimeRangePreset = z.infer<typeof TimeRangePresetSchema>;
 
 export const TimeFilterSchema = z.object({
@@ -82,6 +84,8 @@ export const AccountTimeSliceSchema = z.object({
   activeTurnMs: z.number().nonnegative(),
   wallClockMs: z.number().nonnegative(),
   turnCount: z.number().int().nonnegative(),
+  actualTokens: z.number().nonnegative().optional(),
+  cachedTokens: z.number().nonnegative().optional(),
   totalTokens: z.number().nonnegative().default(0),
   estimatedCostUsd: z.number().nonnegative().default(0),
 });
@@ -101,6 +105,8 @@ export const ModelTimeSliceSchema = z.object({
   outputTokens: z.number().nonnegative().default(0),
   cacheReadTokens: z.number().nonnegative().default(0),
   cacheWriteTokens: z.number().nonnegative().default(0),
+  actualTokens: z.number().nonnegative().optional(),
+  cachedTokens: z.number().nonnegative().optional(),
   totalTokens: z.number().nonnegative().default(0),
   estimatedCostUsd: z.number().nonnegative().default(0),
   cacheSavingsUsd: z.number().nonnegative().default(0),
@@ -114,10 +120,30 @@ export const DayTimeSliceSchema = z.object({
   turnCount: z.number().int().nonnegative(),
   codingMs: z.number().nonnegative().default(0),
   totalWorkMs: z.number().nonnegative().default(0),
+  actualTokens: z.number().nonnegative().optional(),
+  cachedTokens: z.number().nonnegative().optional(),
   totalTokens: z.number().nonnegative().default(0),
   estimatedCostUsd: z.number().nonnegative().default(0),
 });
 export type DayTimeSlice = z.infer<typeof DayTimeSliceSchema>;
+
+export const HourTimeSliceSchema = z.object({
+  hour: z.number().int().min(0).max(23),
+  activeTurnMs: z.number().nonnegative(),
+  wallClockMs: z.number().nonnegative(),
+  turnCount: z.number().int().nonnegative(),
+  actualTokens: z.number().nonnegative().default(0),
+  cachedTokens: z.number().nonnegative().default(0),
+  totalTokens: z.number().nonnegative().default(0),
+  estimatedCostUsd: z.number().nonnegative().default(0),
+});
+export type HourTimeSlice = z.infer<typeof HourTimeSliceSchema>;
+
+export const RecentHourTimeSliceSchema = HourTimeSliceSchema.extend({
+  hourKey: z.string(),
+  date: z.string(),
+});
+export type RecentHourTimeSlice = z.infer<typeof RecentHourTimeSliceSchema>;
 
 export const ProjectTimeBreakdownSchema = z.object({
   projectId: z.string(),
@@ -138,6 +164,8 @@ export const ProjectTimeBreakdownSchema = z.object({
   outputTokens: z.number().nonnegative().default(0),
   cacheReadTokens: z.number().nonnegative().default(0),
   cacheWriteTokens: z.number().nonnegative().default(0),
+  actualTokens: z.number().nonnegative().optional(),
+  cachedTokens: z.number().nonnegative().optional(),
   totalTokens: z.number().nonnegative().default(0),
   estimatedCostUsd: z.number().nonnegative().default(0),
   cacheSavingsUsd: z.number().nonnegative().default(0),
@@ -157,6 +185,8 @@ export const GroupTimeBreakdownSchema = z.object({
   wastedTurnMs: z.number().nonnegative().default(0),
   turnCount: z.number().int().nonnegative(),
   failedTurnCount: z.number().int().nonnegative(),
+  actualTokens: z.number().nonnegative().optional(),
+  cachedTokens: z.number().nonnegative().optional(),
   totalTokens: z.number().nonnegative().default(0),
   estimatedCostUsd: z.number().nonnegative().default(0),
 });
@@ -187,6 +217,8 @@ export const TimeReportSchema = z.object({
     outputTokens: z.number().nonnegative().default(0),
     cacheReadTokens: z.number().nonnegative().default(0),
     cacheWriteTokens: z.number().nonnegative().default(0),
+    actualTokens: z.number().nonnegative().optional(),
+    cachedTokens: z.number().nonnegative().optional(),
     totalTokens: z.number().nonnegative().default(0),
     estimatedCostUsd: z.number().nonnegative().default(0),
     cacheSavingsUsd: z.number().nonnegative().default(0),
@@ -194,12 +226,16 @@ export const TimeReportSchema = z.object({
   groups: z.array(GroupTimeBreakdownSchema).default([]),
   projects: z.array(ProjectTimeBreakdownSchema),
   byDay: z.array(DayTimeSliceSchema),
+  byHour: z.array(HourTimeSliceSchema).optional(),
+  recentHours: z.array(RecentHourTimeSliceSchema).optional(),
   byFamily: z.array(
     z.object({
       family: FamilySchema,
       activeTurnMs: z.number().nonnegative(),
       wallClockMs: z.number().nonnegative(),
       turnCount: z.number().int().nonnegative(),
+      actualTokens: z.number().nonnegative().optional(),
+      cachedTokens: z.number().nonnegative().optional(),
       totalTokens: z.number().nonnegative().default(0),
       estimatedCostUsd: z.number().nonnegative().default(0),
     }),
@@ -223,3 +259,79 @@ export const TimeExportResultSchema = z.object({
   rowCount: z.number().int().nonnegative(),
 });
 export type TimeExportResult = z.infer<typeof TimeExportResultSchema>;
+
+/** Computes actual (non-cached) and cached token counts cleanly from a turn or slice record. */
+export function computeTurnTokens(rec: {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cacheWrite5mTokens?: number;
+  cacheWrite1hTokens?: number;
+  totalTokens?: number;
+}): {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  actualTokens: number;
+  cachedTokens: number;
+  totalTokens: number;
+} {
+  const inputTokens = Math.max(0, rec.inputTokens ?? 0);
+  const outputTokens = Math.max(0, rec.outputTokens ?? 0);
+  const cacheReadTokens = Math.max(0, rec.cacheReadTokens ?? 0);
+  const cacheWriteTokens = Math.max(
+    0,
+    rec.cacheWriteTokens ?? ((rec.cacheWrite5mTokens ?? 0) + (rec.cacheWrite1hTokens ?? 0)),
+  );
+  const cachedTokens = cacheReadTokens + cacheWriteTokens;
+  const hasDetailed = inputTokens > 0 || outputTokens > 0 || cachedTokens > 0;
+  const totalTokens = Math.max(rec.totalTokens ?? 0, inputTokens + outputTokens + cachedTokens);
+  const actualTokens = hasDetailed ? inputTokens + outputTokens : Math.max(0, totalTokens - cachedTokens);
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    actualTokens,
+    cachedTokens,
+    totalTokens,
+  };
+}
+
+export function sliceActualTokens(slice: {
+  actualTokens?: number;
+  cachedTokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  totalTokens?: number;
+}): number {
+  if (typeof slice.actualTokens === "number") return slice.actualTokens;
+  if (typeof slice.inputTokens === "number" || typeof slice.outputTokens === "number") {
+    return (slice.inputTokens ?? 0) + (slice.outputTokens ?? 0);
+  }
+  const cached = typeof slice.cachedTokens === "number"
+    ? slice.cachedTokens
+    : (slice.cacheReadTokens ?? 0) + (slice.cacheWriteTokens ?? 0);
+  return Math.max(0, (slice.totalTokens ?? 0) - cached);
+}
+
+export function sliceCachedTokens(slice: {
+  cachedTokens?: number;
+  actualTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  totalTokens?: number;
+}): number {
+  if (typeof slice.cachedTokens === "number") return slice.cachedTokens;
+  if (typeof slice.cacheReadTokens === "number" || typeof slice.cacheWriteTokens === "number") {
+    return (slice.cacheReadTokens ?? 0) + (slice.cacheWriteTokens ?? 0);
+  }
+  if (typeof slice.actualTokens === "number") {
+    return Math.max(0, (slice.totalTokens ?? 0) - slice.actualTokens);
+  }
+  return 0;
+}

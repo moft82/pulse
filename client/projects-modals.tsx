@@ -164,6 +164,11 @@ export function ProjectGroupModal({
                             <Badge theme={theme} label={`${t("linkedToOtherPrefix")}: ${otherProject}`} tone="muted" />
                           ) : null}
                         </View>
+                        {ws.workspaceTitle ? (
+                          <Text style={text.muted} numberOfLines={1}>
+                            {ws.workspaceTitle}
+                          </Text>
+                        ) : null}
                         <Text style={text.small} numberOfLines={1}>
                           {ws.path}
                         </Text>

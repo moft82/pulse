@@ -2,7 +2,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { formatAge, formatPercent, formatPlan, formatResetIn } from "../shared/format";
+import { formatAge, formatPlan } from "../shared/format";
 import {
   matchOpenCodexProviderKey,
   type OpenCodexCredits,
@@ -13,13 +13,10 @@ import {
 import { formatTokensCompact } from "../shared/opencodex";
 import { formatUsd } from "../shared/pricing";
 import { refreshOpenCodexStatus } from "../shared/rpc";
+import { QuotaWindowRow } from "./quota-window-row";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
-import { Badge, Button, Card, Dot, ProgressBar, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
-
-function barTone(pct: number): "ok" | "warning" | "danger" {
-  return pct >= 90 ? "danger" : pct >= 70 ? "warning" : "ok";
-}
+import { Badge, Button, Card, Dot, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
 
 function providerTone(p: OpenCodexProviderStatus): "ok" | "warning" | "danger" | "off" {
   if (!p.active) return "off";
@@ -49,26 +46,20 @@ function QuotaWindowList({
   windows: readonly OpenCodexQuotaWindow[];
   barHeight?: number;
 }) {
-  const text = useText(theme);
   return (
     <View style={{ gap: 5 }}>
-      {windows.map((w) => {
-        const reset = formatResetIn(w.resetsAt);
-        return (
-          <View key={`${w.label}:${w.displayOnly ? "disp" : "act"}`} style={{ gap: 2 }}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-              <Text style={[text.small, { opacity: w.displayOnly ? 0.75 : 1 }]} numberOfLines={1}>
-                {w.label}
-              </Text>
-              <Text style={[text.small, TABULAR_NUMS]}>
-                {formatPercent(w.usedPercent)}
-                {reset ? ` · ${reset}` : ""}
-              </Text>
-            </View>
-            <ProgressBar theme={theme} percent={w.usedPercent} color={toneColor(theme, barTone(w.usedPercent))} height={barHeight} />
-          </View>
-        );
-      })}
+      {windows.map((w) => (
+        <QuotaWindowRow
+          key={`${w.label}:${w.displayOnly ? "disp" : "act"}`}
+          theme={theme}
+          label={w.label}
+          usedPercent={w.usedPercent}
+          resetsAt={w.resetsAt}
+          machine={w.machine}
+          barHeight={barHeight}
+          displayOnly={w.displayOnly}
+        />
+      ))}
     </View>
   );
 }

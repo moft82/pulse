@@ -1,5 +1,5 @@
 import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { Family, ProjectGroup } from "../../../shared/model";
 import { estimateTokenCostUsd, roundUsd } from "../../../shared/pricing";
 import {
@@ -91,11 +91,15 @@ export function splitIntervalByLocalDay(
 }
 
 export function matchProjectGroup(projectRoot: string, groups: readonly ProjectGroup[]): ProjectGroup | null {
-  const norm = resolve(projectRoot);
+  if (/^(repo|project|local|priv):/.test(projectRoot)) return null;
+  const key = (value: string) => {
+    const clean = normalizePath(value);
+    return process.platform === "darwin" || process.platform === "win32" ? clean.toLowerCase() : clean;
+  };
+  const rootKey = key(projectRoot);
   for (const g of groups) {
     for (const raw of g.projectPaths) {
-      const target = normalizePath(raw);
-      if (norm === target || norm.startsWith(`${target}/`) || norm.startsWith(`${target}\\`)) {
+      if (key(raw) === rootKey) {
         return g;
       }
     }

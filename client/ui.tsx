@@ -163,13 +163,52 @@ export function ProgressBar({
   percent,
   color,
   height = 6,
+  highlightPercent,
+  highlightColor,
 }: {
   theme: Theme;
   percent: number;
   color: string;
   height?: number;
+  highlightPercent?: number | null;
+  highlightColor?: string;
 }) {
   const clamped = Math.min(100, Math.max(0, percent));
+  if (highlightPercent !== null && highlightPercent !== undefined) {
+    const clampedHi = Math.min(clamped, Math.max(0, highlightPercent));
+    const rest = Math.max(0, clamped - clampedHi);
+    return (
+      <View
+        style={{
+          height,
+          borderRadius: height / 2,
+          backgroundColor: theme.colors.surface2,
+          overflow: "hidden",
+          flexDirection: "row",
+        }}
+      >
+        {clampedHi > 0 ? (
+          <View
+            style={{
+              height,
+              width: `${clampedHi}%`,
+              backgroundColor: highlightColor ?? theme.colors.accent,
+            }}
+          />
+        ) : null}
+        {rest > 0 ? (
+          <View
+            style={{
+              height,
+              width: `${rest}%`,
+              backgroundColor: color,
+              opacity: 0.42,
+            }}
+          />
+        ) : null}
+      </View>
+    );
+  }
   return (
     <View style={{ height, borderRadius: height / 2, backgroundColor: theme.colors.surface2, overflow: "hidden" }}>
       <View style={{ height, width: `${clamped}%`, borderRadius: height / 2, backgroundColor: color }} />

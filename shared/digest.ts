@@ -2,7 +2,7 @@ import { formatDurationMs } from "./format";
 import { FAMILY_LABEL } from "./model";
 import { formatTokensCompact } from "./opencodex";
 import { formatUsd } from "./pricing";
-import type { TimeReport } from "./time-model";
+import { sliceActualTokens, type TimeReport } from "./time-model";
 
 /**
  * Generates a concise Markdown Standup / Daily-Weekly AI Digest ready to paste
@@ -40,8 +40,11 @@ export function formatStandupDigest(report: TimeReport): string {
   }
 
   if (report.totals.totalTokens > 0) {
+    const actualTokens = sliceActualTokens(report.totals);
+    const actualTag =
+      actualTokens !== report.totals.totalTokens ? ` · ${formatTokensCompact(actualTokens)} actual (excl. cache)` : "";
     lines.push(
-      `- **Tokens & Est. API Cost**: ${formatTokensCompact(report.totals.totalTokens)} (~${formatUsd(report.totals.estimatedCostUsd)} API-equiv${report.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(report.totals.cacheSavingsUsd)} saved by cache` : ""})`,
+      `- **Tokens & Est. API Cost**: ${formatTokensCompact(report.totals.totalTokens)} (~${formatUsd(report.totals.estimatedCostUsd)} API-equiv${report.totals.cacheSavingsUsd > 0 ? ` · ${formatUsd(report.totals.cacheSavingsUsd)} saved by cache` : ""}${actualTag})`,
     );
   }
 

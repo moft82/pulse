@@ -7,9 +7,7 @@ import {
   folderName,
   formatAge,
   formatExtra,
-  formatPercent,
   formatPlan,
-  formatResetIn,
   roomTone,
 } from "../shared/format";
 import { type AccountPriority, type AccountView } from "../shared/model";
@@ -21,9 +19,10 @@ import {
   setAccountPriority,
   setDefaultAccount,
 } from "../shared/rpc";
+import { QuotaWindowRow } from "./quota-window-row";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
-import { Badge, Button, Card, Dot, ProgressBar, SegmentedTabs, Sparkline, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
+import { Badge, Button, Card, Dot, SegmentedTabs, Sparkline, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
 
 export function AccountCard({
   theme,
@@ -152,22 +151,17 @@ export function AccountCard({
       {/* Usage windows summary (top 2 when collapsed, all when expanded) */}
       {windows.length > 0 ? (
         <View style={{ gap: 6 }}>
-          {displayedWindows.map((w) => {
-            const reset = formatResetIn(w.resetsAt);
-            const barColor = toneColor(theme, w.usedPercent >= 90 ? "danger" : w.usedPercent >= 70 ? "warning" : "ok");
-            return (
-              <View key={w.id} style={{ gap: 3 }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-                  <Text style={text.small}>{w.label}</Text>
-                  <Text style={[text.small, TABULAR_NUMS]}>
-                    {formatPercent(w.usedPercent)}
-                    {reset ? ` · ${t("resetsPrefix")} ${reset}` : ""}
-                  </Text>
-                </View>
-                <ProgressBar theme={theme} percent={w.usedPercent} color={barColor} />
-              </View>
-            );
-          })}
+          {displayedWindows.map((w) => (
+            <QuotaWindowRow
+              key={w.id}
+              theme={theme}
+              label={w.label}
+              usedPercent={w.usedPercent}
+              resetsAt={w.resetsAt}
+              machine={w.machine}
+              showResetPrefix
+            />
+          ))}
 
           {hiddenWindowCount > 0 ? (
             <Pressable onPress={onToggleExpand}>

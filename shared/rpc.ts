@@ -27,6 +27,7 @@ import {
   TimeFilterSchema,
   TimeReportSchema,
 } from "./time-model";
+import { OtelTestResultSchema, TelemetryLogsQuerySchema, TelemetryLogsResponseSchema } from "./telemetry";
 
 export const getState = defineRpc({
   name: "paseo-pulse.state.get",
@@ -344,4 +345,25 @@ export const syncNow = defineRpc({
   name: "paseo-pulse.sync.now",
   input: z.object({}),
   output: SyncRunResultSchema,
+});
+
+export const getTelemetryLogs = defineRpc({
+  name: "paseo-pulse.telemetry.logs",
+  input: TelemetryLogsQuerySchema,
+  output: TelemetryLogsResponseSchema,
+});
+
+export const testOtelConnection = defineRpc({
+  name: "paseo-pulse.telemetry.otel.test",
+  input: z.object({
+    endpoint: z.string().trim().min(1).max(500),
+    headers: z.string().trim().max(1000).optional(),
+  }),
+  output: OtelTestResultSchema,
+});
+
+export const exportOtelBatch = defineRpc({
+  name: "paseo-pulse.telemetry.otel.export",
+  input: TimeFilterSchema,
+  output: z.object({ ok: z.literal(true), exported: z.number().int().nonnegative() }),
 });

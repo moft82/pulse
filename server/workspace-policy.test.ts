@@ -81,21 +81,60 @@ function mockPaseo(workspaces: Array<{ id: string; name: string; cwd: string }>)
 }
 
 describe("Workspace collection policy, project assignment, and Cloud Sync attribution", () => {
-  it("resolves isWorkspaceUsageEnabled with workspaceId > longest path > default true precedence", () => {
-    const rules: WorkspaceCollectionRule[] = [
-      { path: "/work/company", workspaceId: null, collectUsage: true, label: null },
-      { path: "/work/company/secret-sandbox", workspaceId: null, collectUsage: false, label: null },
-      { path: "/work/personal", workspaceId: null, collectUsage: false, label: null },
-      { path: "/work/personal/shared-lib", workspaceId: "ws-shared", collectUsage: true, label: null },
+  it("resolves isWorkspaceUsageEnabled strictly per workspace without leaking parent folder rules to children", () => {
+    const parentOffOnly: WorkspaceCollectionRule[] = [
+      { path: "/Users/dev/project", workspaceId: "ws-parent", collectUsage: false, label: "project" },
+    ];
+    expect(isWorkspaceUsageEnabled({ cwd: "/Users/dev/project" }, parentOffOnly)).toBe(false);
+    expect(isWorkspaceUsageEnabled({ workspaceId: "ws-parent", cwd: "/Users/dev/project" }, parentOffOnly)).toBe(false);
+    expect(
+      isWorkspaceUsageEnabled(
+        { workspaceId: "ws-pulse", cwd: "/Users/dev/project/pulse", projectRoot: "/Users/dev/project/pulse" },
+        parentOffOnly,
+      ),
+    ).toBe(true);
+    expect(
+      isWorkspaceUsageEnabled(
+        {
+          workspaceId: "ws-docs",
+          cwd: "/Users/dev/project/개인정보처리방침",
+          projectRoot: "/Users/dev/project/개인정보처리방침",
+        },
+        parentOffOnly,
+      ),
+    ).toBe(true);
+
+    const repoRules: WorkspaceCollectionRule[] = [
+      { path: "/Users/dev/project/pulse", workspaceId: "ws-pulse", collectUsage: false, label: "pulse" },
+      { path: "/Users/dev/project/pulse/.worktrees/opted-in", workspaceId: null, collectUsage: true, label: "wt" },
+      { path: "/Users/dev/project/shared", workspaceId: "ws-shared", collectUsage: true, label: "shared" },
     ];
 
-    expect(isWorkspaceUsageEnabled({ cwd: "/work/unconfigured" }, rules)).toBe(true);
-    expect(isWorkspaceUsageEnabled({ cwd: "/work/company/billing" }, rules)).toBe(true);
-    expect(isWorkspaceUsageEnabled({ cwd: "/work/company/secret-sandbox/api" }, rules)).toBe(false);
-    expect(isWorkspaceUsageEnabled({ cwd: "/work/personal/notes" }, rules)).toBe(false);
     expect(
-      isWorkspaceUsageEnabled({ workspaceId: "ws-shared", cwd: "/work/personal/notes" }, rules),
+      isWorkspaceUsageEnabled(
+        { workspaceId: "ws-pulse", cwd: "/Users/dev/project/pulse/server", projectRoot: "/Users/dev/project/pulse" },
+        repoRules,
+      ),
+    ).toBe(false);
+    expect(
+      isWorkspaceUsageEnabled(
+        { cwd: "/Users/dev/project/pulse/server", projectRoot: "/Users/dev/project/pulse" },
+        repoRules,
+      ),
+    ).toBe(false);
+    expect(
+      isWorkspaceUsageEnabled(
+        { cwd: "/Users/dev/project/pulse/.worktrees/opted-in", projectRoot: "/Users/dev/project/pulse" },
+        repoRules,
+      ),
     ).toBe(true);
+    expect(
+      isWorkspaceUsageEnabled(
+        { workspaceId: "ws-shared", cwd: "/Users/dev/project/pulse/server", projectRoot: "/Users/dev/project/pulse" },
+        repoRules,
+      ),
+    ).toBe(true);
+    expect(isWorkspaceUsageEnabled({ cwd: "/work/unconfigured" }, repoRules)).toBe(true);
   });
 
   it("preserves workspaceSettings cleanly in state salvage without flagging legacy state files", () => {
@@ -114,6 +153,7 @@ describe("Workspace collection policy, project assignment, and Cloud Sync attrib
 
     const rules: WorkspaceCollectionRule[] = [
       { path: "/work/private-ws", workspaceId: "ws-priv", collectUsage: false, label: "Private" },
+      { path: "/work/project", workspaceId: "ws-parent", collectUsage: false, label: "project" },
     ];
 
     // 1. Disabled workspace is never recorded
@@ -130,7 +170,24 @@ describe("Workspace collection policy, project assignment, and Cloud Sync attrib
     const afterPrivEnd = await tracker.onTurnEnded({ agentId: "a-priv", outcome: "completed", nowMs: 5_000 });
     expect(afterPrivEnd).toBeNull();
 
-    // 2. Enabled workspace IS tracked
+    // 2. Child workspace under disabled parent /work/project IS still tracked
+    await tracker.onTurnStarted({
+      agent: { id: "a-child-pulse", workspaceId: "ws-pulse", provider: "claude", cwd: "/work/project/pulse", background: false },
+      turnId: "t-child",
+      family: "claude",
+      accountId: "claude-main",
+      accountLabel: "Main",
+      workspaceSettings: rules,
+      nowMs: 6_000,
+    });
+    expect(tracker.activeCount()).toBe(1);
+
+    // Discarding the parent folder never discards an active turn in a child workspace
+    const discardedParent = await tracker.discardInFlightMatching({ path: "/work/project", workspaceId: "ws-parent" }, rules);
+    expect(discardedParent).toBe(0);
+    expect(tracker.activeCount()).toBe(1);
+
+    // 3. Enabled workspace IS tracked
     await tracker.onTurnStarted({
       agent: { id: "a-work", workspaceId: "ws-work", provider: "claude", cwd: "/work/company-ws", background: false },
       turnId: "t-work",
@@ -140,14 +197,62 @@ describe("Workspace collection policy, project assignment, and Cloud Sync attrib
       workspaceSettings: rules,
       nowMs: 10_000,
     });
-    expect(tracker.activeCount()).toBe(1);
+    expect(tracker.activeCount()).toBe(2);
 
-    // 3. Toggling collection OFF mid-turn discards the active turn cleanly
+    // 4. Toggling collection OFF mid-turn discards only the matching active turn
     const discarded = await tracker.discardInFlightMatching({ path: "/work/company-ws", workspaceId: "ws-work" });
     expect(discarded).toBe(1);
-    expect(tracker.activeCount()).toBe(0);
+    expect(tracker.activeCount()).toBe(1);
+    const childDone = await tracker.onTurnEnded({ agentId: "a-child-pulse", outcome: "completed", nowMs: 12_000 });
+    expect(childDone?.projectRoot).toBe("/work/project/pulse");
     const records = await tracker.loadRecords({ preset: "all" }, 20_000);
-    expect(records).toHaveLength(0);
+    expect(records.map((r) => r.id)).toEqual(["t-child"]);
+  });
+
+  it("isolates parent and child workspaces for collection toggles and project assignment in Service.view", async () => {
+    const dir = await makeTempDir();
+    const store = new StateStore(() => join(dir, "state.json"));
+    const tracker = new TimeTracker({
+      resolver: new ProjectResolver(),
+      ledgerDir: () => join(dir, "ledger"),
+      inflightPath: () => join(dir, "inflight.json"),
+    });
+    const service = new Service(
+      { claude: stubAdapter("claude"), codex: stubAdapter("codex"), agy: stubAdapter("agy"), grok: stubAdapter("grok") },
+      { store, timeTracker: tracker },
+    );
+
+    const paseo = mockPaseo([
+      { id: "ws-parent", name: "project", cwd: "/work/project" },
+      { id: "ws-pulse", name: "pulse", cwd: "/work/project/pulse" },
+      { id: "ws-non-git", name: "개인정보처리방침", cwd: "/work/project/개인정보처리방침" },
+    ]);
+
+    const { id: grpId } = await service.upsertProjectGroup({ name: "Parent Group" });
+    await service.assignWorkspaceProject({ path: "/work/project", workspaceId: "ws-parent", projectId: grpId });
+    await service.setWorkspaceCollection({
+      path: "/work/project",
+      workspaceId: "ws-parent",
+      collectUsage: false,
+      label: "project",
+    });
+
+    const view = await service.view(paseo);
+    const parentWs = view.workspaces.find((w) => w.workspaceId === "ws-parent")!;
+    const pulseWs = view.workspaces.find((w) => w.workspaceId === "ws-pulse")!;
+    const nonGitWs = view.workspaces.find((w) => w.workspaceId === "ws-non-git")!;
+
+    expect(parentWs.collectUsage).toBe(false);
+    expect(parentWs.projectId).toBe(grpId);
+    expect(parentWs.projectName).toBe("Parent Group");
+
+    expect(pulseWs.collectUsage).toBe(true);
+    expect(pulseWs.projectId).toBeNull();
+    expect(pulseWs.projectName).toBeNull();
+
+    expect(nonGitWs.collectUsage).toBe(true);
+    expect(nonGitWs.projectId).toBeNull();
+    expect(nonGitWs.projectName).toBeNull();
   });
 
   it("manages projects, single-project workspace assignment, and per-workspace collection toggles in Service", async () => {
@@ -365,6 +470,16 @@ describe("Workspace collection policy, project assignment, and Cloud Sync attrib
         list: async () => ({
           entries: [
             {
+              id: "ws-pulse-main",
+              projectId: "p-pulse-local",
+              projectDisplayName: "pulse",
+              projectRootPath: "/work/pulse-repo",
+              workspaceDirectory: "/work/pulse-repo",
+              name: "main",
+              branch: "main",
+              title: "Document Pulse AI v0.2.0",
+            },
+            {
               id: "ws-pulse-wt",
               projectId: "p-pulse",
               projectDisplayName: "pulse",
@@ -416,10 +531,11 @@ describe("Workspace collection policy, project assignment, and Cloud Sync attrib
 
     const discovered = await resolver.listPaseoWorkspaces(protocolPaseo);
     expect(discovered).toEqual([
-      { workspaceId: "ws-pulse-wt", name: "Feat UI", path: "/work/pulse/.worktrees/feat-ui" },
-      { workspaceId: "ws-wrapped", name: "wrapped-repo", path: "/work/wrapped-repo" },
-      { workspaceId: null, name: "Pulse Core", path: "/work/pulse" },
-      { workspaceId: null, name: "idle-docs", path: "/work/idle-docs" },
+      { workspaceId: "ws-pulse-main", name: "pulse", path: "/work/pulse-repo", workspaceTitle: "Document Pulse AI v0.2.0" },
+      { workspaceId: "ws-pulse-wt", name: "Pulse Core / feat-ui", path: "/work/pulse/.worktrees/feat-ui", workspaceTitle: "Feat UI", projectRoot: "/work/pulse" },
+      { workspaceId: "ws-wrapped", name: "wrapped-repo", path: "/work/wrapped-repo", workspaceTitle: null },
+      { workspaceId: null, name: "Pulse Core", path: "/work/pulse", workspaceTitle: null },
+      { workspaceId: null, name: "idle-docs", path: "/work/idle-docs", workspaceTitle: null },
     ]);
 
     const resolvedWorktree = await resolver.resolve({ workspaceId: "ws-pulse-wt", cwd: "/work/pulse/.worktrees/feat-ui" }, protocolPaseo);
@@ -438,12 +554,13 @@ describe("Workspace collection policy, project assignment, and Cloud Sync attrib
     expect(rawState.workspaceSettings.some((r) => r.path === "/work/idle-docs")).toBe(false);
 
     const view = await service.view(protocolPaseo);
-    expect(view.workspaces.map((w) => [w.name, w.source])).toEqual([
-      ["Feat UI", "paseo"],
-      ["idle-docs", "paseo"],
-      ["Pulse Core", "paseo"],
-      ["wrapped-repo", "paseo"],
-      ["aaa-manual", "manual"],
+    expect(view.workspaces.map((w) => [w.name, w.workspaceTitle, w.source])).toEqual([
+      ["idle-docs", null, "paseo"],
+      ["pulse", "Document Pulse AI v0.2.0", "paseo"],
+      ["Pulse Core", null, "paseo"],
+      ["Pulse Core / feat-ui", "Feat UI", "paseo"],
+      ["wrapped-repo", null, "paseo"],
+      ["aaa-manual", null, "manual"],
     ]);
   });
 });

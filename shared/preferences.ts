@@ -65,6 +65,16 @@ export const preferences = defineSettings({
     syncPrivacyMode: SyncPrivacyModeSchema.default("standard"),
     /** Opt-in: automatically query Antigravity (`agy -p /usage`) every 30 minutes alongside manual Refresh. */
     agyAutoRefresh: z.boolean().default(false),
+    /** Opt-in OpenTelemetry OTLP/HTTP export of completed AI turns using GenAI semantic conventions. */
+    otelEnabled: z.boolean().default(false),
+    /** OTLP/HTTP collector endpoint URL (auto-appends `/v1/traces` if omitted). Public hosts require https://. */
+    otelEndpoint: z.string().trim().max(500).default(""),
+    /** Optional OTLP HTTP headers (`Key=Value` comma- or newline-separated). Never exposed in RPC state. */
+    otelHeaders: z.string().trim().max(1000).default(""),
+    /** Normalized collector origin (scheme + host + port) that `otelHeaders` is bound to. */
+    otelHeadersOrigin: z.string().trim().max(500).default(""),
+    /** OTel `service.name` resource attribute. */
+    otelServiceName: z.string().trim().max(80).default("paseo-pulse"),
   }),
 });
 

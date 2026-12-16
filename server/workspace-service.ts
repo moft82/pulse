@@ -27,24 +27,37 @@ export async function buildWorkspaceViews(input: {
   const { paseo, state, listedAgents, today, now, timeTracker } = input;
   const wsMap = new Map<
     string,
-    { path: string; workspaceId: string | null; name: string; source: WorkspaceAssignmentView["source"] }
+    {
+      path: string;
+      workspaceId: string | null;
+      name: string;
+      workspaceTitle: string | null;
+      projectRoot: string | null;
+      source: WorkspaceAssignmentView["source"];
+    }
   >();
 
   const addWorkspaceCandidate = (item: {
     path: string;
     workspaceId: string | null;
     name: string;
+    workspaceTitle?: string | null;
+    projectRoot?: string | null;
     source: WorkspaceAssignmentView["source"];
     preferLabel?: boolean;
   }) => {
     const norm = normalizeFolder(item.path);
     const key = canonicalPathKey(norm);
     const existing = wsMap.get(key);
+    const title = item.workspaceTitle?.trim() || null;
+    const projectRoot = item.projectRoot ? normalizeFolder(item.projectRoot) : null;
     if (!existing) {
       wsMap.set(key, {
         path: norm,
         workspaceId: item.workspaceId,
         name: item.name.trim() || folderName(norm),
+        workspaceTitle: title,
+        projectRoot,
         source: item.source,
       });
       return;
@@ -52,13 +65,26 @@ export async function buildWorkspaceViews(input: {
     if (!existing.workspaceId && item.workspaceId) {
       existing.workspaceId = item.workspaceId;
     }
-    if (item.preferLabel && item.name.trim()) {
+    if (!existing.workspaceTitle && title) {
+      existing.workspaceTitle = title;
+    }
+    if (!existing.projectRoot && projectRoot) {
+      existing.projectRoot = projectRoot;
+    }
+    if (item.preferLabel && existing.source === "manual" && item.name.trim()) {
       existing.name = item.name.trim();
     }
   };
 
   for (const pw of await timeTracker.listPaseoWorkspaces(paseo)) {
-    addWorkspaceCandidate({ path: pw.path, workspaceId: pw.workspaceId, name: pw.name, source: "paseo" });
+    addWorkspaceCandidate({
+      path: pw.path,
+      workspaceId: pw.workspaceId,
+      name: pw.name,
+      workspaceTitle: pw.workspaceTitle ?? null,
+      projectRoot: pw.projectRoot ?? null,
+      source: "paseo",
+    });
   }
   for (const agent of listedAgents) {
     if (!agent.cwd) continue;
@@ -101,7 +127,7 @@ export async function buildWorkspaceViews(input: {
     .map((ws) => {
       const assigned = matchProjectGroup(ws.path, state.projectGroups);
       const collectUsage = isWorkspaceUsageEnabled(
-        { workspaceId: ws.workspaceId, cwd: ws.path, projectRoot: ws.path },
+        { workspaceId: ws.workspaceId, cwd: ws.path, projectRoot: ws.projectRoot ?? ws.path },
         state.workspaceSettings,
       );
       const rawTodayMs =
@@ -112,6 +138,7 @@ export async function buildWorkspaceViews(input: {
         path: ws.path,
         workspaceId: ws.workspaceId,
         name: ws.name,
+        workspaceTitle: ws.workspaceTitle,
         projectId: assigned?.id ?? null,
         projectName: assigned?.name ?? null,
         collectUsage,
@@ -195,7 +222,7 @@ export async function setWorkspaceCollection(
   input: { path: string; workspaceId?: string | null; collectUsage: boolean; label?: string | null },
 ): Promise<void> {
   const normalized = normalizeFolder(input.path);
-  await store.update((draft) => {
+  const { state } = await store.update((draft) => {
     const existing = draft.workspaceSettings.find(
       (r) => (input.workspaceId && r.workspaceId === input.workspaceId) || sameWorkspacePath(r.path, normalized),
     );
@@ -214,7 +241,10 @@ export async function setWorkspaceCollection(
     }
   });
   if (!input.collectUsage) {
-    await timeTracker.discardInFlightMatching({ path: normalized, workspaceId: input.workspaceId ?? null });
+    await timeTracker.discardInFlightMatching(
+      { path: normalized, workspaceId: input.workspaceId ?? null },
+      state.workspaceSettings,
+    );
   }
 }
 

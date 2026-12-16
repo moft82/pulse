@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { formatDurationMs } from "../shared/format";
 import { AccountsTab } from "./accounts-tab";
+import { HostIdentityPill } from "./host-badge";
 import { OverviewTab } from "./overview-tab";
 import { ProjectsTab } from "./projects-tab";
 import { QuickSettingsModal } from "./quick-settings-modal";
@@ -18,6 +19,7 @@ const VALID_TABS: readonly TabId[] = ["accounts", "overview", "time", "projects"
 
 export function AccountsSurface({
   theme,
+  host,
   params,
   store,
   onOpenSettings,
@@ -78,8 +80,17 @@ export function AccountsSurface({
       contentContainerStyle={{ padding: 16, gap: 16, maxWidth: 960, width: "100%", alignSelf: "center" }}
     >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-        <View style={{ gap: 2 }}>
-          <Text style={text.title}>{t("appTitle")}</Text>
+        <View style={{ gap: 2, flexShrink: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <Text style={text.title}>{t("appTitle")}</Text>
+            <HostIdentityPill
+              theme={theme}
+              host={host}
+              hostInfo={state?.hostInfo}
+              connected={Boolean(state)}
+              hasError={Boolean(error)}
+            />
+          </View>
           <Text style={text.small}>{t("appSubtitle")}</Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -122,7 +133,7 @@ export function AccountsSurface({
         activeTab === "overview" ? (
           <OverviewTab theme={theme} state={state} store={store} onNavigate={setTab} />
         ) : activeTab === "accounts" ? (
-          <AccountsTab theme={theme} state={state} store={store} />
+          <AccountsTab theme={theme} state={state} store={store} onNavigate={setTab} />
         ) : activeTab === "time" ? (
           <TimeTab theme={theme} store={store} />
         ) : (
@@ -133,6 +144,7 @@ export function AccountsSurface({
       {settingsOpen ? (
         <QuickSettingsModal
           theme={theme}
+          host={host}
           state={state}
           store={store}
           onClose={() => setSettingsOpen(false)}

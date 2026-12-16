@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Family } from "./policy";
+import { MachineWindowQuotaSchema } from "./quota-share";
 
 export const OpenCodexConnectionModeSchema = z.enum(["local", "gateway"]);
 export type OpenCodexConnectionMode = z.infer<typeof OpenCodexConnectionModeSchema>;
@@ -99,6 +100,7 @@ export const OpenCodexQuotaWindowSchema = z.object({
   usedPercent: z.number().min(0).max(100),
   resetsAt: z.string().nullable().default(null),
   displayOnly: z.boolean().default(false),
+  machine: MachineWindowQuotaSchema.optional(),
 });
 export type OpenCodexQuotaWindow = z.infer<typeof OpenCodexQuotaWindowSchema>;
 

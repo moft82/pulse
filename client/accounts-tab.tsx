@@ -7,16 +7,29 @@ import { formatStandupDigest } from "../shared/digest";
 import { formatDurationMs } from "../shared/format";
 import { FAMILY_HEADING, FAMILY_LABEL, type AccountView, type Family, type StateView } from "../shared/model";
 import { policyOf } from "../shared/policy";
+import { formatTokensCompact } from "../shared/opencodex";
+import { formatUsd } from "../shared/pricing";
 import { getTimeReport, linkCliPath, refreshUsage } from "../shared/rpc";
 import { AccountCard } from "./account-card";
 import { AddAccountModal, ConfirmAccountModal, RenameModal } from "./accounts-modals";
 import { RecentActivitySection } from "./activity-section";
 import { CliDoctorCard, CliInstallModal } from "./cli-setup";
+import { formatLocalMachineShareLine } from "./quota-window-row";
 import { describe, visibleFamilies, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Badge, Button, Card, Dot, TABULAR_NUMS, useText, type Theme } from "./ui";
 
-export function AccountsTab({ theme, state, store }: { theme: Theme; state: StateView; store: AccountsStore }) {
+export function AccountsTab({
+  theme,
+  state,
+  store,
+  onNavigate,
+}: {
+  theme: Theme;
+  state: StateView;
+  store: AccountsStore;
+  onNavigate?: (tab: "time" | "projects") => void;
+}) {
   const text = useText(theme);
   const toast = useToast();
   const { t } = useTranslation(messages);
@@ -33,6 +46,17 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
     ? state.cliEnvironment?.tools.find((tool) => tool.id === setupTarget.toolId) ?? null
     : null;
   const readyAccounts = state.accounts.filter((a) => a.status === "ready").length;
+  const personal = state.personalUsage;
+  const todayUsage = personal?.today ?? {
+    wallClockMs: state.todayWallClockMs,
+    activeTurnMs: state.todayActiveTurnMs,
+    turnCount: 0,
+    actualTokens: 0,
+    cachedTokens: 0,
+    totalTokens: 0,
+    estimatedCostUsd: 0,
+  };
+  const weekUsage = personal?.week ?? null;
 
   const copyTodayDigest = async () => {
     setCopyingDigest(true);
@@ -208,34 +232,133 @@ export function AccountsTab({ theme, state, store }: { theme: Theme; state: Stat
         </Card>
       ))}
 
-      {/* Compact Pulse Telemetry Strip */}
-      <Card theme={theme} padding={10}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Icon name="Clock" size={14} color={theme.colors.accent} />
-              <Text style={text.small}>{t("overviewTodayWall")}:</Text>
-              <Text style={[text.strong, TABULAR_NUMS]}>{formatDurationMs(state.todayWallClockMs)}</Text>
+      {/* Personal Usage Strip (Today & This Week) */}
+      <Card theme={theme} padding={12}>
+        <View style={{ gap: 10 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Icon name="Clock" size={14} color={theme.colors.accent} />
+                <Text style={text.strong}>{t("myUsageTitle")}</Text>
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Dot color={readyAccounts > 0 ? theme.colors.statusSuccess : theme.colors.statusWarning} size={7} />
+                <Text style={[text.small, TABULAR_NUMS]}>
+                  {t("overviewProvidersReady")}: {readyAccounts}/{state.accounts.length}
+                </Text>
+              </View>
+              {state.activeTurnCount > 0 ? (
+                <Badge theme={theme} label={`${state.activeTurnCount} ${t("liveLabel")}`} tone="ok" />
+              ) : null}
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Dot color={readyAccounts > 0 ? theme.colors.statusSuccess : theme.colors.statusWarning} size={7} />
-              <Text style={[text.small, TABULAR_NUMS]}>
-                {t("overviewProvidersReady")}: {readyAccounts}/{state.accounts.length}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <Button
+                theme={theme}
+                size="small"
+                tone="primary"
+                icon="Copy"
+                busy={copyingDigest}
+                label={t("copyDailyDigest")}
+                onPress={() => void copyTodayDigest()}
+              />
+              {onNavigate ? (
+                <Button
+                  theme={theme}
+                  size="small"
+                  icon="BarChart2"
+                  label={t("viewDetails")}
+                  onPress={() => onNavigate("time")}
+                />
+              ) : null}
+            </View>
+          </View>
+
+          <View style={{ flexDirection: "row", gap: 10, flexWrap: "wrap" }}>
+            <View
+              style={{
+                flex: 1,
+                minWidth: 200,
+                backgroundColor: theme.colors.surface0,
+                borderColor: theme.colors.border,
+                borderWidth: 1,
+                borderRadius: 8,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                gap: 2,
+              }}
+            >
+              <Text style={text.small}>{t("todayUsageTitle")}</Text>
+              <Text style={[text.strong, TABULAR_NUMS]}>
+                {formatDurationMs(todayUsage.wallClockMs)}
+                {todayUsage.totalTokens > 0
+                  ? ` · ${formatTokensCompact(todayUsage.actualTokens)} ${t("actualTokensShort")}`
+                  : ""}
               </Text>
+              <Text style={[text.small, TABULAR_NUMS]}>
+                {t("activeShort")} {formatDurationMs(todayUsage.activeTurnMs)} · {todayUsage.turnCount} {t("turnsUnit")}
+                {todayUsage.totalTokens > 0
+                  ? ` · ${t("totalTokensShort")} ${formatTokensCompact(todayUsage.totalTokens)} · ~${formatUsd(todayUsage.estimatedCostUsd)}`
+                  : ""}
+              </Text>
+              {personal?.hasRemoteDevices && personal.localToday ? (
+                <Text style={[text.small, TABULAR_NUMS]}>
+                  {formatLocalMachineShareLine({
+                    local: personal.localToday,
+                    combined: todayUsage,
+                    thisMachineLabel: t("thisMachineLabel"),
+                    actualTokensShort: t("actualTokensShort"),
+                  })}
+                </Text>
+              ) : null}
             </View>
-            {state.activeTurnCount > 0 ? (
-              <Badge theme={theme} label={`${state.activeTurnCount} ${t("liveLabel")}`} tone="ok" />
+
+            {weekUsage ? (
+              <View
+                style={{
+                  flex: 1,
+                  minWidth: 200,
+                  backgroundColor: theme.colors.surface0,
+                  borderColor: theme.colors.border,
+                  borderWidth: 1,
+                  borderRadius: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                  gap: 2,
+                }}
+              >
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                  <Text style={text.small}>{t("weekUsageTitle")}</Text>
+                  {personal?.weekFromDate && personal?.weekToDate ? (
+                    <Text style={[text.small, TABULAR_NUMS]}>
+                      {personal.weekFromDate.slice(5)} ~ {personal.weekToDate.slice(5)}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={[text.strong, TABULAR_NUMS]}>
+                  {formatDurationMs(weekUsage.wallClockMs)}
+                  {weekUsage.totalTokens > 0
+                    ? ` · ${formatTokensCompact(weekUsage.actualTokens)} ${t("actualTokensShort")}`
+                    : ""}
+                </Text>
+                <Text style={[text.small, TABULAR_NUMS]}>
+                  {t("activeShort")} {formatDurationMs(weekUsage.activeTurnMs)} · {weekUsage.turnCount} {t("turnsUnit")}
+                  {weekUsage.totalTokens > 0
+                    ? ` · ${t("totalTokensShort")} ${formatTokensCompact(weekUsage.totalTokens)} · ~${formatUsd(weekUsage.estimatedCostUsd)}`
+                    : ""}
+                </Text>
+                {personal?.hasRemoteDevices && personal.localWeek ? (
+                  <Text style={[text.small, TABULAR_NUMS]}>
+                    {formatLocalMachineShareLine({
+                      local: personal.localWeek,
+                      combined: weekUsage,
+                      thisMachineLabel: t("thisMachineLabel"),
+                      actualTokensShort: t("actualTokensShort"),
+                    })}
+                  </Text>
+                ) : null}
+              </View>
             ) : null}
           </View>
-          <Button
-            theme={theme}
-            size="small"
-            tone="primary"
-            icon="Copy"
-            busy={copyingDigest}
-            label={t("copyDailyDigest")}
-            onPress={() => void copyTodayDigest()}
-          />
         </View>
       </Card>
 

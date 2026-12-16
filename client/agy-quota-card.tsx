@@ -2,17 +2,14 @@ import { useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
-import { formatAge, formatDurationMs, formatPercent, formatResetIn } from "../shared/format";
+import { formatAge, formatDurationMs } from "../shared/format";
 import type { StateView } from "../shared/model";
 import { preferences } from "../shared/preferences";
 import { linkCliPath, refreshUsage } from "../shared/rpc";
+import { QuotaWindowRow } from "./quota-window-row";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
-import { Badge, Button, Card, ProgressBar, TABULAR_NUMS, toneColor, useText, type Theme } from "./ui";
-
-function agyBarTone(usedPercent: number): "ok" | "warning" | "danger" {
-  return usedPercent >= 90 ? "danger" : usedPercent >= 70 ? "warning" : "ok";
-}
+import { Badge, Button, Card, useText, type Theme } from "./ui";
 
 export function AgyQuotaCard({
   theme,
@@ -154,28 +151,18 @@ export function AgyQuotaCard({
 
       {windows.length > 0 ? (
         <View style={{ gap: 8 }}>
-          {windows.map((w) => {
-            const reset = formatResetIn(w.resetsAt);
-            return (
-              <View key={w.id} style={{ gap: 3 }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                  <Text style={text.strong} numberOfLines={1}>
-                    {w.label}
-                  </Text>
-                  <Text style={[text.small, TABULAR_NUMS]}>
-                    {formatPercent(w.usedPercent)}
-                    {reset ? ` · ${reset}` : ""}
-                  </Text>
-                </View>
-                <ProgressBar
-                  theme={theme}
-                  percent={w.usedPercent}
-                  color={toneColor(theme, agyBarTone(w.usedPercent))}
-                  height={5}
-                />
-              </View>
-            );
-          })}
+          {windows.map((w) => (
+            <QuotaWindowRow
+              key={w.id}
+              theme={theme}
+              label={w.label}
+              usedPercent={w.usedPercent}
+              resetsAt={w.resetsAt}
+              machine={w.machine}
+              barHeight={5}
+              strongLabel
+            />
+          ))}
           {fetchedAt ? (
             <Text style={text.small}>
               {t("updatedPrefix")} {formatAge(fetchedAt)}
