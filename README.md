@@ -30,7 +30,7 @@
   <img src="./images/screenshot-analyzer.png" alt="Pulse AI Web & Local Dashboard showing deduplicated Wall-Clock time, Active AI time, Editor Keyboard Coding by language, API-equivalent USD cost, and prompt cache savings" width="100%" />
 </p>
 
-> **Try immediately or run locally on `127.0.0.1:4290`:** Open the zero-upload **[Browser Web Analyzer](https://moft82.github.io/pulse/analyzer/)**, or launch the **[PC Local Web Dashboard](./cli/README.md)** (click **Full Web ↗** in VS Code, or install the release tarball `npm i -g https://github.com/moft82/pulse/releases/download/v0.4.0/moft82-pulse-local-0.4.0.tgz && pulse-local`) to auto-scan `~/.claude`, `~/.codex`, `~/.opencodex`, Paseo, and VS Code ledgers in real time.
+> **Try immediately or run locally on `127.0.0.1:4290`:** Open the zero-upload **[Browser Web Analyzer](https://moft82.github.io/pulse/analyzer/)**, or launch the **[PC Local Web Dashboard](./cli/README.md)** (click **Full Web ↗** in VS Code, or install the release tarball `npm i -g https://github.com/moft82/pulse/releases/download/v0.4.1/moft82-pulse-local-0.4.1.tgz && pulse-local`) to auto-scan `~/.claude`, `~/.codex`, `~/.opencodex`, Paseo, and VS Code ledgers in real time.
 
 **Pulse AI** (`moft82/pulse`) — available as the **[Paseo Pulse](https://paseo.sh/plugins/moft82/pulse)** plugin (`paseo-pulse`) and the standalone **Pulse AI for VS Code** extension (`pulse-vscode`) — is built by [moft82](https://github.com/moft82) for developers working daily across **Claude**, **ChatGPT (Codex)**, **Antigravity (`agy`)**, and **Grok**.
 
@@ -39,7 +39,7 @@
 ## Why Pulse?
 
 - **Stop guessing where your AI time went**: Running parallel agents or multiple Git worktrees inflates naive timers. Pulse unifies worktrees into one project and reports both **parallel-deduplicated `Wall-Clock`** time and cumulative **`Active AI`** turn time, with 1-click **Daily / 7-Day Standup Digest** copy for Slack or Notion.
-- **Keep shipping through 5-hour & weekly limits**: Policy-safe multi-account routing for Claude & Codex with isolated homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`), priority tiers, balancing, and automatic failover — while strictly respecting Antigravity (single official login, manual quota check) and Grok (folder-pinned isolation only) vendor policies.
+- **Keep shipping through 5-hour & weekly limits**: Policy-safe multi-account routing for Claude, Codex, & Grok with isolated homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `GROK_HOME`), priority tiers, balancing, and automatic failover — while respecting Antigravity (`agy`) single official login with manual checks and optional opt-in 30-minute auto-refresh.
 - **100% local-first privacy**: Zero prompt, code, or usage telemetry leaves your machine. Credential homes and ledgers are stored locally with `0700`/`0600` permissions, and OAuth tokens/API keys are never exposed via RPC, logs, or exports.
 - **Multilingual out of the box**: Native English, Korean, Japanese, and Simplified Chinese (`en` / `ko` / `ja` / `zh`) UI across Paseo and VS Code.
 
@@ -76,11 +76,10 @@ Both targets share the exact same [`shared/`](./shared) schemas, vendor policy g
   - Exports **Markdown**, **UTF-8 BOM CSV** (Excel-safe), and **JSON**.
 - **Model Efficiency Analytics**: Compares average turn duration, turn count, failed/wasted time, and success rate (`%`) across models and providers.
 - **Policy-Safe Multi-Account Routing**:
-  - **Claude & Codex**: Isolated homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`), priority tiers (*Use first / Normal / Only when others are out*), balancing, and failover.
-  - **Antigravity (`agy`)**: Single official CLI login only + manual-only quota checks (60s cooldown) per Google ToS.
-  - **Grok (`grok`)**: Folder-pinned context isolation (`GROK_HOME`) only per xAI AUP.
+  - **Claude, Codex, & Grok**: Isolated homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `GROK_HOME`), priority tiers (*Use first / Normal / Only when others are out*), folder pinning, balancing, and automatic failover.
+  - **Antigravity (`agy`)**: Single official CLI login + manual quota checks (60s cooldown) with optional opt-in 30-minute auto-refresh (`agyAutoRefresh`, off by default) per Google ToS.
 - **Multilingual UI**: Native English, Korean, Japanese, and Simplified Chinese (`en` / `ko` / `ja` / `zh`) support.
-- **CLI Doctor, Outside-PATH Linking & Confirmed Updater**: Scans host `PATH` and Homebrew/nvm/npm directories (`claude`, `codex`, `agy`, `grok`, `ocx`), links outside-PATH binaries cleanly, checks latest versions (`registry.npmjs.org` + `grok update --check --json`), shows manual copy-and-run commands for npm packages, and runs confirmed Homebrew Cask or built-in CLI self-updaters (`claude`/`codex`/`agy`/`grok update`) only after explicit dialog confirmation.
+- **CLI Doctor, Outside-PATH Linking & 1-Click Installer/Updater**: Scans host `PATH` and Homebrew/nvm/npm directories (`claude`, `codex`, `agy`, `grok`, `ocx`), shows numeric CLI versions and official provider marks, links outside-PATH binaries cleanly, checks latest versions (`registry.npmjs.org`, `formulae.brew.sh/api/cask/*.json`, and `grok update --check --json`), shows manual copy-and-run commands for npm packages and official `curl`/`irm` scripts, and runs static allowlisted macOS Homebrew Cask installs/upgrades (`claude-code`, `codex`, `antigravity-cli`, `grok-build`) or built-in CLI self-updaters strictly on explicit user clicks.
 - **OpenCodex (`ocx`) Local & Remote Gateway Modes**: Explicitly choose **Device program (`local`)** for live host `ocx` proxy/provider/account quotas (`~/.opencodex/usage.jsonl` + read-only `ocx` JSON) or **API registration (`gateway`)** to connect without local `ocx` via URL + API key (`/healthz`, `/v1/models`, `/v1/usage`, `/v1/hub-state`, `/v1/usage/windows`).
 - **Quick Settings & Host Machine Identity Badge**: Top-right **Settings** trigger on the Paseo Pulse dashboard for fast mode toggling and threshold tuning alongside a host OS + machine badge when connected across multiple Paseo hosts.
 - **Personal Hourly/Weekly Usage & Per-Machine Quota Share**: Separates non-cached **Actual Tokens** from **Cached Tokens** across today/calendar-week/hourly views via a lossless streaming local session scanner, and attributes this machine's exact share inside shared 5h/7d quota limits across multiple devices or teammates.
@@ -95,8 +94,8 @@ Both targets share the exact same [`shared/`](./shared) schemas, vendor policy g
 | **Git worktree unification** | Yes (`--git-common-dir`) | Usually split per folder | Varies | Rarely |
 | **Parallel agent Wall-Clock dedup** | Yes (`Wall-Clock` vs `Active AI`) | No (double-counts) | Partial | No |
 | **4-provider coverage (Claude, Codex, agy, Grok)** | Yes | Editor-only | Partial | Single CLI only |
-| **CLI Doctor & OpenCodex (`ocx`) modes** | Yes (Doctor, confirmed updater, local & remote `ocx`) | No | No | Partial |
-| **Policy-safe multi-account routing** | Yes (Claude/Codex failover; agy/Grok ToS-safe) | No | No | Risky / ad-hoc |
+| **CLI Doctor & OpenCodex (`ocx`) modes** | Yes (Doctor, 1-click Brew Cask/updater, local & remote `ocx`) | No | No | Partial |
+| **Policy-safe multi-account routing** | Yes (Claude/Codex/Grok failover; agy ToS-safe) | No | No | Risky / ad-hoc |
 | **100% local-first (zero prompt/code upload)** | Yes (`0700`/`0600`, local JSONL) | Usually | No (cloud upload) | Usually |
 | **Standup Digest & MD / CSV / JSON export** | 1-click Markdown + BOM CSV + JSON | Basic CSV | Dashboard-locked | Raw JSON |
 
@@ -111,17 +110,17 @@ paseo plugin install https://github.com/moft82/pulse
 ```
 
 ### 2. VS Code / Cursor / Windsurf / Antigravity IDE (Standalone)
-Download `pulse-vscode-0.4.0.vsix` from [GitHub Releases](https://github.com/moft82/pulse/releases) and install:
+Download `pulse-vscode-0.4.1.vsix` from [GitHub Releases](https://github.com/moft82/pulse/releases) and install:
 ```bash
-code --install-extension pulse-vscode-0.4.0.vsix
+code --install-extension pulse-vscode-0.4.1.vsix
 ```
 
 Run **`Pulse: Open Full Web Dashboard`** (or click **Full Web ↗** in the sidebar) to launch the full-width local browser dashboard at `http://127.0.0.1:4290`.
 
 ### 3. PC Local Web Dashboard CLI (`http://127.0.0.1:4290`)
 ```bash
-# Direct install from GitHub Release v0.4.0:
-npm i -g https://github.com/moft82/pulse/releases/download/v0.4.0/moft82-pulse-local-0.4.0.tgz
+# Direct install from GitHub Release v0.4.1:
+npm i -g https://github.com/moft82/pulse/releases/download/v0.4.1/moft82-pulse-local-0.4.1.tgz
 pulse-local
 
 # Or from this repo:
@@ -142,7 +141,7 @@ Pulse resolves each workspace's shared repository root via `git rev-parse --git-
 Yes. `pulse-vscode` (located in [`vscode/`](./vscode)) is 100% standalone with no daemon required. It parses local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex CLI (`~/.codex/sessions/**/*.jsonl`) logs automatically and captures Antigravity and Grok runs via VS Code Terminal Shell Execution.
 
 ### How does Pulse AI handle multi-account switching safely under each provider's terms?
-Pulse enforces each vendor's policy in code: **Claude** and **Codex** use isolated credential homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) with priority tiers and automatic failover; **Antigravity (`agy`)** enforces a single official CLI login with manual-only quota checks (60s cooldown); **Grok (`grok`)** restricts accounts to folder-pinned context isolation (`GROK_HOME`) with rotation disabled.
+Pulse enforces each vendor's policy in code: **Claude**, **Codex**, and **Grok** use isolated credential homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `GROK_HOME`) with priority tiers, folder pinning, and automatic failover; **Antigravity (`agy`)** enforces a single official CLI login with manual quota checks (60s cooldown) and optional opt-in 30-minute auto-refresh.
 
 ### Does Pulse AI upload prompts, source code, or OAuth tokens to any server?
 No. All state, credential homes, ledgers, and exports stay local under `$PASEO_HOME/paseo-pulse/` (Paseo) or `~/.pulse-vscode/` (VS Code) with `0700`/`0600` permissions. Prompts, diffs, and tokens are never uploaded, logged, returned via RPC, or included in exports.
@@ -172,7 +171,7 @@ cd vscode
 npm install
 npm run typecheck
 npm test
-npm run package   # builds pulse-vscode-0.4.0.vsix
+npm run package   # builds pulse-vscode-0.4.1.vsix
 ```
 
 ### PC Local Web Dashboard CLI (`cli/`)

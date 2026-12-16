@@ -2,6 +2,18 @@
 
 All notable changes to **Pulse AI** (`paseo-pulse`, `pulse-vscode`, and `@moft82/pulse-local`) will be documented in this file.
 
+## [0.4.1] - 2026-12-17
+
+### Added
+- **One-Click macOS CLI Installs & All-Provider Self-Updates**: Added static allowlisted Homebrew Cask installs and upgrades for all four core CLIs (`claude-code`, `codex`, `antigravity-cli`, `grok-build`) alongside built-in CLI self-updaters (`claude`/`codex`/`agy`/`grok update`), triggered strictly by explicit user clicks — with official `curl`/`irm` and `npm` recipes kept strictly as manual copy-only instructions.
+- **Antigravity (`agy`) & Grok Homebrew Cask Version Checks**: Added read-only Homebrew Cask JSON API latest-version checks (`formulae.brew.sh/api/cask/antigravity-cli.json` for `agy` and `grok-build.json` fallback when `grok update --check --json` is unavailable).
+- **Official Provider Brand Icons & Modal Badges**: Added crisp provider SVG marks (`Claude`, `ChatGPT / Codex`, `Antigravity`, `Grok`, `OpenCodex`) across the Accounts header, CLI Doctor cards, and Rename / Confirm / Add Account modals.
+- **Complete 4-Locale UI Localization**: Localized all remaining account modals, confirmation dialogs, usage refresh toasts, empty states, and CLI setup badges across `en`, `ko`, `ja`, and `zh`.
+
+### Changed
+- **Numeric CLI Version Badges**: Normalized CLI Doctor & account version pills to display clean numeric versions (e.g. `2.1.347` instead of raw binary banners).
+- **Unified Grok Multi-Account Routing & Main CLI Discovery**: Aligned **Grok (`grok`)** with Claude and Codex isolated-home routing (`GROK_HOME`, priority tiers, balancing, and automatic failover), expanded sign-in discovery for signed-out main CLIs, and removed redundant header/footer policy clutter from the Accounts view.
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

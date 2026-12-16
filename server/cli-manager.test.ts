@@ -16,7 +16,7 @@ import {
   resolveUpdateCommand,
 } from "./cli-manager";
 import { findSvgIconProblem } from "@getpaseo/plugin";
-import { formatVersionNumber, pickExecutableUpdateOption } from "../shared/cli-tools";
+import { formatVersionNumber, pickExecutableInstallOption, pickExecutableUpdateOption } from "../shared/cli-tools";
 import { providerIconSvg, resolveProviderIconId, type ProviderIconId } from "../shared/provider-icons";
 import { StateStore } from "./state";
 
@@ -130,7 +130,7 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(probes.some((p) => p.cmd === "/opt/homebrew/bin/ocx" && p.pathEnv.includes("/opt/homebrew/bin"))).toBe(true);
   });
 
-  it("builds safe platform recipes and marks npm, agy, grok, and curl installers manual-only", () => {
+  it("builds safe platform recipes with brew casks for all 4 core CLIs and marks npm/curl/non-darwin installers manual-only", () => {
     const macBoth = buildInstallOptions("claude", "darwin", { npm: true, brew: true });
     expect(macBoth.find((o) => o.method === "brew_cask")?.executable).toBe(true);
     expect(macBoth.find((o) => o.method === "brew_cask")?.recommended).toBe(true);
@@ -138,23 +138,102 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(macBoth.find((o) => o.method === "manual")?.executable).toBe(false);
     expect(macBoth.find((o) => o.method === "manual")?.command).toContain("curl");
 
-    const linuxNpm = buildInstallOptions("codex", "linux", { npm: true, brew: false });
-    expect(linuxNpm).toHaveLength(1);
-    expect(linuxNpm[0]).toMatchObject({ method: "npm", executable: false, command: "npm install -g @openai/codex" });
+    const linuxCodex = buildInstallOptions("codex", "linux", { npm: true, brew: false });
+    expect(linuxCodex).toHaveLength(2);
+    expect(linuxCodex[0]).toMatchObject({
+      method: "manual",
+      executable: false,
+      recommended: true,
+      command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    });
+    expect(linuxCodex[1]).toMatchObject({ method: "npm", executable: false, command: "npm install -g @openai/codex" });
 
     const macOcx = buildInstallOptions("ocx", "darwin", { npm: true, brew: true });
     expect(macOcx).toHaveLength(1);
     expect(macOcx[0]).toMatchObject({ method: "npm", executable: false, command: "npm install -g @bitkyc08/opencodex" });
 
     const winClaude = buildInstallOptions("claude", "win32", { npm: false, brew: false });
-    expect(winClaude[0]?.executable).toBe(false);
-    expect(winClaude[0]?.command).toContain("install.ps1");
+    expect(winClaude[0]).toMatchObject({
+      method: "manual",
+      executable: false,
+      recommended: true,
+      command: "irm https://claude.ai/install.ps1 | iex",
+    });
+    expect(buildInstallOptions("codex", "win32", { npm: false, brew: false })[0]).toMatchObject({
+      method: "manual",
+      executable: false,
+      recommended: true,
+      command: "irm https://chatgpt.com/codex/install.ps1 | iex",
+    });
+    expect(buildInstallOptions("agy", "win32", { npm: false, brew: false })[0]).toMatchObject({
+      method: "manual",
+      executable: false,
+      recommended: true,
+      command: "irm https://antigravity.google/cli/install.ps1 | iex",
+    });
+    expect(buildInstallOptions("grok", "win32", { npm: false, brew: false })[0]).toMatchObject({
+      method: "manual",
+      executable: false,
+      recommended: true,
+      command: "irm https://grok.com/product/build/install.ps1 | iex",
+    });
 
-    const agyOpts = buildInstallOptions("agy", "darwin", { npm: true, brew: true });
-    expect(agyOpts.every((o) => o.executable === false)).toBe(true);
+    const macAgy = buildInstallOptions("agy", "darwin", { npm: true, brew: true });
+    expect(macAgy[0]).toMatchObject({
+      method: "brew_cask",
+      command: "brew install --cask antigravity-cli",
+      executable: true,
+      recommended: true,
+    });
+    expect(macAgy[1]).toMatchObject({
+      method: "manual",
+      executable: false,
+      command: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    });
 
-    const grokOpts = buildInstallOptions("grok", "darwin", { npm: true, brew: true });
-    expect(grokOpts.every((o) => o.executable === false)).toBe(true);
+    const macGrok = buildInstallOptions("grok", "darwin", { npm: true, brew: true });
+    expect(macGrok[0]).toMatchObject({
+      method: "brew_cask",
+      command: "brew install --cask grok-build",
+      executable: true,
+      recommended: true,
+    });
+    expect(macGrok[1]).toMatchObject({
+      method: "manual",
+      executable: false,
+      command: "curl -fsSL https://grok.com/product/build/install.sh | bash",
+    });
+
+    const noBrewAgy = buildInstallOptions("agy", "darwin", { npm: true, brew: false });
+    expect(noBrewAgy.every((o) => o.executable === false)).toBe(true);
+    expect(noBrewAgy[0]).toMatchObject({
+      method: "manual",
+      recommended: true,
+      command: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    });
+
+    const linuxGrok = buildInstallOptions("grok", "linux", { npm: true, brew: false });
+    expect(linuxGrok.every((o) => o.executable === false)).toBe(true);
+    expect(linuxGrok[0]).toMatchObject({
+      method: "manual",
+      recommended: true,
+      command: "curl -fsSL https://grok.com/product/build/install.sh | bash",
+    });
+
+    expect(
+      resolveInstallCommand("agy", "brew_cask", "darwin", { npmPath: null, brewPath: "/opt/homebrew/bin/brew" }),
+    ).toEqual({
+      command: "/opt/homebrew/bin/brew",
+      args: ["install", "--cask", "antigravity-cli"],
+      display: "brew install --cask antigravity-cli",
+    });
+    expect(
+      resolveInstallCommand("grok", "brew_cask", "darwin", { npmPath: null, brewPath: "/opt/homebrew/bin/brew" }),
+    ).toEqual({
+      command: "/opt/homebrew/bin/brew",
+      args: ["install", "--cask", "grok-build"],
+      display: "brew install --cask grok-build",
+    });
 
     expect(() => resolveInstallCommand("claude", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
     expect(() => resolveInstallCommand("codex", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
@@ -163,7 +242,63 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(() => resolveInstallCommand("grok", "npm", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
     expect(() => resolveInstallCommand("ocx", "brew_cask", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
     expect(() => resolveInstallCommand("claude", "brew_cask", "linux", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+    expect(() => resolveInstallCommand("agy", "brew_cask", "linux", { npmPath: null, brewPath: "/usr/bin/brew" })).toThrow();
+    expect(() => resolveInstallCommand("grok", "brew_cask", "darwin", { npmPath: null, brewPath: null })).toThrow();
     expect(() => resolveInstallCommand("claude", "manual", "darwin", { npmPath: "/usr/bin/npm", brewPath: "/opt/homebrew/bin/brew" })).toThrow();
+  });
+
+  it("spawns brew install --cask for agy and grok and marks them ready after exit 0", async () => {
+    const execSet = new Set<string>(["/opt/homebrew/bin/brew"]);
+    const spawned: Array<{ cmd: string; args: readonly string[] }> = [];
+    const children: ReturnType<typeof createFakeChild>[] = [];
+
+    const manager = new CliManager({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: "/Users/dev",
+      env: { PATH: "/opt/homebrew/bin:/usr/bin" },
+      getConfiguredCommand: async () => null,
+      isExecutable: async (p) => execSet.has(p),
+      listSubdirs: async () => [],
+      fetchJson: async () => null,
+      runProbe: async (cmd, args) => {
+        if (cmd === "/opt/homebrew/bin/agy") return { code: 0, stdout: "1.5.32", stderr: "", timedOut: false };
+        if (cmd === "/opt/homebrew/bin/grok") {
+          if (args[0] === "update") return { code: 0, stdout: JSON.stringify({ updateAvailable: false }), stderr: "", timedOut: false };
+          return { code: 0, stdout: "grok 2.0.21", stderr: "", timedOut: false };
+        }
+        return { code: 127, stdout: "", stderr: "missing", timedOut: false };
+      },
+      spawnInstaller: (cmd, args) => {
+        spawned.push({ cmd, args });
+        const c = createFakeChild();
+        children.push(c);
+        return c;
+      },
+    });
+
+    await manager.scan();
+    const agyJob = await manager.startInstall("agy", "brew_cask");
+    const grokJob = await manager.startInstall("grok", "brew_cask");
+    expect(spawned).toEqual([
+      { cmd: "/opt/homebrew/bin/brew", args: ["install", "--cask", "antigravity-cli"] },
+      { cmd: "/opt/homebrew/bin/brew", args: ["install", "--cask", "grok-build"] },
+    ]);
+
+    execSet.add("/opt/homebrew/bin/agy");
+    execSet.add("/opt/homebrew/bin/grok");
+    children[0]!.emit("close", 0);
+    children[1]!.emit("close", 0);
+
+    await waitForCondition(
+      () =>
+        manager.currentSummary().jobs.find((j) => j.id === agyJob.id)?.status === "succeeded" &&
+        manager.currentSummary().jobs.find((j) => j.id === grokJob.id)?.status === "succeeded",
+    );
+
+    const summary = manager.currentSummary();
+    expect(summary.tools.find((t) => t.id === "agy")?.status).toBe("ready");
+    expect(summary.tools.find((t) => t.id === "grok")?.status).toBe("ready");
   });
 
   it("handles approved brew install lifecycle, strips ANSI logs, auto-links outside-PATH binaries, and triggers onToolReady", async () => {
@@ -371,16 +506,61 @@ describe("CliManager detection, allowlist, linking & installation", () => {
       method: "self_update",
       command: "agy update",
       executable: true,
+      recommended: true,
+    });
+    expect(
+      buildUpdateOptions(
+        "agy",
+        "darwin",
+        { npm: true, brew: true },
+        "/opt/homebrew/bin/agy",
+        "/opt/homebrew/bin/agy",
+      )[0],
+    ).toMatchObject({
+      method: "brew_cask",
+      command: "brew upgrade --cask antigravity-cli",
+      executable: true,
+      recommended: true,
     });
     expect(buildUpdateOptions("grok", "darwin", { npm: true, brew: true }, "/Users/me/.local/bin/grok")[0]).toMatchObject({
       method: "self_update",
       command: "grok update",
       executable: true,
+      recommended: true,
+    });
+    expect(
+      buildUpdateOptions(
+        "grok",
+        "darwin",
+        { npm: true, brew: true },
+        "/opt/homebrew/bin/grok",
+        "/opt/homebrew/Caskroom/grok-build/2.0.21/agent-host",
+      )[0],
+    ).toMatchObject({
+      method: "brew_cask",
+      command: "brew upgrade --cask grok-build",
+      executable: true,
+      recommended: true,
     });
     expect(buildUpdateOptions("ocx", "darwin", { npm: true, brew: false }, "/opt/homebrew/bin/ocx")[0]).toMatchObject({
       method: "npm",
       command: "npm install -g @bitkyc08/opencodex@latest",
       executable: false,
+    });
+
+    expect(
+      resolveUpdateCommand("agy", "brew_cask", "darwin", { npmPath: null, brewPath: "/opt/homebrew/bin/brew" }, "/opt/homebrew/bin/agy"),
+    ).toEqual({
+      command: "/opt/homebrew/bin/brew",
+      args: ["upgrade", "--cask", "antigravity-cli"],
+      display: "brew upgrade --cask antigravity-cli",
+    });
+    expect(
+      resolveUpdateCommand("grok", "brew_cask", "darwin", { npmPath: null, brewPath: "/opt/homebrew/bin/brew" }, "/opt/homebrew/bin/grok"),
+    ).toEqual({
+      command: "/opt/homebrew/bin/brew",
+      args: ["upgrade", "--cask", "grok-build"],
+      display: "brew upgrade --cask grok-build",
     });
 
     expect(() =>
@@ -499,8 +679,10 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(isNewerSemver("1.0.0-alpha.1", "1.0.0")).toBe(false);
     expect(isNewerSemver("invalid", "1.0.0")).toBeNull();
 
+    let agyLocal = "1.5.25";
     let ocxLocal = "opencodex 2.100.8";
     let failNpm = false;
+    let grokCheckFails = false;
     const execSet = new Set<string>([
       "/Users/dev/.local/bin/claude",
       "/Users/dev/.local/bin/codex",
@@ -524,15 +706,24 @@ describe("CliManager detection, allowlist, linking & installation", () => {
         if (url.includes("@anthropic-ai/claude-code")) return { version: "2.1.337" };
         if (url.includes("@openai/codex")) return { version: "0.174.0" };
         if (url.includes("@bitkyc08/opencodex")) return { version: "2.100.15" };
+        if (url.includes("formulae.brew.sh/api/cask/antigravity-cli.json")) {
+          return { version: "1.5.32,6473668667244544" };
+        }
+        if (url.includes("formulae.brew.sh/api/cask/grok-build.json")) {
+          return { version: "2.0.21" };
+        }
         return null;
       },
       runProbe: async (cmd, args) => {
         if (cmd === "/Users/dev/.local/bin/claude") return { code: 0, stdout: "2.1.337 (Claude Code)", stderr: "", timedOut: false };
         if (cmd === "/Users/dev/.local/bin/codex") return { code: 0, stdout: "codex-cli 0.174.0", stderr: "", timedOut: false };
-        if (cmd === "/Users/dev/.local/bin/agy") return { code: 0, stdout: "1.5.25", stderr: "", timedOut: false };
+        if (cmd === "/Users/dev/.local/bin/agy") return { code: 0, stdout: agyLocal, stderr: "", timedOut: false };
         if (cmd === "/opt/homebrew/bin/ocx") return { code: 0, stdout: ocxLocal, stderr: "", timedOut: false };
         if (cmd === "/Users/dev/.local/bin/grok") {
           if (args[0] === "update" && args[1] === "--check") {
+            if (grokCheckFails) {
+              return { code: 1, stdout: "", stderr: "unavailable", timedOut: false };
+            }
             return {
               code: 0,
               stdout: JSON.stringify({ currentVersion: "1.0.104", latestVersion: "1.0.104", updateAvailable: false }),
@@ -551,20 +742,33 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(byId.claude?.updateAvailable).toBe(false);
     expect(byId.codex?.updateAvailable).toBe(false);
     expect(byId.grok?.updateAvailable).toBe(false);
-    expect(byId.agy?.updateAvailable).toBeNull();
+    expect(byId.agy?.updateAvailable).toBe(true);
+    expect(byId.agy?.latestVersion).toBe("1.5.32");
     expect(byId.ocx?.updateAvailable).toBe(true);
     expect(byId.ocx?.latestVersion).toBe("2.100.15");
 
+    // When grok update --check fails, fall back cleanly to Homebrew Cask JSON API
+    grokCheckFails = true;
+    const grokFallback = await manager.scan({ forceUpdateCheck: true });
+    const grokTool = grokFallback.tools.find((t) => t.id === "grok");
+    expect(grokTool?.updateAvailable).toBe(true);
+    expect(grokTool?.latestVersion).toBe("2.0.21");
+
     // Simulate network failure cleanly falling back to null (non-fatal)
     failNpm = true;
+    agyLocal = "1.5.32";
     ocxLocal = "opencodex 2.100.15";
     const offline = await manager.scan({ forceUpdateCheck: true });
     expect(offline.tools.find((t) => t.id === "ocx")?.updateAvailable).toBeNull();
+    expect(offline.tools.find((t) => t.id === "agy")?.updateAvailable).toBeNull();
+    expect(offline.tools.find((t) => t.id === "grok")?.updateAvailable).toBeNull();
 
-    // When network recovers after upgrading ocx to 2.100.15, updateAvailable turns false
+    // When network recovers after upgrading ocx & agy, updateAvailable turns false
     failNpm = false;
+    grokCheckFails = false;
     const updated = await manager.scan({ forceUpdateCheck: true });
     expect(updated.tools.find((t) => t.id === "ocx")?.updateAvailable).toBe(false);
+    expect(updated.tools.find((t) => t.id === "agy")?.updateAvailable).toBe(false);
   });
 
   it("extracts numeric-only CLI version strings and picks executable updates", () => {
@@ -577,6 +781,24 @@ describe("CliManager detection, allowlist, linking & installation", () => {
     expect(formatVersionNumber("2.100.15-beta.1")).toBe("2.100.15-beta.1");
     expect(formatVersionNumber(null)).toBeNull();
     expect(formatVersionNumber("   ")).toBeNull();
+
+    expect(
+      pickExecutableInstallOption({
+        installOptions: [
+          { method: "manual", label: "manual", command: "curl ...", recommended: false, executable: false, note: null },
+          { method: "npm", label: "npm", command: "npm i -g foo", recommended: false, executable: false, note: null },
+          { method: "brew_cask", label: "brew", command: "brew install --cask grok-build", recommended: true, executable: true, note: null },
+        ],
+      })?.method,
+    ).toBe("brew_cask");
+
+    expect(
+      pickExecutableInstallOption({
+        installOptions: [
+          { method: "npm", label: "npm", command: "npm i -g @bitkyc08/opencodex", recommended: true, executable: false, note: null },
+        ],
+      }),
+    ).toBeNull();
 
     expect(
       pickExecutableUpdateOption({

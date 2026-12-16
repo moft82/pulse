@@ -26,7 +26,7 @@ Works **100% standalone** (no external daemon required) across **Claude Code**, 
 - **Policy-Safe Multi-Account Terminal Switching**:
   - Injects `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME` into integrated terminals via VS Code's `environmentVariableCollection`.
   - Pin specific workspace folders to dedicated work/personal accounts.
-  - Strictly enforces vendor ToS/AUP: **Antigravity** is single official login + manual-only quota check (60s cooldown); **Grok** is context-isolation only.
+  - Strictly enforces vendor terms: **Claude**, **Codex**, and **Grok** use isolated homes (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`) with priority tiers and folder pinning; **Antigravity** enforces a single official login with manual checks (60s cooldown) and optional opt-in 30-minute refresh.
   - Automatically detects existing isolated accounts from `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` with zero re-login.
 - **Full-Width Local Web Dashboard**:
   - Click **Full Web ↗** in the Pulse sidebar (or run `Pulse: Open Full Web Dashboard`) to open a local `127.0.0.1:4290` browser dashboard with full-screen charts, OpenCodex token/cache telemetry, PNG share cards, and CSV/Markdown exports — strictly loopback-only with zero uploads.
@@ -56,12 +56,12 @@ cd pulse/vscode
 npm install
 npm run typecheck
 npm test
-npm run package   # produces pulse-vscode-0.4.0.vsix
+npm run package   # produces pulse-vscode-0.4.1.vsix
 ```
 
 Install the local `.vsix` in VS Code / Cursor / Antigravity IDE:
 ```bash
-code --install-extension pulse-vscode-0.4.0.vsix
+code --install-extension pulse-vscode-0.4.1.vsix
 ```
 
 ---

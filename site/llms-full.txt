@@ -4,8 +4,8 @@
 
 - **Homepage**: https://moft82.github.io/pulse/
 - **Live Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload, parses `~/.claude/projects` & `~/.codex/sessions` locally in browser)
-- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npm i -g https://github.com/moft82/pulse/releases/download/v0.4.0/moft82-pulse-local-0.4.0.tgz && pulse-local` runs on `http://127.0.0.1:4290` (strictly loopback-only) and auto-scans Claude, Codex, OpenCodex, Paseo, and VS Code telemetry plus Prometheus `/metrics` & `/api/logs`
-- **Repository**: https://github.com/moft82/pulse (`v0.4.0`)
+- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npm i -g https://github.com/moft82/pulse/releases/download/v0.4.1/moft82-pulse-local-0.4.1.tgz && pulse-local` runs on `http://127.0.0.1:4290` (strictly loopback-only) and auto-scans Claude, Codex, OpenCodex, Paseo, and VS Code telemetry plus Prometheus `/metrics` & `/api/logs`
+- **Repository**: https://github.com/moft82/pulse (`v0.4.1`)
 - **Paseo Plugin Marketplace**: https://paseo.sh/plugins/moft82/pulse
 - **VS Code / IDE Releases**: https://github.com/moft82/pulse/releases
 - **Author**: moft82 (`dmg04023@gmail.com`)
@@ -29,7 +29,7 @@ Both targets share the same `shared/` schemas, vendor policy rules, time-trackin
    - Injects `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME` into integrated terminals via `environmentVariableCollection`.
    - Detects existing isolated accounts under `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` without re-login.
    - Built-in **Full Web ↗** button (`Pulse: Open Full Web Dashboard`) launches the loopback web dashboard (`http://127.0.0.1:4290`) straight from the sidebar.
-   - Install `pulse-vscode-0.4.0.vsix` from GitHub Releases: `code --install-extension pulse-vscode-0.4.0.vsix`.
+   - Install `pulse-vscode-0.4.1.vsix` from GitHub Releases: `code --install-extension pulse-vscode-0.4.1.vsix`.
 
 3. **PC Local Web Dashboard CLI (`@moft82/pulse-local`, `/cli`)**
    - Zero-runtime-dependency Node HTTP dashboard (`http://127.0.0.1:4290`) launchable via `npx @moft82/pulse-local`.
@@ -49,7 +49,7 @@ Both targets share the same `shared/` schemas, vendor policy rules, time-trackin
 - **Exports & Digests**: 1-click **Daily / 7-Day Markdown Standup Digest** copy for Slack or Notion, plus **Markdown**, **UTF-8 BOM CSV** (Excel-safe), and **JSON** exports.
 
 - **OpenCodex (`ocx`) Integration**: Supports multi-profile OpenCodex gateway switching and two explicit connection modes: **Device program (`local`)** queries the host `ocx` CLI (`status`, `provider list/quota`, `account list --quota` + `~/.opencodex/usage.jsonl`) without remote env injection, while **API registration (`gateway`)** works without local `ocx` by injecting remote gateway URL/API key env vars into sessions and querying `/healthz`, `/v1/models`, `/v1/usage`, `/v1/hub-state`, and `/v1/usage/windows`.
-- **CLI Doctor, Outside-PATH Linking & Confirmed Updater**: Scans host `PATH` and standard local/nvm/Homebrew directories (`claude`, `codex`, `agy`, `grok`, `ocx`), links outside-PATH binaries in one click, checks read-only version metadata (`registry.npmjs.org` + `grok update --check --json`), shows manual copy-and-run commands for global npm packages (never executed by the daemon), and executes only static Homebrew Cask (`claude-code`, `codex`) or built-in CLI self-update (`claude`/`codex`/`agy`/`grok update`) commands strictly after explicit user confirmation in the dialog, paired with a header **Quick Settings** modal for fast mode/threshold switching.
+- **CLI Doctor, Outside-PATH Linking & 1-Click Installer/Updater**: Scans host `PATH` and standard local/nvm/Homebrew directories (`claude`, `codex`, `agy`, `grok`, `ocx`) with official provider icons and numeric version badges, links outside-PATH binaries in one click, checks read-only version metadata (`registry.npmjs.org`, `formulae.brew.sh/api/cask/*.json`, and `grok update --check --json`), keeps global npm packages and official `curl`/`irm` installers strictly as manual copy-only instructions, and executes static allowlisted macOS Homebrew Casks (`claude-code`, `codex`, `antigravity-cli`, `grok-build`) or built-in CLI self-updaters (`claude`/`codex`/`agy`/`grok update`) strictly on explicit user clicks, paired with a header **Quick Settings** modal across a unified 3-tab UI (**Accounts**, **Projects**, **Time**).
 - **Token Usage, Prompt Cache Savings & API-Equivalent Cost**: Extracts Claude cache (`1h`/`5m` creation & read) and Codex token deltas locally via streaming JSONL scanning to separate non-cached Actual Tokens from Cached Tokens, compute API-equivalent USD spending, and show calendar-week & hourly usage breakdowns alongside per-machine quota share attribution (`none`, `gateway_share`, `synced_devices`, `tracked_delta`, `local_only`) and multi-host machine badges.
 - **Telemetry Logs, Prometheus & Opt-In OpenTelemetry / Sync**: Filterable turn telemetry logs, local Prometheus `/metrics` endpoint, opt-in OTLP/HTTP GenAI trace exporter, and opt-in Pulse Sync v1 (`accountKey` cross-machine matching + anonymized `/v1/sync/peer-usage`).
 - **Privacy-Safe Keyboard & Editor Coding Activity**: WakaTime-style idle sessionizer (`pulse.trackEditorActivity`, `~/.pulse-vscode/editor-activity/*.jsonl`) tracking only language and duration (zero keystrokes, code, or filenames), deduplicated with AI turns for combined `totalWorkMs` and `byLanguage`.
@@ -62,10 +62,8 @@ Pulse enforces vendor Terms of Service / Acceptable Use Policies in code (`share
 
 | Provider | Policy Mode | Details |
 |---|---|---|
-| **Claude (`claude`)** | Isolated Homes + Routing | Uses `CLAUDE_CONFIG_DIR` sharing non-secret history/skills/MCP; 3-tier priority (*Use first / Normal / Only when others are out*), automatic balancing, failover, optional banked reset redemption (auto-redeem off by default). |
-| **ChatGPT / Codex (`codex`)** | Isolated Homes + Routing | Uses `CODEX_HOME`; 3-tier priority, automatic balancing, failover, and continuation tab reuse in Paseo. |
-| **Antigravity (`agy`)** | Single Official Login Only | Enforces a single official CLI login and manual-only quota checks (60-second cooldown) per Google Antigravity terms; multi-account rotation is disabled. |
-| **Grok (`grok`)** | Context Isolation Only | Supports folder-pinned `GROK_HOME` separation for work vs. personal contexts; automated rotation and same-family failover are disabled per xAI AUP. |
+| **Claude (`claude`)**, **Codex (`codex`)**, & **Grok (`grok`)** | Isolated Homes + Routing | Uses `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `GROK_HOME` sharing non-secret history/skills/MCP; 3-tier priority (*Use first / Normal / Only when others are out*), folder pinning, automatic balancing, and in-place failover (plus optional Claude banked reset redemption). |
+| **Antigravity (`agy`)** | Single Official Login Only | Enforces a single official CLI login with manual quota checks (60-second cooldown) and optional opt-in 30-minute auto-refresh (`agyAutoRefresh`, off by default) per Google Antigravity terms; multi-account rotation is disabled. |
 
 ---
 
@@ -73,8 +71,8 @@ Pulse enforces vendor Terms of Service / Acceptable Use Policies in code (`share
 
 - **Local Storage Only**: All state, isolated credential homes, monthly ledgers (`time-ledger/*.jsonl`), and exports reside solely under `$PASEO_HOME/paseo-pulse/` (Paseo) or `~/.pulse-vscode/` (VS Code) with restrictive permissions (`0700` directories, `0600` files).
 - **Zero Prompt / Zero Code / Zero Token Exposure**: Prompts, AI responses, code diffs, file contents, OAuth access/refresh tokens, session cookies, and API keys are never returned via RPC, logged, written to ledgers, or exported.
-- **Official CLIs & Confirmed Updates**: Sign-in delegates to installed official CLIs (`claude`, `codex`, `agy`, `grok`, `ocx`). Global npm commands are manual copy-only instructions; confirmed daemon install/update commands run only static Homebrew Cask (`claude-code`, `codex`) or built-in CLI self-updaters after explicit user dialog confirmation.
-- **Optional Outbound Features**: Webhook notifications (`alertUrl`), `registry.npmjs.org` version checks, and remote OpenCodex gateway API mode are disabled or read-only unless explicitly used/configured by the user.
+- **Official CLIs & User-Triggered Updates**: Sign-in delegates to installed official CLIs (`claude`, `codex`, `agy`, `grok`, `ocx`). Global npm commands and official `curl`/`irm` installers are strictly manual copy-only instructions; user-triggered daemon install/update commands run only static allowlisted macOS Homebrew Casks (`claude-code`, `codex`, `antigravity-cli`, `grok-build`) or built-in CLI self-updaters on explicit click.
+- **Optional Outbound Features**: Webhook notifications (`alertUrl`), `registry.npmjs.org` and `formulae.brew.sh/api/cask/*.json` read-only version checks, opt-in OTel/Sync endpoints, and remote OpenCodex gateway API mode are disabled or read-only unless explicitly used/configured by the user.
 
 ---
 
@@ -96,7 +94,7 @@ A: Wall-Clock merges overlapping turn intervals so running two or three agents i
 A: Yes. `pulse-vscode` is 100% standalone with no daemon required. It parses local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex CLI (`~/.codex/sessions/**/*.jsonl`) logs automatically and captures Antigravity and Grok runs via VS Code Terminal Shell Execution.
 
 **Q: How does Pulse AI handle multi-account switching safely under each provider's terms?**
-A: Claude and Codex use isolated credential homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`) with priority tiers and automatic failover; Antigravity (`agy`) enforces a single official CLI login with manual-only quota checks (60s cooldown); Grok (`grok`) restricts accounts to folder-pinned context isolation (`GROK_HOME`) with rotation disabled.
+A: Claude, Codex, and Grok use isolated credential homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `GROK_HOME`) with priority tiers, folder pinning, and automatic failover; Antigravity (`agy`) enforces a single official CLI login with manual quota checks (60s cooldown) and optional opt-in 30-minute refresh.
 
 **Q: Does Pulse AI upload prompts, source code, or OAuth tokens to any server?**
 A: No. All state, credential homes, ledgers, and exports remain local under `$PASEO_HOME/paseo-pulse/` or `~/.pulse-vscode/` with `0700`/`0600` permissions. Prompts, diffs, and tokens are never uploaded, logged, returned via RPC, or included in exports.

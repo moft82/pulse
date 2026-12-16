@@ -2,11 +2,12 @@ import { useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
-import { formatVersionNumber } from "../shared/cli-tools";
+import { formatVersionNumber, pickExecutableInstallOption } from "../shared/cli-tools";
 import { formatAge, formatDurationMs } from "../shared/format";
 import type { StateView } from "../shared/model";
 import { preferences } from "../shared/preferences";
 import { linkCliPath, refreshUsage } from "../shared/rpc";
+import { CliInstallModal, useCliDirectAction } from "./cli-setup";
 import { ProviderIcon } from "./provider-icon";
 import { QuotaWindowRow } from "./quota-window-row";
 import { describe, type AccountsStore } from "./store";
@@ -30,6 +31,12 @@ export function AgyQuotaCard({
   const settings = useSettings(preferences);
   const [refreshing, setRefreshing] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const { isInstalling, runDirectInstall } = useCliDirectAction(
+    state,
+    store,
+    () => setSetupOpen(true),
+  );
   const autoRefreshEnabled = settings.status === "ready" ? settings.values.agyAutoRefresh : false;
 
   const toggleAutoRefresh = (next: boolean) => {
@@ -49,9 +56,9 @@ export function AgyQuotaCard({
     try {
       const res = await store.rpc(refreshUsage, { family: "agy" });
       if (res.refreshed > 0) {
-        toast.show(`Refreshed usage for ${t("agyCardTitle")}`, { variant: "success" });
+        toast.show(t("usageRefreshedToast").replace("{label}", t("agyCardTitle")), { variant: "success" });
       } else {
-        toast.show(res.skipped[0] ?? "Cooldown active (60s)", { variant: "info" });
+        toast.show(res.skipped[0] ?? t("agyCooldownActive"), { variant: "info" });
       }
     } catch (error) {
       toast.error(describe(error));
@@ -103,6 +110,17 @@ export function AgyQuotaCard({
         </View>
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          {!installed && !outsidePath && cliTool && (isInstalling("agy") || pickExecutableInstallOption(cliTool)) ? (
+            <Button
+              theme={theme}
+              size="small"
+              tone="primary"
+              icon="Download"
+              busy={isInstalling("agy")}
+              label={isInstalling("agy") ? t("cliInstallingBadge") : t("cliInstallBtn")}
+              onPress={() => void runDirectInstall(cliTool)}
+            />
+          ) : null}
           {outsidePath ? (
             <Button
               theme={theme}
@@ -179,6 +197,16 @@ export function AgyQuotaCard({
       ) : (
         <Text style={text.small}>{t("agyNotCheckedYet")}</Text>
       )}
+      {setupOpen && cliTool ? (
+        <CliInstallModal
+          theme={theme}
+          tool={cliTool}
+          mode="install"
+          state={state}
+          store={store}
+          onClose={() => setSetupOpen(false)}
+        />
+      ) : null}
     </Card>
   );
 }

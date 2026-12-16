@@ -128,14 +128,27 @@ export function formatVersionNumber(raw: string | null | undefined): string | nu
   return trimmed.replace(/^v(?=\d)/i, "");
 }
 
+function pickExecutableOption(
+  options: readonly CliInstallOption[] | null | undefined,
+): CliInstallOption | null {
+  if (!options?.length) return null;
+  return (
+    options.find((option) => option.executable && option.recommended) ??
+    options.find((option) => option.executable) ??
+    null
+  );
+}
+
+/** Pick the preferred executable install option (recommended first, otherwise first executable). */
+export function pickExecutableInstallOption(
+  tool: Pick<CliToolStatus, "installOptions"> | null | undefined,
+): CliInstallOption | null {
+  return pickExecutableOption(tool?.installOptions);
+}
+
 /** Pick the preferred executable update option (recommended first, otherwise first executable). */
 export function pickExecutableUpdateOption(
   tool: Pick<CliToolStatus, "updateOptions"> | null | undefined,
 ): CliInstallOption | null {
-  if (!tool?.updateOptions?.length) return null;
-  return (
-    tool.updateOptions.find((option) => option.executable && option.recommended) ??
-    tool.updateOptions.find((option) => option.executable) ??
-    null
-  );
+  return pickExecutableOption(tool?.updateOptions);
 }

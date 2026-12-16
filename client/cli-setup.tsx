@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import {
   formatVersionNumber,
+  pickExecutableInstallOption,
   pickExecutableUpdateOption,
   type CliInstallJob,
   type CliInstallOption,
@@ -40,35 +41,41 @@ function jobBadgeTone(status: CliInstallJob["status"]): "accent" | "ok" | "dange
 }
 
 /**
- * Shared 1-click CLI update launcher used by AccountsTab and CliDoctorCard.
- * Starts the recommended executable updater right away, keeps `Updating…` state,
- * and falls back to the modal when manual instructions are required or a job is running.
+ * Shared 1-click CLI install & update launcher used across AccountsTab, CliDoctorCard, and AgyQuotaCard.
+ * Starts the recommended executable installer/updater right away, tracks live busy/toast status,
+ * and falls back to the setup modal when manual instructions are required or a job is already running.
  */
-export function useCliDirectUpdate(
+export function useCliDirectAction(
   state: StateView,
   store: AccountsStore,
   onOpenSetup: (toolId: CliToolId, mode: "install" | "update") => void,
 ) {
   const { t } = useTranslation(messages);
   const toast = useToast();
-  const [startingToolId, setStartingToolId] = useState<CliToolId | null>(null);
-  const [trackedJobs, setTrackedJobs] = useState<Record<string, string>>({});
+  const [startingAction, setStartingAction] = useState<{
+    toolId: CliToolId;
+    action: "install" | "update";
+  } | null>(null);
+  const [trackedJobs, setTrackedJobs] = useState<
+    Record<string, { label: string; action: "install" | "update" }>
+  >({});
 
   useEffect(() => {
     const entries = Object.entries(trackedJobs);
     if (entries.length === 0) return;
     const jobs = state.cliEnvironment?.jobs ?? [];
     const doneIds: string[] = [];
-    for (const [jobId, toolLabel] of entries) {
+    for (const [jobId, meta] of entries) {
       const job = jobs.find((item) => item.id === jobId);
       if (!job || job.status === "running") continue;
       doneIds.push(jobId);
       if (job.status === "succeeded") {
-        toast.show(`${toolLabel}: ${t("cliJobUpdateSucceeded")}`, { variant: "success" });
+        const doneLabel = meta.action === "install" ? t("cliJobStatusSucceeded") : t("cliJobUpdateSucceeded");
+        toast.show(`${meta.label}: ${doneLabel}`, { variant: "success" });
       } else if (job.status === "failed") {
-        toast.error(`${toolLabel}: ${job.error ?? t("cliJobStatusFailed")}`);
+        toast.error(`${meta.label}: ${job.error ?? t("cliJobStatusFailed")}`);
       } else if (job.status === "canceled") {
-        toast.show(`${toolLabel}: ${t("cliJobStatusCanceled")}`, { variant: "info" });
+        toast.show(`${meta.label}: ${t("cliJobStatusCanceled")}`, { variant: "info" });
       }
     }
     if (doneIds.length > 0) {
@@ -85,45 +92,58 @@ export function useCliDirectUpdate(
     return store.watchClosely();
   }, [trackedJobs, store]);
 
-  const runningUpdateJobFor = (toolId: CliToolId) =>
+  const runningJobFor = (toolId: CliToolId, action?: "install" | "update") =>
     state.cliEnvironment?.jobs.find(
-      (job) => job.toolId === toolId && job.action === "update" && job.status === "running",
+      (job) =>
+        job.toolId === toolId &&
+        job.status === "running" &&
+        (action ? job.action === action : true),
     ) ?? null;
 
-  const isUpdating = (toolId: CliToolId) =>
-    startingToolId === toolId || runningUpdateJobFor(toolId) !== null;
+  const isInstalling = (toolId: CliToolId) =>
+    (startingAction?.toolId === toolId && startingAction.action === "install") ||
+    runningJobFor(toolId, "install") !== null;
 
-  const runDirectUpdate = async (tool: CliToolStatus) => {
-    const anyRunning =
-      runningUpdateJobFor(tool.id) ??
-      state.cliEnvironment?.jobs.find((job) => job.toolId === tool.id && job.status === "running") ??
-      null;
-    if (anyRunning) {
-      onOpenSetup(tool.id, "update");
+  const isUpdating = (toolId: CliToolId) =>
+    (startingAction?.toolId === toolId && startingAction.action === "update") ||
+    runningJobFor(toolId, "update") !== null;
+
+  const runDirectAction = async (tool: CliToolStatus, action: "install" | "update") => {
+    const running = runningJobFor(tool.id);
+    if (running) {
+      onOpenSetup(tool.id, running.action);
       return;
     }
-    const executable = pickExecutableUpdateOption(tool);
+    const executable =
+      action === "install" ? pickExecutableInstallOption(tool) : pickExecutableUpdateOption(tool);
     if (!executable) {
-      onOpenSetup(tool.id, "update");
+      onOpenSetup(tool.id, action);
       return;
     }
-    setStartingToolId(tool.id);
+    setStartingAction({ toolId: tool.id, action });
     try {
-      const started = await store.rpc(startCliUpdate, {
+      const contract = action === "install" ? startCliInstall : startCliUpdate;
+      const started = await store.rpc(contract, {
         toolId: tool.id,
         method: executable.method,
         confirm: true,
       });
-      setTrackedJobs((prev) => ({ ...prev, [started.id]: tool.label }));
-      toast.show(`${tool.label}: ${t("cliJobUpdateRunning")}`, { variant: "info" });
+      setTrackedJobs((prev) => ({ ...prev, [started.id]: { label: tool.label, action } }));
+      const runningLabel = action === "install" ? t("cliJobStatusRunning") : t("cliJobUpdateRunning");
+      toast.show(`${tool.label}: ${runningLabel}`, { variant: "info" });
     } catch (error) {
       toast.error(describe(error));
     } finally {
-      setStartingToolId((prev) => (prev === tool.id ? null : prev));
+      setStartingAction((prev) => (prev?.toolId === tool.id && prev.action === action ? null : prev));
     }
   };
 
-  return { isUpdating, runDirectUpdate };
+  return {
+    isInstalling,
+    isUpdating,
+    runDirectInstall: (tool: CliToolStatus) => runDirectAction(tool, "install"),
+    runDirectUpdate: (tool: CliToolStatus) => runDirectAction(tool, "update"),
+  };
 }
 
 export function CliDoctorCard({
@@ -142,7 +162,11 @@ export function CliDoctorCard({
   const { t } = useTranslation(messages);
   const [scanning, setScanning] = useState(false);
   const [linkingId, setLinkingId] = useState<string | null>(null);
-  const { isUpdating, runDirectUpdate } = useCliDirectUpdate(state, store, onOpenSetup);
+  const { isInstalling, isUpdating, runDirectInstall, runDirectUpdate } = useCliDirectAction(
+    state,
+    store,
+    onOpenSetup,
+  );
   const env = state.cliEnvironment;
   const tools = env.tools ?? [];
   const hasCoreIssue = tools.some((tool) => isCoreProvider(tool.id) && tool.status !== "ready");
@@ -244,8 +268,8 @@ export function CliDoctorCard({
         <View style={{ gap: 8 }}>
           {tools.map((tool) => {
             const job = latestJobForTool(env.jobs, tool.id);
-            const isInstalling = job?.status === "running";
-            const dotColor = isInstalling
+            const isJobRunning = job?.status === "running";
+            const dotColor = isJobRunning
               ? theme.colors.accent
               : tool.status === "ready"
                 ? theme.colors.statusSuccess
@@ -272,7 +296,7 @@ export function CliDoctorCard({
                       <ProviderIcon id={resolveProviderIconId(tool.id)!} size={16} theme={theme} />
                     ) : null}
                     <Text style={text.strong}>{tool.label}</Text>
-                    {isInstalling ? (
+                    {isJobRunning ? (
                       <Badge
                         theme={theme}
                         label={job?.action === "update" ? t("cliUpdatingBadge") : t("cliInstallingBadge")}
@@ -336,14 +360,36 @@ export function CliDoctorCard({
                         onPress={() => onOpenSetup(tool.id, "update")}
                       />
                     ) : null}
-                    {tool.status === "missing" || job ? (
+                    {isInstalling(tool.id) || tool.status === "missing" ? (
+                      isInstalling(tool.id) || pickExecutableInstallOption(tool) ? (
+                        <Button
+                          theme={theme}
+                          size="small"
+                          tone="primary"
+                          icon="Download"
+                          busy={isInstalling(tool.id)}
+                          label={isInstalling(tool.id) ? t("cliInstallingBadge") : t("cliInstallBtn")}
+                          onPress={() => void runDirectInstall(tool)}
+                        />
+                      ) : (
+                        <Button
+                          theme={theme}
+                          size="small"
+                          tone="primary"
+                          icon="Download"
+                          label={t("cliInstallSetup")}
+                          onPress={() => onOpenSetup(tool.id, "install")}
+                        />
+                      )
+                    ) : null}
+                    {job ? (
                       <Button
                         theme={theme}
                         size="small"
-                        tone={tool.status === "missing" ? "primary" : "secondary"}
-                        icon={job ? "FileText" : "Download"}
-                        label={job ? t("cliViewLog") : t("cliInstallSetup")}
-                        onPress={() => onOpenSetup(tool.id, job?.action ?? "install")}
+                        tone="secondary"
+                        icon="FileText"
+                        label={t("cliViewLog")}
+                        onPress={() => onOpenSetup(tool.id, job.action)}
                       />
                     ) : null}
                   </View>
@@ -386,7 +432,6 @@ export function CliInstallModal({
   const { t } = useTranslation(messages);
   const isUpdateMode = mode === "update";
   const options = isUpdateMode ? tool.updateOptions : tool.installOptions;
-  const [confirmingOpt, setConfirmingOpt] = useState<CliInstallOption | null>(null);
   const modalIconId = resolveProviderIconId(tool.id);
   const formattedModalVersion = formatVersionNumber(tool.version);
   const [starting, setStarting] = useState(false);
@@ -411,7 +456,7 @@ export function CliInstallModal({
     toast.show(t("cliCommandCopied"), { variant: "success" });
   };
 
-  const runConfirmedAction = async (opt: CliInstallOption) => {
+  const runDirectOption = async (opt: CliInstallOption) => {
     setStarting(true);
     try {
       const started = await store.rpc(isUpdateMode ? startCliUpdate : startCliInstall, {
@@ -420,7 +465,6 @@ export function CliInstallModal({
         confirm: true,
       });
       setActiveJobId(started.id);
-      setConfirmingOpt(null);
     } catch (err) {
       toast.error(describe(err));
     } finally {
@@ -497,49 +541,13 @@ export function CliInstallModal({
             />
           </View>
 
-          {confirmingOpt ? (
-            <Card theme={theme} padding={12}>
-              <Text style={text.strong}>{isUpdateMode ? t("cliConfirmUpdateTitle") : t("cliConfirmInstallTitle")}</Text>
-              <Text style={text.small}>{isUpdateMode ? t("cliConfirmUpdateHint") : t("cliConfirmInstallHint")}</Text>
-              <View
-                style={{
-                  backgroundColor: theme.colors.surface0,
-                  borderColor: theme.colors.border,
-                  borderWidth: 1,
-                  borderRadius: 6,
-                  padding: 8,
-                }}
-              >
-                <Text style={[text.body, TABULAR_NUMS]}>{confirmingOpt.command}</Text>
-              </View>
-              <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
-                <Button
-                  theme={theme}
-                  size="small"
-                  label={t("cancel")}
-                  disabled={starting}
-                  onPress={() => setConfirmingOpt(null)}
-                />
-                <Button
-                  theme={theme}
-                  size="small"
-                  tone="primary"
-                  icon="Check"
-                  busy={starting}
-                  label={isUpdateMode ? t("cliConfirmUpdateBtn") : t("cliConfirmInstallBtn")}
-                  onPress={() => void runConfirmedAction(confirmingOpt)}
-                />
-              </View>
-            </Card>
-          ) : null}
-
           <View style={{ gap: 8 }}>
             {options.map((opt) => (
               <Card key={`${opt.method}-${opt.command}`} theme={theme} padding={10}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     <Text style={text.strong}>{opt.label}</Text>
-                    {opt.recommended ? <Badge theme={theme} label="Recommended" tone="accent" /> : null}
+                    {opt.recommended ? <Badge theme={theme} label={t("cliRecommendedBadge")} tone="accent" /> : null}
                   </View>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                     <Button
@@ -557,10 +565,7 @@ export function CliInstallModal({
                         icon={isUpdateMode ? "ArrowUpCircle" : "Download"}
                         disabled={isRunning || starting}
                         label={isUpdateMode ? t("cliUpdateBtn") : t("cliInstallBtn")}
-                        onPress={() => {
-                          if (isUpdateMode) void runConfirmedAction(opt);
-                          else setConfirmingOpt(opt);
-                        }}
+                        onPress={() => void runDirectOption(opt)}
                       />
                     ) : null}
                   </View>

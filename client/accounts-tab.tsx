@@ -2,7 +2,7 @@ import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { formatVersionNumber, type CliToolId } from "../shared/cli-tools";
+import { formatVersionNumber, pickExecutableInstallOption, type CliToolId } from "../shared/cli-tools";
 import { formatStandupDigest } from "../shared/digest";
 import { formatDurationMs } from "../shared/format";
 import { FAMILY_HEADING, FAMILY_LABEL, type AccountView, type Family, type StateView } from "../shared/model";
@@ -14,7 +14,7 @@ import { getTimeReport, linkCliPath, refreshUsage } from "../shared/rpc";
 import { AccountCard } from "./account-card";
 import { AddAccountModal, ConfirmAccountModal, RenameModal } from "./accounts-modals";
 import { RecentActivitySection } from "./activity-section";
-import { CliDoctorCard, CliInstallModal, useCliDirectUpdate } from "./cli-setup";
+import { CliDoctorCard, CliInstallModal, useCliDirectAction } from "./cli-setup";
 import { ProviderIcon } from "./provider-icon";
 import { formatLocalMachineShareLine } from "./quota-window-row";
 import { describe, visibleFamilies, type AccountsStore } from "./store";
@@ -35,7 +35,7 @@ export function AccountsTab({
   const text = useText(theme);
   const toast = useToast();
   const { t } = useTranslation(messages);
-  const { isUpdating, runDirectUpdate } = useCliDirectUpdate(
+  const { isInstalling, isUpdating, runDirectInstall, runDirectUpdate } = useCliDirectAction(
     state,
     store,
     (toolId, mode) => setSetupTarget({ toolId, mode }),
@@ -82,8 +82,8 @@ export function AccountsTab({
     setRefreshingId(account.id);
     try {
       const res = await store.rpc(refreshUsage, { accountId: account.id });
-      if (res.refreshed > 0) toast.show(`Refreshed usage for ${account.label}`, { variant: "success" });
-      else toast.show(res.skipped[0] ?? "Skipped (cooldown active)", { variant: "info" });
+      if (res.refreshed > 0) toast.show(t("usageRefreshedToast").replace("{label}", account.label), { variant: "success" });
+      else toast.show(res.skipped[0] ?? t("usageCooldownSkipped"), { variant: "info" });
     } catch (error) {
       toast.error(describe(error));
     } finally {
@@ -110,6 +110,8 @@ export function AccountsTab({
     const cliTool = state.cliEnvironment?.tools.find((tool) => tool.id === family);
     const formattedVersion = formatVersionNumber(cliTool?.version);
     const latestVersion = formatVersionNumber(cliTool?.latestVersion);
+    const installing = cliTool ? isInstalling(cliTool.id) : false;
+    const canDirectInstall = Boolean(cliTool && pickExecutableInstallOption(cliTool));
     const updating = cliTool ? isUpdating(cliTool.id) : false;
     const iconId = resolveProviderIconId(family);
     const nextUpId = state.nextUp[family];
@@ -140,7 +142,17 @@ export function AccountsTab({
                 onPress={() => void runDirectUpdate(cliTool)}
               />
             ) : null}
-            {policy.supportsMultiAccount ? (
+            {cliTool && (installing || (!installed && cliTool.status === "missing")) ? (
+              <Button
+                theme={theme}
+                size="small"
+                tone="primary"
+                icon="Download"
+                busy={installing}
+                label={installing ? t("cliInstallingBadge") : canDirectInstall ? t("cliInstallBtn") : t("cliInstallSetup")}
+                onPress={() => void runDirectInstall(cliTool)}
+              />
+            ) : policy.supportsMultiAccount && (installed || cliTool?.status === "outside_path") ? (
               <Button
                 theme={theme}
                 size="small"
@@ -157,7 +169,7 @@ export function AccountsTab({
         {accounts.length === 0 ? (
           <Card theme={theme}>
             {installed ? (
-              <Text style={text.muted}>{`No ${FAMILY_LABEL[family]} accounts detected yet.`}</Text>
+              <Text style={text.muted}>{t("noAccountsDetected").replace("{provider}", FAMILY_LABEL[family])}</Text>
             ) : cliTool?.status === "outside_path" && cliTool.resolvedPath ? (
               <View style={{ gap: 8 }}>
                 <Text style={text.muted}>
@@ -192,9 +204,19 @@ export function AccountsTab({
                       size="small"
                       tone="primary"
                       icon="Download"
-                      label={t("cliInstallSetup")}
-                      onPress={() => setSetupTarget({ toolId: family, mode: "install" })}
+                      busy={installing}
+                      label={installing ? t("cliInstallingBadge") : canDirectInstall ? t("cliInstallBtn") : t("cliInstallSetup")}
+                      onPress={() => void runDirectInstall(cliTool)}
                     />
+                    {canDirectInstall || installing ? (
+                      <Button
+                        theme={theme}
+                        size="small"
+                        icon={installing ? "FileText" : "Terminal"}
+                        label={installing ? t("cliViewLog") : t("cliInstallSetup")}
+                        onPress={() => setSetupTarget({ toolId: family, mode: "install" })}
+                      />
+                    ) : null}
                   </View>
                 ) : null}
               </View>

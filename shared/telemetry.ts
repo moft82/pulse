@@ -495,7 +495,7 @@ export function toOtlpTracesPayload(
     }>;
   }>;
 } {
-  const version = options.serviceVersion?.trim() || "0.4.0";
+  const version = options.serviceVersion?.trim() || "0.4.1";
   const resourceAttrs: OtlpKeyValue[] = [
     kvStr("service.name", options.serviceName.trim() || "paseo-pulse"),
     kvStr("service.version", version),
@@ -585,7 +585,7 @@ export function formatPrometheusMetrics(input: {
   inFlightCount?: number;
 }): string {
   const lines: string[] = [];
-  const version = input.version?.trim() || "0.4.0";
+  const version = input.version?.trim() || "0.4.1";
   const host = input.hostName?.trim() || "unknown";
 
   lines.push("# HELP pulse_build_info Build and host metadata for this Pulse exporter.");

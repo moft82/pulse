@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { FAMILY_LABEL, type AccountView, type Family, type StateView } from "../shared/model";
 import { policyOf } from "../shared/policy";
+import { resolveProviderIconId } from "../shared/provider-icons";
 import { cancelLogin, removeAccount, renameAccount, signOutAccount, startLogin, submitLoginCode } from "../shared/rpc";
+import { ProviderIcon } from "./provider-icon";
 import { describe, type AccountsStore } from "./store";
 import { messages } from "./translations";
 import { Button, Card, ModalFooter, useText, type Theme } from "./ui";
@@ -22,6 +24,7 @@ export function RenameModal({
 }) {
   const { t } = useTranslation(messages);
   const toast = useToast();
+  const iconId = resolveProviderIconId(account.family);
   const [label, setLabel] = useState(account.label);
   const [saving, setSaving] = useState(false);
 
@@ -30,7 +33,7 @@ export function RenameModal({
     setSaving(true);
     try {
       await store.rpc(renameAccount, { accountId: account.id, label: label.trim() });
-      toast.show(`Renamed to ${label.trim()}`, { variant: "success" });
+      toast.show(t("renamedToast").replace("{label}", label.trim()), { variant: "success" });
       onClose();
     } catch (error) {
       toast.error(describe(error));
@@ -40,7 +43,12 @@ export function RenameModal({
   };
 
   return (
-    <Modal title={t("renameTitle")} open onOpenChange={(open) => !open && onClose()}>
+    <Modal
+      title={t("renameTitle")}
+      icon={iconId ? <ProviderIcon id={iconId} size={18} theme={theme} /> : undefined}
+      open
+      onOpenChange={(open) => !open && onClose()}
+    >
       <Modal.Content>
         <View style={{ gap: 12 }}>
           <TextInput
@@ -83,6 +91,7 @@ export function ConfirmAccountModal({
   const text = useText(theme);
   const { t } = useTranslation(messages);
   const toast = useToast();
+  const iconId = resolveProviderIconId(account.family);
   const [busy, setBusy] = useState(false);
 
   const run = async () => {
@@ -90,10 +99,10 @@ export function ConfirmAccountModal({
     try {
       if (action === "remove") {
         await store.rpc(removeAccount, { accountId: account.id });
-        toast.show(`Removed ${account.label}`, { variant: "success" });
+        toast.show(t("removedToast").replace("{label}", account.label), { variant: "success" });
       } else {
         await store.rpc(signOutAccount, { accountId: account.id });
-        toast.show(`Signed out ${account.label}`, { variant: "success" });
+        toast.show(t("signedOutToast").replace("{label}", account.label), { variant: "success" });
       }
       onClose();
     } catch (error) {
@@ -104,13 +113,18 @@ export function ConfirmAccountModal({
   };
 
   return (
-    <Modal title={action === "remove" ? t("confirmRemoveTitle") : t("confirmSignOutTitle")} open onOpenChange={(open) => !open && onClose()}>
+    <Modal
+      title={action === "remove" ? t("confirmRemoveTitle") : t("confirmSignOutTitle")}
+      icon={iconId ? <ProviderIcon id={iconId} size={18} theme={theme} /> : undefined}
+      open
+      onOpenChange={(open) => !open && onClose()}
+    >
       <Modal.Content>
         <View style={{ gap: 12 }}>
           <Text style={text.body}>
-            {action === "remove"
-              ? `Remove "${account.label}" (${FAMILY_LABEL[account.family]}) from Paseo Pulse? Any bound agents will fall back to the default account.`
-              : `Sign out "${account.label}" (${FAMILY_LABEL[account.family]})? You can sign in again later.`}
+            {(action === "remove" ? t("confirmRemoveBody") : t("confirmSignOutBody"))
+              .replace("{label}", account.label)
+              .replace("{provider}", FAMILY_LABEL[account.family])}
           </Text>
           <ModalFooter>
             <Button theme={theme} label={t("cancel")} disabled={busy} onPress={onClose} />
@@ -140,7 +154,9 @@ export function AddAccountModal({
   onClose(): void;
 }) {
   const text = useText(theme);
+  const { t } = useTranslation(messages);
   const toast = useToast();
+  const iconId = resolveProviderIconId(family);
   const [loginId, setLoginId] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -154,10 +170,10 @@ export function AddAccountModal({
 
   useEffect(() => {
     if (login?.step === "done") {
-      toast.show(`Connected ${accountLabel ?? FAMILY_LABEL[family]}`, { variant: "success" });
+      toast.show(t("connectedToast").replace("{label}", accountLabel ?? FAMILY_LABEL[family]), { variant: "success" });
       onClose();
     }
-  }, [login?.step, accountLabel, family, onClose, toast]);
+  }, [login?.step, accountLabel, family, onClose, t, toast]);
 
   const begin = async (method: "browser" | "code") => {
     setBusy(true);
@@ -193,7 +209,14 @@ export function AddAccountModal({
 
   return (
     <Modal
-      title={accountLabel ? `Sign in · ${accountLabel} (${FAMILY_LABEL[family]})` : `Add ${FAMILY_LABEL[family]} account`}
+      title={
+        accountLabel
+          ? t("signInAccountTitle")
+              .replace("{label}", accountLabel)
+              .replace("{provider}", FAMILY_LABEL[family])
+          : t("addAccountTitle").replace("{provider}", FAMILY_LABEL[family])
+      }
+      icon={iconId ? <ProviderIcon id={iconId} size={18} theme={theme} /> : undefined}
       open
       onOpenChange={(open) => !open && void cancel()}
     >
@@ -201,39 +224,39 @@ export function AddAccountModal({
         {!login ? (
           <View style={{ gap: 12 }}>
             <Text style={text.body}>
-              Sign in with the official {FAMILY_LABEL[family]} CLI in an isolated credential home.
+              {t("addAccountHint").replace("{provider}", FAMILY_LABEL[family])}
             </Text>
             {policyOf(family).policyNote ? <Text style={text.small}>{policyOf(family).policyNote}</Text> : null}
             <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
               {state.browserSignIn ? (
-                <Button theme={theme} tone="primary" label="Browser sign-in" disabled={busy} onPress={() => void begin("browser")} />
+                <Button theme={theme} tone="primary" label={t("browserSignInBtn")} disabled={busy} onPress={() => void begin("browser")} />
               ) : null}
-              <Button theme={theme} tone={state.browserSignIn ? "secondary" : "primary"} label="Code / Device sign-in" disabled={busy} onPress={() => void begin("code")} />
+              <Button theme={theme} tone={state.browserSignIn ? "secondary" : "primary"} label={t("deviceSignInBtn")} disabled={busy} onPress={() => void begin("code")} />
             </View>
           </View>
         ) : (
           <View style={{ gap: 12 }}>
-            <Text style={text.strong}>Status: {login.step}</Text>
+            <Text style={text.strong}>{t("loginStatusLabel").replace("{step}", login.step)}</Text>
             {login.message ? <Text style={text.muted}>{login.message}</Text> : null}
             {login.userCode ? (
               <Card theme={theme} padding={10}>
-                <Text style={text.small}>Device code</Text>
+                <Text style={text.small}>{t("deviceCodeLabel")}</Text>
                 <Text style={[text.title, { letterSpacing: 2 }]}>{login.userCode}</Text>
                 <Button
                   theme={theme}
                   size="small"
-                  label="Copy code"
-                  onPress={() => void copyText(login.userCode!).then(() => toast.show("Copied code", { variant: "success" }))}
+                  label={t("copyCodeBtn")}
+                  onPress={() => void copyText(login.userCode!).then(() => toast.show(t("copiedCodeToast"), { variant: "success" }))}
                 />
               </Card>
             ) : null}
             {activeUrl ? (
               <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                <Button theme={theme} tone="primary" label="Open sign-in link" onPress={() => void openExternalUrl(activeUrl)} />
+                <Button theme={theme} tone="primary" label={t("openSignInLinkBtn")} onPress={() => void openExternalUrl(activeUrl)} />
                 <Button
                   theme={theme}
-                  label="Copy link"
-                  onPress={() => void copyText(activeUrl).then(() => toast.show("Copied link", { variant: "success" }))}
+                  label={t("copyLinkBtn")}
+                  onPress={() => void copyText(activeUrl).then(() => toast.show(t("copiedLinkToast"), { variant: "success" }))}
                 />
               </View>
             ) : null}
@@ -242,7 +265,7 @@ export function AddAccountModal({
                 <TextInput
                   value={code}
                   onChangeText={setCode}
-                  placeholder="Paste authorization code…"
+                  placeholder={t("pasteAuthCodePlaceholder")}
                   placeholderTextColor={theme.colors.foregroundMuted}
                   style={{
                     color: theme.colors.foreground,
@@ -254,11 +277,11 @@ export function AddAccountModal({
                     paddingVertical: 8,
                   }}
                 />
-                <Button theme={theme} tone="primary" label="Submit code" disabled={busy || !code.trim()} onPress={() => void sendCode()} />
+                <Button theme={theme} tone="primary" label={t("submitCodeBtn")} disabled={busy || !code.trim()} onPress={() => void sendCode()} />
               </View>
             ) : null}
             <Pressable onPress={() => void cancel()}>
-              <Text style={text.muted}>Cancel sign-in</Text>
+              <Text style={text.muted}>{t("cancelSignInLink")}</Text>
             </Pressable>
           </View>
         )}

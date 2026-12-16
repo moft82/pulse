@@ -44,6 +44,11 @@ const NPM_LATEST_URL: Partial<Record<CliToolId, string>> = {
   ocx: "https://registry.npmjs.org/@bitkyc08/opencodex/latest",
 };
 
+const BREW_CASK_LATEST_URL: Partial<Record<CliToolId, string>> = {
+  agy: "https://formulae.brew.sh/api/cask/antigravity-cli.json",
+  grok: "https://formulae.brew.sh/api/cask/grok-build.json",
+};
+
 export function extractSemver(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const match = SEMVER_RE.exec(stripAnsi(raw));
@@ -318,77 +323,96 @@ export function extractVersionLine(stdout: string, stderr: string): string | nul
   return null;
 }
 
+const HOMEBREW_CASK_MAP: Partial<Record<CliToolId, string>> = {
+  claude: "claude-code",
+  codex: "codex",
+  agy: "antigravity-cli",
+  grok: "grok-build",
+};
+
+const NATIVE_INSTALLER_SCRIPT: Record<"claude" | "codex" | "agy" | "grok", { unix: string; win32: string }> = {
+  claude: {
+    unix: "curl -fsSL https://claude.ai/install.sh | bash",
+    win32: "irm https://claude.ai/install.ps1 | iex",
+  },
+  codex: {
+    unix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+    win32: "irm https://chatgpt.com/codex/install.ps1 | iex",
+  },
+  agy: {
+    unix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    win32: "irm https://antigravity.google/cli/install.ps1 | iex",
+  },
+  grok: {
+    unix: "curl -fsSL https://grok.com/product/build/install.sh | bash",
+    win32: "irm https://grok.com/product/build/install.ps1 | iex",
+  },
+};
+
+function makeBrewCaskOption(cask: string, action: "install" | "upgrade", recommended: boolean): CliInstallOption {
+  return {
+    method: "brew_cask",
+    label: action === "install" ? "Homebrew Cask (macOS)" : "Homebrew Cask Upgrade",
+    command: `brew ${action} --cask ${cask}`,
+    executable: true,
+    recommended,
+    note: null,
+  };
+}
+
+function makeNativeInstallerOption(
+  toolId: keyof typeof NATIVE_INSTALLER_SCRIPT,
+  platform: NodeJS.Platform,
+  recommended: boolean,
+): CliInstallOption {
+  const spec = NATIVE_INSTALLER_SCRIPT[toolId];
+  return {
+    method: "manual",
+    label: platform === "win32" ? "Official PowerShell Installer (Copy & Run)" : "Official Native Installer (Copy & Run)",
+    command: platform === "win32" ? spec.win32 : spec.unix,
+    executable: false,
+    recommended,
+    note: "Copy and run in your terminal, then click Re-scan. Shell installers run interactively rather than from the daemon.",
+  };
+}
+
 export function buildInstallOptions(
   toolId: CliToolId,
   platform: NodeJS.Platform,
   bins: { npm: boolean; brew: boolean },
 ): CliInstallOption[] {
+  const hasMacBrew = platform === "darwin" && bins.brew;
+  const brewCask = HOMEBREW_CASK_MAP[toolId];
+
   switch (toolId) {
     case "claude": {
       const opts: CliInstallOption[] = [];
-      if (platform === "darwin" && bins.brew) {
-        opts.push({
-          method: "brew_cask",
-          label: "Homebrew Cask (macOS)",
-          command: "brew install --cask claude-code",
-          executable: true,
-          recommended: true,
-          note: null,
-        });
-      }
+      if (hasMacBrew && brewCask) opts.push(makeBrewCaskOption(brewCask, "install", true));
+      opts.push(makeNativeInstallerOption("claude", platform, !hasMacBrew));
       if (bins.npm) {
         opts.push({
           method: "npm",
           label: "npm Global Package (Copy & Run)",
           command: "npm install -g @anthropic-ai/claude-code",
           executable: false,
-          recommended: !(platform === "darwin" && bins.brew),
+          recommended: false,
           note: "Copy and run in your terminal to install via npm.",
         });
       }
-      opts.push({
-        method: "manual",
-        label: platform === "win32" ? "Official PowerShell Installer" : "Official Native Installer (Copy & Run)",
-        command:
-          platform === "win32"
-            ? "irm https://claude.ai/install.ps1 | iex"
-            : "curl -fsSL https://claude.ai/install.sh | bash",
-        executable: false,
-        recommended: !bins.npm && !(platform === "darwin" && bins.brew),
-        note: "Shell installers run interactively in your terminal rather than directly from the daemon.",
-      });
       return opts;
     }
     case "codex": {
       const opts: CliInstallOption[] = [];
-      if (platform === "darwin" && bins.brew) {
-        opts.push({
-          method: "brew_cask",
-          label: "Homebrew Cask (macOS)",
-          command: "brew install --cask codex",
-          executable: true,
-          recommended: true,
-          note: null,
-        });
-      }
+      if (hasMacBrew && brewCask) opts.push(makeBrewCaskOption(brewCask, "install", true));
+      opts.push(makeNativeInstallerOption("codex", platform, !hasMacBrew));
       if (bins.npm) {
         opts.push({
           method: "npm",
           label: "npm Global Package (Copy & Run)",
           command: "npm install -g @openai/codex",
           executable: false,
-          recommended: !(platform === "darwin" && bins.brew),
+          recommended: false,
           note: "Copy and run in your terminal to install via npm.",
-        });
-      }
-      if (opts.length === 0) {
-        opts.push({
-          method: "manual",
-          label: "Install via npm (Manual)",
-          command: "npm install -g @openai/codex",
-          executable: false,
-          recommended: true,
-          note: "Copy and run in your terminal after installing Node.js / npm.",
         });
       }
       return opts;
@@ -405,28 +429,18 @@ export function buildInstallOptions(
         },
       ];
     }
-    case "agy":
-      return [
-        {
-          method: "manual",
-          label: "Official Antigravity CLI Setup",
-          command: "agy --version",
-          executable: false,
-          recommended: true,
-          note: "Install Antigravity from antigravity.google (and link `~/.local/bin/agy`), then click Re-scan.",
-        },
-      ];
-    case "grok":
-      return [
-        {
-          method: "manual",
-          label: "Official Grok CLI Setup",
-          command: "grok --version",
-          executable: false,
-          recommended: true,
-          note: "Follow official xAI docs to install the `grok` binary into your PATH, then click Re-scan.",
-        },
-      ];
+    case "agy": {
+      const opts: CliInstallOption[] = [];
+      if (hasMacBrew && brewCask) opts.push(makeBrewCaskOption(brewCask, "install", true));
+      opts.push(makeNativeInstallerOption("agy", platform, !hasMacBrew));
+      return opts;
+    }
+    case "grok": {
+      const opts: CliInstallOption[] = [];
+      if (hasMacBrew && brewCask) opts.push(makeBrewCaskOption(brewCask, "install", true));
+      opts.push(makeNativeInstallerOption("grok", platform, !hasMacBrew));
+      return opts;
+    }
   }
 }
 
@@ -439,27 +453,15 @@ export function resolveInstallCommand(
   if (method === "manual" || method === "npm") {
     throw new Error(`Install method "${method}" is manual-only; copy and run the command in your terminal.`);
   }
-  if (toolId === "agy" || toolId === "grok") {
-    throw new Error(`${CLI_TOOL_LABEL[toolId]} supports guided/manual installation only.`);
-  }
-  if (toolId === "claude" && method === "brew_cask") {
+  const cask = method === "brew_cask" ? HOMEBREW_CASK_MAP[toolId] : undefined;
+  if (cask) {
     if (platform !== "darwin" || !pkgBins.brewPath) {
       throw new Error("Homebrew Cask install is only available on macOS with brew installed.");
     }
     return {
       command: pkgBins.brewPath,
-      args: ["install", "--cask", "claude-code"],
-      display: "brew install --cask claude-code",
-    };
-  }
-  if (toolId === "codex" && method === "brew_cask") {
-    if (platform !== "darwin" || !pkgBins.brewPath) {
-      throw new Error("Homebrew Cask install is only available on macOS with brew installed.");
-    }
-    return {
-      command: pkgBins.brewPath,
-      args: ["install", "--cask", "codex"],
-      display: "brew install --cask codex",
+      args: ["install", "--cask", cask],
+      display: `brew install --cask ${cask}`,
     };
   }
   throw new Error(`Unsupported install method "${method}" for ${CLI_TOOL_LABEL[toolId]}.`);
@@ -473,7 +475,10 @@ export function buildUpdateOptions(
   realTargetPath: string | null = resolvedPath,
 ): CliInstallOption[] {
   if (!resolvedPath) return [];
+  const resolvedNorm = resolvedPath.replace(/\\/g, "/");
   const targetNorm = (realTargetPath ?? resolvedPath).replace(/\\/g, "/");
+  const hasMacBrew = platform === "darwin" && bins.brew;
+  const brewCask = HOMEBREW_CASK_MAP[toolId];
 
   switch (toolId) {
     case "claude": {
@@ -499,16 +504,7 @@ export function buildUpdateOptions(
           note: "Copy and run in your terminal to update via npm.",
         });
       }
-      if (platform === "darwin" && bins.brew) {
-        opts.push({
-          method: "brew_cask",
-          label: "Homebrew Cask Upgrade",
-          command: "brew upgrade --cask claude-code",
-          executable: true,
-          recommended: isBrew,
-          note: null,
-        });
-      }
+      if (hasMacBrew && brewCask) opts.push(makeBrewCaskOption(brewCask, "upgrade", isBrew));
       return opts.sort((a, b) => Number(b.recommended) - Number(a.recommended));
     }
     case "codex": {
@@ -534,40 +530,42 @@ export function buildUpdateOptions(
           note: "Copy and run in your terminal to update via npm.",
         });
       }
-      if (platform === "darwin" && bins.brew) {
-        opts.push({
-          method: "brew_cask",
-          label: "Homebrew Cask Upgrade",
-          command: "brew upgrade --cask codex",
-          executable: true,
-          recommended: isBrew,
-          note: null,
-        });
-      }
+      if (hasMacBrew && brewCask) opts.push(makeBrewCaskOption(brewCask, "upgrade", isBrew));
       return opts.sort((a, b) => Number(b.recommended) - Number(a.recommended));
     }
-    case "agy":
-      return [
+    case "agy": {
+      const isBrew =
+        targetNorm.includes("/Caskroom/antigravity-cli") ||
+        targetNorm.endsWith("/homebrew/bin/agy") ||
+        resolvedNorm.endsWith("/homebrew/bin/agy");
+      const opts: CliInstallOption[] = [
         {
           method: "self_update",
           label: "Antigravity Built-in Updater",
           command: "agy update",
           executable: true,
-          recommended: true,
+          recommended: !isBrew,
           note: "Runs `agy update` directly on your local binary.",
         },
       ];
-    case "grok":
-      return [
+      if (hasMacBrew && brewCask) opts.push(makeBrewCaskOption(brewCask, "upgrade", isBrew));
+      return opts.sort((a, b) => Number(b.recommended) - Number(a.recommended));
+    }
+    case "grok": {
+      const isBrew = targetNorm.includes("/Caskroom/grok-build");
+      const opts: CliInstallOption[] = [
         {
           method: "self_update",
           label: "Grok Built-in Updater",
           command: "grok update",
           executable: true,
-          recommended: true,
+          recommended: !isBrew,
           note: "Runs `grok update` directly on your local binary.",
         },
       ];
+      if (hasMacBrew && brewCask) opts.push(makeBrewCaskOption(brewCask, "upgrade", isBrew));
+      return opts.sort((a, b) => Number(b.recommended) - Number(a.recommended));
+    }
     case "ocx":
       return [
         {
@@ -606,27 +604,15 @@ export function resolveUpdateCommand(
       display: `${CLI_TOOL_BIN[toolId]} update`,
     };
   }
-  if (toolId === "agy" || toolId === "grok") {
-    throw new Error(`${CLI_TOOL_LABEL[toolId]} only supports built-in self-update (\`${CLI_TOOL_BIN[toolId]} update\`).`);
-  }
-  if (toolId === "claude" && method === "brew_cask") {
+  const cask = method === "brew_cask" ? HOMEBREW_CASK_MAP[toolId] : undefined;
+  if (cask) {
     if (platform !== "darwin" || !pkgBins.brewPath) {
       throw new Error("Homebrew Cask upgrade is only available on macOS with brew installed.");
     }
     return {
       command: pkgBins.brewPath,
-      args: ["upgrade", "--cask", "claude-code"],
-      display: "brew upgrade --cask claude-code",
-    };
-  }
-  if (toolId === "codex" && method === "brew_cask") {
-    if (platform !== "darwin" || !pkgBins.brewPath) {
-      throw new Error("Homebrew Cask upgrade is only available on macOS with brew installed.");
-    }
-    return {
-      command: pkgBins.brewPath,
-      args: ["upgrade", "--cask", "codex"],
-      display: "brew upgrade --cask codex",
+      args: ["upgrade", "--cask", cask],
+      display: `brew upgrade --cask ${cask}`,
     };
   }
   throw new Error(`Unsupported update method "${method}" for ${CLI_TOOL_LABEL[toolId]}.`);
@@ -639,10 +625,10 @@ function summarizeFailure(result: RunResult, fallback: string): string {
 }
 
 /**
- * Host CLI Doctor & Confirmed Updater for Pulse:
+ * Host CLI Doctor & Updater for Pulse:
  * - Scans daemon PATH and standard local/nvm/homebrew/volta/npm directories
  * - Detects Ready, Outside-PATH (one-click linkable), and Missing CLIs (`claude`, `codex`, `agy`, `grok`, `ocx`)
- * - Shows manual copy-only instructions for npm packages; executes only allowlisted Homebrew Cask / built-in self-updates when explicitly confirmed
+ * - Keeps npm commands strictly manual copy-only; runs allowlisted macOS Homebrew Casks (`claude-code`, `codex`, `antigravity-cli`, `grok-build`) and built-in self-updaters strictly on explicit user action
  */
 export class CliManager {
   private readonly platform: NodeJS.Platform;
@@ -879,37 +865,45 @@ export class CliManager {
         latestVersion: null,
         updateAvailable: null,
       };
-      const npmUrl = NPM_LATEST_URL[toolId];
-      if (npmUrl) {
-        const raw = (await this.fetchJson(npmUrl, UPDATE_FETCH_TIMEOUT_MS)) as { version?: unknown } | null;
-        const latestVersion = typeof raw?.version === "string" ? extractSemver(raw.version) ?? raw.version : null;
-        result = {
-          latestVersion,
-          updateAvailable: isNewerSemver(latestVersion, currentVersion),
-        };
-      } else if (toolId === "grok" && resolvedPath) {
-        const probe = await this.runProbe(
-          resolvedPath,
-          ["update", "--check", "--json"],
-          checkEnv,
-          GROK_CHECK_TIMEOUT_MS,
-        );
-        if (probe.code === 0) {
-          const text = stripAnsi(probe.stdout).trim();
-          const jsonLine = text.split("\n").find((l) => l.trim().startsWith("{")) ?? text;
-          const parsed = JSON.parse(jsonLine) as {
-            latestVersion?: unknown;
-            updateAvailable?: unknown;
+      if (toolId === "grok" && resolvedPath) {
+        try {
+          const probe = await this.runProbe(
+            resolvedPath,
+            ["update", "--check", "--json"],
+            checkEnv,
+            GROK_CHECK_TIMEOUT_MS,
+          );
+          if (probe.code === 0) {
+            const text = stripAnsi(probe.stdout).trim();
+            const jsonLine = text.split("\n").find((l) => l.trim().startsWith("{")) ?? text;
+            const parsed = JSON.parse(jsonLine) as {
+              latestVersion?: unknown;
+              updateAvailable?: unknown;
+            };
+            const latestVersion =
+              typeof parsed.latestVersion === "string"
+                ? extractSemver(parsed.latestVersion) ?? parsed.latestVersion
+                : null;
+            const updateAvailable =
+              typeof parsed.updateAvailable === "boolean"
+                ? parsed.updateAvailable
+                : isNewerSemver(latestVersion, currentVersion);
+            result = { latestVersion, updateAvailable };
+          }
+        } catch {
+          // Fall back to Homebrew Cask API below if grok CLI check returns malformed output.
+        }
+      }
+
+      if (result.latestVersion === null && result.updateAvailable === null) {
+        const versionApiUrl = NPM_LATEST_URL[toolId] ?? BREW_CASK_LATEST_URL[toolId];
+        if (versionApiUrl) {
+          const raw = (await this.fetchJson(versionApiUrl, UPDATE_FETCH_TIMEOUT_MS)) as { version?: unknown } | null;
+          const latestVersion = typeof raw?.version === "string" ? extractSemver(raw.version) ?? raw.version : null;
+          result = {
+            latestVersion,
+            updateAvailable: isNewerSemver(latestVersion, currentVersion),
           };
-          const latestVersion =
-            typeof parsed.latestVersion === "string"
-              ? extractSemver(parsed.latestVersion) ?? parsed.latestVersion
-              : null;
-          const updateAvailable =
-            typeof parsed.updateAvailable === "boolean"
-              ? parsed.updateAvailable
-              : isNewerSemver(latestVersion, currentVersion);
-          result = { latestVersion, updateAvailable };
         }
       }
 
