@@ -2,37 +2,36 @@
 
 > Free, 100% local-first AI developer telemetry, per-project time tracking, model efficiency analytics, and policy-safe multi-account routing for Claude, ChatGPT (Codex), Antigravity (`agy`), and Grok.
 
+- **Primary Channel — Paseo Plugin Marketplace**: https://paseo.sh/plugins/moft82/pulse (`paseo plugin install moft82/pulse`)
 - **Homepage**: https://moft82.github.io/pulse/
-- **Live Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload, parses `~/.claude/projects` & `~/.codex/sessions` locally in browser)
-- **PC Local Web Dashboard CLI (`@moft82/pulse-local`)**: `npm i -g https://github.com/moft82/pulse/releases/download/v0.4.1/moft82-pulse-local-0.4.1.tgz && pulse-local` runs on `http://127.0.0.1:4290` (strictly loopback-only) and auto-scans Claude, Codex, OpenCodex, Paseo, and VS Code telemetry plus Prometheus `/metrics` & `/api/logs`
 - **Repository**: https://github.com/moft82/pulse (`v0.4.1`)
-- **Paseo Plugin Marketplace**: https://paseo.sh/plugins/moft82/pulse
-- **VS Code / IDE Releases**: https://github.com/moft82/pulse/releases
+- **Optional Browser-Local Web Analyzer**: https://moft82.github.io/pulse/analyzer/ (zero install, zero upload preview)
+- **Optional Companion Binaries (GitHub Releases Only — not published to npm or VS Code Marketplace)**: `pulse-vscode-0.4.1.vsix` and `moft82-pulse-local-0.4.1.tgz` at https://github.com/moft82/pulse/releases
 - **Author**: moft82 (`dmg04023@gmail.com`)
 - **License**: Pulse AI Source-Available License © 2026 moft82 (free for personal and internal organizational use; portions of multi-account routing and home overlay architecture derived from `jgreys/paseo-accounts`, MIT License © Greys / Kapybara).
 
 ---
 
-## 1. Two Distribution Targets, One Shared Core
+## 1. Primary Channel & Optional Companions
 
-Both targets share the same `shared/` schemas, vendor policy rules, time-tracking metrics, and Standup Digest formatter:
+**Paseo Plugin Marketplace (`paseo-pulse`)** is the sole primary distribution channel. The `cli/` and `vscode/` companions share the `shared/` core and remain available as-is via GitHub Releases only (no npm or VS Code Marketplace publishing):
 
-1. **Paseo Plugin (`paseo-pulse`, root `/`)**
+1. **Paseo Plugin (`paseo-pulse`, root `/` — Primary)**
    - Requires Paseo `>=0.18.0` and official provider CLIs installed on the daemon host.
    - Provides full daemon lifecycle hooks, automatic in-place failover, Codex continuation tab reuse, `/account`, `/time`, and `/fork` slash commands, draft composer account picker, and sidebar workspace time badges.
-   - Install via [Paseo Marketplace](https://paseo.sh/plugins/moft82/pulse) or `paseo plugin install https://github.com/moft82/pulse`.
+   - Install via [Paseo Marketplace](https://paseo.sh/plugins/moft82/pulse) or `paseo plugin install moft82/pulse`.
 
-2. **VS Code / Cursor / Windsurf / Antigravity IDE Extension (`pulse-vscode`, `/vscode`)**
+2. **VS Code Companion (`pulse-vscode`, `/vscode` — GitHub Releases Only)**
    - 100% standalone (no external daemon required, VS Code `^1.93.0`).
    - Parses local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex CLI (`~/.codex/sessions/**/*.jsonl`) session transcripts automatically with `mtime` + size caching.
    - Tracks Antigravity (`agy`) and Grok terminal sessions via VS Code's Terminal Shell Execution API.
    - Injects `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and `GROK_HOME` into integrated terminals via `environmentVariableCollection`.
    - Detects existing isolated accounts under `~/.paseo/paseo-pulse` or `~/.paseo/paseo-accounts` without re-login.
    - Built-in **Full Web ↗** button (`Pulse: Open Full Web Dashboard`) launches the loopback web dashboard (`http://127.0.0.1:4290`) straight from the sidebar.
-   - Install `pulse-vscode-0.4.1.vsix` from GitHub Releases: `code --install-extension pulse-vscode-0.4.1.vsix`.
+   - Optional `.vsix` asset at GitHub Releases: `pulse-vscode-0.4.1.vsix`.
 
-3. **PC Local Web Dashboard CLI (`@moft82/pulse-local`, `/cli`)**
-   - Zero-runtime-dependency Node HTTP dashboard (`http://127.0.0.1:4290`) launchable via `npx @moft82/pulse-local`.
+3. **PC Local Web Dashboard CLI (`pulse-local`, `/cli` — GitHub Releases Only)**
+   - Zero-runtime-dependency Node HTTP dashboard (`http://127.0.0.1:4290`).
    - Automatically scans local `~/.claude/projects`, `~/.codex/sessions`, `~/.opencodex/usage.jsonl` (+ best-effort local OpenCodex gateway `/v1/models` & `/v1/usage`), `~/.paseo/paseo-pulse/time-ledger`, and `~/.pulse-vscode/time-ledger`.
    - Unifies Git worktrees via `git rev-parse --git-common-dir` and enforces DNS-rebinding (`Host`), cross-origin (`Origin` / `Sec-Fetch-Site`), and read-only (`GET`/`HEAD`) protections.
 
@@ -90,8 +89,8 @@ A: Pulse resolves each workspace's shared repository root via `git rev-parse --g
 **Q: What is the difference between Wall-Clock time and Active AI Turn time?**
 A: Wall-Clock merges overlapping turn intervals so running two or three agents in parallel only counts real elapsed calendar time once. Active AI sums individual turn durations across every agent so you see both human calendar hours and total AI compute time side by side.
 
-**Q: Can I use Pulse AI in VS Code, Cursor, Windsurf, or Antigravity IDE without Paseo?**
-A: Yes. `pulse-vscode` is 100% standalone with no daemon required. It parses local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex CLI (`~/.codex/sessions/**/*.jsonl`) logs automatically and captures Antigravity and Grok runs via VS Code Terminal Shell Execution.
+**Q: Can I try Pulse without installing Paseo?**
+A: Paseo Plugin Marketplace (`paseo-pulse`) is the sole primary channel. For quick previews or standalone log checks, a zero-upload Browser Web Analyzer is hosted at `moft82.github.io/pulse/analyzer/`, and optional companion builds (`pulse-local` CLI and `pulse-vscode` `.vsix`) remain available as-is via GitHub Releases.
 
 **Q: How does Pulse AI handle multi-account switching safely under each provider's terms?**
 A: Claude, Codex, and Grok use isolated credential homes (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `GROK_HOME`) with priority tiers, folder pinning, and automatic failover; Antigravity (`agy`) enforces a single official CLI login with manual quota checks (60s cooldown) and optional opt-in 30-minute refresh.

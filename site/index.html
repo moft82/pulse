@@ -3,44 +3,44 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pulse AI — AI Time, API Cost &amp; Keyboard Coding Telemetry (100% Local-First)</title>
-  <meta name="description" content="Free, 100% local-first AI developer telemetry: deduplicated AI + keyboard coding hours across Git worktrees, actual vs. cached tokens, per-machine quota share, Turn Telemetry Logs &amp; OTel/Prometheus export, CLI Doctor with 1-click macOS Homebrew Cask install, and policy-safe multi-account routing." />
+  <title>Paseo Pulse — Multi-Account Failover, CLI Doctor &amp; Local AI Telemetry for Paseo</title>
+  <meta name="description" content="Free, 100% local-first Paseo plugin: automatic multi-account failover across Claude, Codex &amp; Grok, Antigravity quota tracking, 1-click macOS CLI Doctor, per-machine quota share, deduplicated project time &amp; actual token analytics. Install: paseo plugin install moft82/pulse." />
   <link rel="canonical" href="https://moft82.github.io/pulse/" />
   <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM Context" />
   <link rel="icon" type="image/png" href="./images/icon.png" />
 
   <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="Pulse AI" />
-  <meta property="og:title" content="Pulse AI — Real AI Time, API Cost &amp; Keyboard Coding (0 Bytes Uploaded)" />
-  <meta property="og:description" content="Track Claude, Codex, Antigravity, Grok, OpenCodex &amp; keyboard coding locally, attribute per-machine quota share, export OTLP/Prometheus telemetry, and run 1-click macOS CLI installs/updates." />
+  <meta property="og:site_name" content="Paseo Pulse" />
+  <meta property="og:title" content="Paseo Pulse — Multi-Account Failover, CLI Doctor &amp; AI Time Ledger for Paseo" />
+  <meta property="og:description" content="Built for Paseo (&gt;=0.18.0): Claude/Codex/Grok failover, Antigravity quota tracking, per-machine quota share, 1-click macOS Homebrew Cask CLI setup, and 100% local-first project telemetry." />
   <meta property="og:url" content="https://moft82.github.io/pulse/" />
   <meta property="og:image" content="https://moft82.github.io/pulse/og.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
 
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Pulse AI — Real AI Time, API Cost &amp; Keyboard Coding (0 Bytes Uploaded)" />
-  <meta name="twitter:description" content="Free, 100% local-first AI time, API-equivalent cost &amp; cache savings, WakaTime-style keyboard coding union, and multi-account routing." />
+  <meta name="twitter:title" content="Paseo Pulse — Multi-Account Failover, CLI Doctor &amp; AI Time Ledger" />
+  <meta name="twitter:description" content="Install with one command inside Paseo: paseo plugin install moft82/pulse. Zero runtime deps, 100% local-first." />
   <meta name="twitter:image" content="https://moft82.github.io/pulse/og.png" />
 
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
-    "name": "Pulse AI",
-    "alternateName": ["Paseo Pulse", "paseo-pulse", "pulse-vscode", "@moft82/pulse-local"],
-    "description": "Free, 100% local-first AI developer telemetry: deduplicated Wall-Clock vs Active AI hours, actual vs cached token analytics, per-machine quota share attribution, Turn Telemetry Logs, Prometheus /metrics & opt-in OTLP/HTTP export, CLI Doctor with 1-click macOS Homebrew Cask installs/updates, OpenCodex local/gateway modes, Quick Settings modal, and unified 3-tab Paseo UI across Claude, Codex, Antigravity, and Grok.",
+    "name": "Paseo Pulse",
+    "alternateName": ["paseo-pulse", "Pulse AI"],
+    "description": "Free, 100% local-first Paseo plugin: automatic multi-account failover across Claude, Codex & Grok, Antigravity quota tracking, per-machine quota share attribution, 1-click macOS Homebrew Cask CLI Doctor, deduplicated Wall-Clock vs Active AI hours, actual vs cached token analytics, Turn Telemetry Logs, and opt-in OTLP/HTTP export inside a unified 3-tab Paseo UI.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "macOS, Linux, Windows",
     "softwareVersion": "0.4.1",
     "url": "https://moft82.github.io/pulse/",
     "codeRepository": "https://github.com/moft82/pulse",
-    "downloadUrl": "https://github.com/moft82/pulse/releases",
+    "downloadUrl": "https://paseo.sh/plugins/moft82/pulse",
     "screenshot": [
-      "https://moft82.github.io/pulse/images/screenshot-analyzer.png",
-      "https://moft82.github.io/pulse/images/screenshot-overview.png",
       "https://moft82.github.io/pulse/images/screenshot-accounts.png",
-      "https://moft82.github.io/pulse/images/screenshot-time.png"
+      "https://moft82.github.io/pulse/images/screenshot-time.png",
+      "https://moft82.github.io/pulse/images/screenshot-projects.png",
+      "https://moft82.github.io/pulse/images/screenshot-analyzer.png"
     ],
     "offers": {
       "@type": "Offer",
@@ -82,10 +82,10 @@
       },
       {
         "@type": "Question",
-        "name": "Can I use Pulse AI in VS Code, Cursor, Windsurf, or Antigravity IDE without Paseo?",
+        "name": "Can I try Pulse without installing Paseo?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. pulse-vscode is 100% standalone with no daemon required. It parses local Claude Code (~/.claude/projects/**/*.jsonl) and Codex CLI (~/.codex/sessions/**/*.jsonl) logs automatically and captures Antigravity and Grok runs via VS Code Terminal Shell Execution."
+          "text": "Paseo Plugin Marketplace (paseo-pulse) is the sole primary channel. For quick previews or standalone log checks, a zero-upload Browser Web Analyzer is hosted at moft82.github.io/pulse/analyzer/, and optional companion builds (pulse-local CLI and pulse-vscode .vsix) remain available as-is via GitHub Releases."
         }
       },
       {
@@ -442,14 +442,14 @@
     <header class="nav">
       <a class="brand" href="./">
         <span class="icon-crop"><img src="./images/icon.png" alt="Pulse AI Logo" /></span>
-        <span>Pulse AI</span>
+        <span>Paseo Pulse</span>
       </a>
       <nav class="links">
-        <a href="./analyzer/">Web Analyzer</a>
-        <a href="#why">Why Pulse</a>
+        <a href="#why">Features</a>
         <a href="#compare">Compare</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#install">Install</a>
+        <a href="./analyzer/">Web Analyzer</a>
         <a href="#faq">FAQ</a>
         <a href="https://github.com/moft82/pulse">GitHub</a>
       </nav>
@@ -457,28 +457,27 @@
 
     <main>
       <section class="hero" style="border-top:none;">
-        <div class="pill"><span class="pill-dot"></span>Free · 100% Local-First · v0.4.1</div>
-        <h1>Real AI Time, API Cost &amp; Keyboard Coding Telemetry</h1>
+        <div class="pill"><span class="pill-dot"></span>Paseo Plugin Marketplace · 100% Local-First · v0.4.1</div>
+        <h1>Multi-Account Failover, CLI Doctor &amp; AI Time Ledger for Paseo</h1>
         <p class="lead">
-          See how much your flat-rate <strong>Claude Code</strong> &amp; <strong>Codex</strong> sessions would cost via API, merge AI turns with WakaTime-style <strong>keyboard coding</strong> across Git worktrees, and route accounts safely — with <strong>0 bytes uploaded</strong>.
+          Keep shipping through 5-hour &amp; weekly limits across <strong>Claude</strong>, <strong>Codex</strong>, <strong>Antigravity</strong>, and <strong>Grok</strong> inside Paseo — with per-machine quota share, 1-click macOS CLI setup, and <strong>0 bytes uploaded</strong>.
         </p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="./analyzer/">Try Web Analyzer (No Install)</a>
-          <a class="btn btn-secondary" href="https://paseo.sh/plugins/moft82/pulse">Install on Paseo Marketplace</a>
-          <a class="btn btn-secondary" href="https://github.com/moft82/pulse/releases">Download VS Code / Cursor .vsix</a>
+          <a class="btn btn-primary" href="https://paseo.sh/plugins/moft82/pulse">Install on Paseo Marketplace</a>
+          <a class="btn btn-secondary" href="./analyzer/">Try Web Analyzer (No Install)</a>
           <a class="btn btn-secondary" href="https://github.com/moft82/pulse">View Source on GitHub</a>
         </div>
         <div class="meta-line">
-          Works in <strong>Browser (Zero Install)</strong>, <strong>127.0.0.1:4290 Local CLI</strong>, <strong>Paseo (&gt;=0.18.0)</strong>, <strong>VS Code</strong>, <strong>Cursor</strong> &amp; <strong>Windsurf</strong> · English / 한국어 / 日本語 / 简体中文 · Multi-Host &amp; OTLP Ready
+          <code>paseo plugin install moft82/pulse</code> · Requires <strong>Paseo &gt;=0.18.0</strong> · English / 한국어 / 日本語 / 简体中文 · Multi-Host &amp; OTLP Ready
         </div>
         <div class="hero-shot">
-          <img src="./images/screenshot-analyzer.png" alt="Pulse AI Web & Local Dashboard showing deduplicated Wall-Clock vs Active AI time, Editor Keyboard Coding with language breakdown, Token Usage & API-Equivalent USD Cost, and Daily 3-bar telemetry chart" />
+          <img src="./images/screenshot-accounts.png" alt="Paseo Pulse v0.4.1 Accounts tab showing host identity pill, My Usage strip, CLI Doctor with official brand icons and numeric versions, dual-segment per-machine quota share bars, and multi-account failover tiers" />
         </div>
       </section>
 
       <section id="why">
-        <h2>Why Developers Use Pulse AI</h2>
-        <p class="section-sub">Three ways to use Pulse AI — Zero-upload <a href="./analyzer/">Browser Analyzer</a>, <a href="#install">PC Local Web Dashboard (<code>127.0.0.1:4290</code>)</a>, and the Paseo plugin / VS Code extension — powered by one shared core.</p>
+        <h2>Built Specifically for Paseo Workflows</h2>
+        <p class="section-sub">Deep Paseo daemon hooks — automatic failover, Codex continuation tab reuse, <code>/account</code> · <code>/time</code> · <code>/fork</code> commands, and sidebar badges — all with zero runtime dependencies.</p>
         <div class="grid-3">
           <article class="card">
             <h3>AI + Keyboard Time &amp; Workspace Rules</h3>
@@ -591,58 +590,58 @@
       </section>
 
       <section id="screenshots">
-        <h2>Interface Tour</h2>
-        <p class="section-sub">Across browser, localhost web dashboard, and native Paseo / IDE views — real API-equivalent savings, language coding breakdown, quotas, and model reliability.</p>
+        <h2>Interface Tour (v0.4.1)</h2>
+        <p class="section-sub">Paseo Pulse's unified 3-tab UI (<strong>Accounts</strong>, <strong>Time &amp; Usage</strong>, <strong>Projects</strong>) plus the optional zero-upload Browser Web Analyzer.</p>
         <div class="grid-2">
           <div class="shot-card">
             <div class="shot-caption">
-              <strong>Paseo Pulse — Unified Summary &amp; Readiness</strong>
-              <span>Host identity badge, daily Wall-Clock vs Active AI, 4-provider quota share, and Standup Digest copy inside the 3-tab Paseo UI.</span>
+              <strong>Accounts — Brand Icons, CLI Doctor &amp; Quota Share</strong>
+              <span>Host identity badge, numeric CLI versions, 1-click macOS Homebrew Cask updates, dual-segment per-machine quota bars, and failover tiers.</span>
             </div>
-            <img src="./images/screenshot-overview.png" alt="Paseo Pulse summary banner" />
+            <img src="./images/screenshot-accounts.png" alt="Paseo Pulse v0.4.1 Accounts tab" />
           </div>
           <div class="shot-card">
             <div class="shot-caption">
-              <strong>Web &amp; Local Dashboard — Coding + Cost</strong>
-              <span>Editor keyboard coding union, API-equivalent USD cost, prompt cache savings, and 3-bar daily chart.</span>
+              <strong>Time &amp; Usage — Hourly Chart, Tokens &amp; Exports</strong>
+              <span>Actual vs. cached tokens, API-equivalent USD value, hourly activity bars, model reliability, Telemetry Logs, and MD/CSV/JSON exports.</span>
             </div>
-            <img src="./images/screenshot-analyzer.png" alt="Pulse AI Web & Local Dashboard" />
+            <img src="./images/screenshot-time.png" alt="Paseo Pulse v0.4.1 Time and Usage tab" />
           </div>
           <div class="shot-card">
             <div class="shot-caption">
-              <strong>Accounts Tab — Quotas, Brand Icons &amp; CLI Doctor</strong>
-              <span>Provider brand icons, numeric CLI versions, 1-click macOS Homebrew Cask installs/updates, 5h/weekly quota share bars, and failover tiers.</span>
+              <strong>Projects — Workspace Linking &amp; Collection Rules</strong>
+              <span>Checkbox project assignment, independent parent/child workspace collection toggles, and folder-pinned account rules.</span>
             </div>
-            <img src="./images/screenshot-accounts.png" alt="Paseo Pulse Accounts tab" />
+            <img src="./images/screenshot-projects.png" alt="Paseo Pulse v0.4.1 Projects tab" />
           </div>
           <div class="shot-card">
             <div class="shot-caption">
-              <strong>Projects &amp; Time Tabs — Telemetry &amp; Exports</strong>
-              <span>Workspace collection rules, filterable Turn Telemetry Logs, Client/Task groups, per-model reliability, and MD/CSV/JSON exports.</span>
+              <strong>Companion — Zero-Upload Browser Web Analyzer</strong>
+              <span>Drop local Claude Code, Codex, or OpenCodex logs straight in the browser for instant cost &amp; cache savings previews.</span>
             </div>
-            <img src="./images/screenshot-time.png" alt="Paseo Pulse Time and Usage tab" />
+            <img src="./images/screenshot-analyzer.png" alt="Pulse AI Zero-Upload Browser Web Analyzer" />
           </div>
         </div>
       </section>
 
       <section id="install">
         <h2>Installation</h2>
-        <p class="section-sub">Start immediately in the browser, run the ActivityWatch-style localhost web dashboard on <code>127.0.0.1:4290</code>, or install inside Paseo / VS Code.</p>
+        <p class="section-sub"><strong>Paseo Plugin Marketplace</strong> is the sole primary channel for Paseo Pulse. Optional companion builds remain available as-is via GitHub Releases.</p>
         <div class="grid-3">
           <div class="card">
-            <h3>1. Paseo Plugin (<code>paseo-pulse</code>)</h3>
-            <p style="margin-bottom:14px;">Install from the <a href="https://paseo.sh/plugins/moft82/pulse">Paseo Plugin Marketplace</a> or via CLI (requires Paseo <code>&gt;=0.18.0</code>):</p>
-            <pre><code>paseo plugin install https://github.com/moft82/pulse</code></pre>
+            <h3>1. Paseo Marketplace (Primary)</h3>
+            <p style="margin-bottom:14px;">Install from the <a href="https://paseo.sh/plugins/moft82/pulse">Paseo Plugin Marketplace</a> (requires Paseo <code>&gt;=0.18.0</code>):</p>
+            <pre><code>paseo plugin install moft82/pulse</code></pre>
           </div>
           <div class="card">
-            <h3>2. VS Code / Cursor / Antigravity IDE</h3>
-            <p style="margin-bottom:14px;">100% standalone with built-in <strong>Full Web ↗</strong> dashboard &amp; keyboard coding tracker — download from <a href="https://github.com/moft82/pulse/releases">GitHub Releases</a>:</p>
-            <pre><code>code --install-extension pulse-vscode-0.4.1.vsix</code></pre>
+            <h3>2. Browser Web Analyzer</h3>
+            <p style="margin-bottom:14px;">Zero-install, zero-upload log preview straight in your browser (includes sample dataset):</p>
+            <pre><code>https://moft82.github.io/pulse/analyzer/</code></pre>
           </div>
           <div class="card">
-            <h3>3. PC Local Web Dashboard CLI</h3>
-            <p style="margin-bottom:14px;">Auto-scans Claude, Codex, OpenCodex, Paseo &amp; VS Code logs on <code>http://127.0.0.1:4290</code> with zero external deps:</p>
-            <pre><code>npm i -g https://github.com/moft82/pulse/releases/download/v0.4.1/moft82-pulse-local-0.4.1.tgz &amp;&amp; pulse-local</code></pre>
+            <h3>3. Companion Releases (As-Is)</h3>
+            <p style="margin-bottom:14px;">Not published to npm or VS Code Marketplace — optional binaries live on <a href="https://github.com/moft82/pulse/releases">GitHub Releases</a>:</p>
+            <pre><code>pulse-vscode-0.4.1.vsix · moft82-pulse-local-0.4.1.tgz</code></pre>
           </div>
         </div>
       </section>
@@ -660,8 +659,8 @@
             <p><strong>Wall-Clock</strong> merges overlapping turn intervals so running two or three agents in parallel only counts real elapsed calendar time once. <strong>Active AI</strong> sums the individual turn durations across every agent so you can see both human calendar hours and total AI compute time side by side.</p>
           </article>
           <article class="faq-item">
-            <h3>Can I use Pulse AI in VS Code, Cursor, Windsurf, or Antigravity IDE without Paseo?</h3>
-            <p>Yes. <code>pulse-vscode</code> is 100% standalone with no daemon required. It parses local Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) logs automatically and captures Antigravity and Grok runs via VS Code Terminal Shell Execution.</p>
+            <h3>Can I try Pulse without installing Paseo?</h3>
+            <p><strong>Paseo Plugin Marketplace (<code>paseo-pulse</code>)</strong> is the sole primary channel. For quick previews or standalone log checks, a zero-upload Browser Web Analyzer is hosted at <a href="./analyzer/">moft82.github.io/pulse/analyzer/</a>, and optional companion builds (<code>pulse-local</code> CLI and <code>pulse-vscode</code> <code>.vsix</code>) remain available as-is via GitHub Releases.</p>
           </article>
           <article class="faq-item">
             <h3>How does Pulse AI handle multi-account switching safely under each provider's terms?</h3>
